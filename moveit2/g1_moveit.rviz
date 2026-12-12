@@ -1,0 +1,115 @@
+Panels:
+  - Class: rviz_common/Displays
+    Help Height: 78
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Options1
+        - /MotionPlanning1
+        - /MotionPlanning1/Scene Robot1
+        - /MotionPlanning1/Planning Request1
+      Splitter Ratio: 0.45
+    Tree Height: 520
+  - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Alpha: 0.3
+      Cell Size: 0.5
+      Color: 130; 130; 140
+      Plane: XY
+      Plane Cell Count: 20
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+      Marker Scale: 0.25
+      Show Arrows: false
+      Show Axes: true
+      Show Names: false
+      Value: false
+    # The MotionPlanning display carries its own robot model, planning scene,
+    # trajectory preview and the Plan/Execute buttons -- do not also add a
+    # RobotModel display, or the robot is drawn twice and z-fights.
+    - Class: moveit_rviz_plugin/MotionPlanning
+      Enabled: true
+      Name: MotionPlanning
+      Move Group Namespace: ""
+      Planning Scene Topic: /monitored_planning_scene
+      Robot Description: robot_description
+      Planning Request:
+        Colliding Link Color: 255; 0; 0
+        Goal State Alpha: 0.3
+        Goal State Color: 250; 128; 0
+        Planning Group: upper_body
+        Query Goal State: true
+        Query Start State: false
+        Show Workspace: false
+        Start State Alpha: 0.2
+        Start State Color: 0; 255; 0
+      Planning Scene:
+        Robot Alpha: 0.55
+        Show Robot Collision: false
+        Show Robot Visual: true
+        Show Scene Geometry: false
+      Planned Path:
+        Loop Animation: false
+        Show Robot Collision: false
+        Show Robot Visual: true
+        Show Trail: true
+        State Display Time: 0.05 s
+        Trajectory Topic: /display_planned_path
+      Scene Robot:
+        Robot Alpha: 0.5
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 30; 34; 40
+    Fixed Frame: pelvis
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 2.8
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 1.0
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05
+      Name: Current View
+      Near Clip Distance: 0.01
+      Pitch: 0.15
+      Target Frame: pelvis
+      Value: Orbit (rviz)
+      Yaw: 0.9
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 1000
+  Hide Left Dock: false
+  Hide Right Dock: true
+  MotionPlanning:
+    collapsed: false
+  Width: 1600
+  X: 40
+  Y: 30

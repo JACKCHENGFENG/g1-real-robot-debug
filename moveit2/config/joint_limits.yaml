@@ -1,0 +1,298 @@
+# Joint limits used by MoveIt2.
+#
+# Positions come straight from the URDF. Velocities deliberately do NOT:
+# the URDF carries the motor's no-load ceiling (32 rad/s at the elbow), and
+# a trajectory time-parameterised against that is far too fast for the real
+# arm. Values below are capped to something the hardware can actually do,
+# which is what makes max_velocity_scaling_factor meaningful.
+joint_limits:
+  left_hip_pitch_joint:
+    has_position_limits: true
+    min_position: -2.530700
+    max_position: 2.879800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 88.0
+  left_hip_roll_joint:
+    has_position_limits: true
+    min_position: -0.523600
+    max_position: 2.967100
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 139.0
+  left_hip_yaw_joint:
+    has_position_limits: true
+    min_position: -2.757600
+    max_position: 2.757600
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 88.0
+  left_knee_joint:
+    has_position_limits: true
+    min_position: -0.087267
+    max_position: 2.879800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 139.0
+  left_ankle_pitch_joint:
+    has_position_limits: true
+    min_position: -0.872670
+    max_position: 0.523600
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 35.0
+  left_ankle_roll_joint:
+    has_position_limits: true
+    min_position: -0.261800
+    max_position: 0.261800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 35.0
+  right_hip_pitch_joint:
+    has_position_limits: true
+    min_position: -2.530700
+    max_position: 2.879800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 88.0
+  right_hip_roll_joint:
+    has_position_limits: true
+    min_position: -2.967100
+    max_position: 0.523600
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 139.0
+  right_hip_yaw_joint:
+    has_position_limits: true
+    min_position: -2.757600
+    max_position: 2.757600
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 88.0
+  right_knee_joint:
+    has_position_limits: true
+    min_position: -0.087267
+    max_position: 2.879800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 139.0
+  right_ankle_pitch_joint:
+    has_position_limits: true
+    min_position: -0.872670
+    max_position: 0.523600
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 35.0
+  right_ankle_roll_joint:
+    has_position_limits: true
+    min_position: -0.261800
+    max_position: 0.261800
+    has_velocity_limits: true
+    max_velocity: 8.00
+    has_acceleration_limits: true
+    max_acceleration: 20.00
+    has_effort_limits: true
+    max_effort: 35.0
+  waist_yaw_joint:
+    has_position_limits: true
+    min_position: -2.618000
+    max_position: 2.618000
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 88.0
+  waist_roll_joint:
+    has_position_limits: true
+    min_position: -0.520000
+    max_position: 0.520000
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 35.0
+  waist_pitch_joint:
+    has_position_limits: true
+    min_position: -0.520000
+    max_position: 0.520000
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 35.0
+  left_shoulder_pitch_joint:
+    has_position_limits: true
+    min_position: -3.089200
+    max_position: 2.670400
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  left_shoulder_roll_joint:
+    has_position_limits: true
+    min_position: -1.588200
+    max_position: 2.251500
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  left_shoulder_yaw_joint:
+    has_position_limits: true
+    min_position: -2.618000
+    max_position: 2.618000
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  left_elbow_joint:
+    has_position_limits: true
+    min_position: -1.047200
+    max_position: 2.094400
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  left_wrist_roll_joint:
+    has_position_limits: true
+    min_position: -1.972222
+    max_position: 1.972222
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  left_wrist_pitch_joint:
+    has_position_limits: true
+    min_position: -1.614430
+    max_position: 1.614430
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 5.0
+  left_wrist_yaw_joint:
+    has_position_limits: true
+    min_position: -1.614430
+    max_position: 1.614430
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 5.0
+  right_shoulder_pitch_joint:
+    has_position_limits: true
+    min_position: -3.089200
+    max_position: 2.670400
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  right_shoulder_roll_joint:
+    has_position_limits: true
+    min_position: -2.251500
+    max_position: 1.588200
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  right_shoulder_yaw_joint:
+    has_position_limits: true
+    min_position: -2.618000
+    max_position: 2.618000
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  right_elbow_joint:
+    has_position_limits: true
+    min_position: -1.047200
+    max_position: 2.094400
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  right_wrist_roll_joint:
+    has_position_limits: true
+    min_position: -1.972222
+    max_position: 1.972222
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 25.0
+  right_wrist_pitch_joint:
+    has_position_limits: true
+    min_position: -1.614430
+    max_position: 1.614430
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 5.0
+  right_wrist_yaw_joint:
+    has_position_limits: true
+    min_position: -1.614430
+    max_position: 1.614430
+    has_velocity_limits: true
+    max_velocity: 1.50
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_effort_limits: true
+    max_effort: 5.0

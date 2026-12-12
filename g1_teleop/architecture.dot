@@ -1,0 +1,78 @@
+// Architecture of the g1_teleop package.
+//
+//   dot -Tsvg architecture.dot -o architecture.svg
+//
+// The point of the diagram is the layering: everything left of `core` is I/O,
+// everything in `core` is pure and therefore unit-testable.
+
+digraph g1_teleop {
+    rankdir = LR;
+    bgcolor = "#11151c";
+    fontname = "Helvetica";
+    fontsize = 11;
+    node [shape = box, style = "rounded,filled", fontname = "Helvetica",
+          fontsize = 10, color = "#3d7dff", fontcolor = "#d7dce3",
+          fillcolor = "#1c222c", penwidth = 1.2];
+    edge [color = "#5b6a7f", fontname = "Helvetica", fontsize = 9,
+          fontcolor = "#8f9aa8", penwidth = 1.1];
+
+    subgraph cluster_entry {
+        label = "entry points";
+        labeljust = l;
+        fontcolor = "#7f8b9c";
+        color = "#2f3946";
+        style = dashed;
+
+        app       [label = "app.py\nfixed-rate loop + CLI"];
+        run_sh    [label = "run_g1_teleop.sh\n(env wrapper)", shape = note];
+    }
+
+    subgraph cluster_core {
+        label = "pure logic (no I/O)";
+        labeljust = l;
+        fontcolor = "#7f8b9c";
+        color = "#2f3946";
+        style = dashed;
+
+        core      [label = "core.py\njoint table · gains · poses\nsequencer · SafetyLimiter",
+                   fillcolor = "#16233a", color = "#3d7dff", penwidth = 1.6];
+    }
+
+    subgraph cluster_io {
+        label = "I/O";
+        labeljust = l;
+        fontcolor = "#7f8b9c";
+        color = "#2f3946";
+        style = dashed;
+
+        transport [label = "transport.py\nUnitreeDdsTransport\nNullTransport · RecordingTransport"];
+        viewer    [label = "viewer_server.py\nHTTP :8765\n/ · /state · /health"];
+    }
+
+    subgraph cluster_target {
+        label = "targets";
+        labeljust = l;
+        fontcolor = "#7f8b9c";
+        color = "#2f3946";
+        style = dashed;
+
+        dds   [label = "rt/lowcmd\nunitree_hg/LowCmd", fillcolor = "#2a1f16", color = "#f0a020"];
+        state [label = "rt/lowstate\nunitree_hg/LowState", fillcolor = "#2a1f16", color = "#f0a020"];
+        sim   [label = "MuJoCo / real G1", shape = cylinder, fillcolor = "#2a1f16", color = "#f0a020"];
+        web   [label = "browser", shape = ellipse, fillcolor = "#1c222c", color = "#7f8b9c"];
+    }
+
+    run_sh    -> app       [label = "exec"];
+    app       -> core      [label = "sample(t), project()"];
+    app       -> transport [label = "write(cmd)"];
+    app       -> viewer    [label = "update(snapshot)"];
+
+    core      -> core      [label = "clamp / slew / blend", style = dotted, arrowhead = none];
+
+    transport -> dds       [label = "publish"];
+    state     -> transport [label = "subscribe"];
+    dds       -> sim       [dir = both, label = "DDS (Cyclone)"];
+    viewer    -> web       [label = "HTTP", style = dashed];
+
+    { rank = same; core; transport; }
+}

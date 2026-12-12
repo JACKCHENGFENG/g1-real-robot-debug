@@ -1,0 +1,99 @@
+# OMPL pipeline for the G1.
+#
+# Format note: `planning_plugin` is a single string and `request_adapters` is a
+# folded *string*, not a list -- passing a YAML list makes move_group abort with
+#   parameter 'ompl.request_adapters' has invalid type: expected [string] got [string_array]
+# This matches /opt/ros/humble/share/moveit_configs_utils/default_configs/.
+planning_plugin: ompl_interface/OMPLPlanner
+start_state_max_bounds_error: 0.1
+jiggle_fraction: 0.05
+request_adapters: >-
+  default_planner_request_adapters/AddTimeOptimalParameterization
+  default_planner_request_adapters/ResolveConstraintFrames
+  default_planner_request_adapters/FixWorkspaceBounds
+  default_planner_request_adapters/FixStartStateBounds
+  default_planner_request_adapters/FixStartStateCollision
+  default_planner_request_adapters/FixStartStatePathConstraints
+
+planner_configs:
+  AnytimePathShortening:
+    type: geometric::AnytimePathShortening
+    shortcut: 1
+    hybridize: 1
+    max_hybrid_paths: 24
+    num_planners: 4
+    planners: "RRTConnect,RRTConnect"
+  RRTConnect:
+    type: geometric::RRTConnect
+    range: 0.0
+  RRT:
+    type: geometric::RRT
+    range: 0.0
+    goal_bias: 0.05
+  RRTstar:
+    type: geometric::RRTstar
+    range: 0.0
+    goal_bias: 0.05
+    delay_collision_checking: 1
+  PRM:
+    type: geometric::PRM
+    max_nearest_neighbors: 10
+  EST:
+    type: geometric::EST
+    range: 0.0
+    goal_bias: 0.05
+  KPIECE:
+    type: geometric::KPIECE
+    range: 0.0
+    goal_bias: 0.05
+    border_fraction: 0.9
+    failed_expansion_score_factor: 0.5
+    min_valid_path_fraction: 0.5
+  BiTRRT:
+    type: geometric::BiTRRT
+    range: 0.0
+    temp_change_factor: 0.1
+    init_temperature: 100
+    cost_threshold: 1e300
+
+# Per-group settings. `projection_evaluator` matters: without a meaningful
+# projection the RRT variants degenerate in 7- and 17-DoF spaces.
+left_arm:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+    - RRT
+    - RRTstar
+    - PRM
+    - BiTRRT
+  projection_evaluator: joints(left_shoulder_pitch_joint,left_shoulder_roll_joint)
+  longest_valid_segment_fraction: 0.005
+
+right_arm:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+    - RRT
+    - RRTstar
+    - PRM
+    - BiTRRT
+  projection_evaluator: joints(right_shoulder_pitch_joint,right_shoulder_roll_joint)
+  longest_valid_segment_fraction: 0.005
+
+waist:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+    - RRT
+    - PRM
+  projection_evaluator: joints(waist_yaw_joint,waist_pitch_joint)
+  longest_valid_segment_fraction: 0.005
+
+upper_body:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+    - RRT
+    - AnytimePathShortening
+  projection_evaluator: joints(waist_yaw_joint,left_shoulder_pitch_joint,right_shoulder_pitch_joint)
+  longest_valid_segment_fraction: 0.005

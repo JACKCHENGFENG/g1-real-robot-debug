@@ -1,0 +1,156 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="g1_29dof_rev_1_0">
+
+  
+  <group name="left_arm">
+    <chain base_link="torso_link" tip_link="left_wrist_yaw_link" />
+  </group>
+  <group name="right_arm">
+    <chain base_link="torso_link" tip_link="right_wrist_yaw_link" />
+  </group>
+  <group name="waist">
+    <joint name="waist_yaw_joint" />
+    <joint name="waist_roll_joint" />
+    <joint name="waist_pitch_joint" />
+  </group>
+
+  
+  <group name="upper_body">
+    <group name="left_arm" />
+    <group name="right_arm" />
+    <group name="waist" />
+  </group>
+
+  
+  <end_effector name="left_hand" parent_link="left_wrist_yaw_link" group="left_arm" />
+  <end_effector name="right_hand" parent_link="right_wrist_yaw_link" group="right_arm" />
+
+  
+  
+  
+  
+  <group_state name="home" group="upper_body">
+    <joint name="waist_yaw_joint" value="0.0018" />
+    <joint name="waist_roll_joint" value="-0.0017" />
+    <joint name="waist_pitch_joint" value="-0.0349" />
+    <joint name="left_shoulder_pitch_joint" value="0.2901" />
+    <joint name="left_shoulder_roll_joint" value="0.1996" />
+    <joint name="left_shoulder_yaw_joint" value="-0.0030" />
+    <joint name="left_elbow_joint" value="0.9876" />
+    <joint name="left_wrist_roll_joint" value="0.1221" />
+    <joint name="left_wrist_pitch_joint" value="0.0476" />
+    <joint name="left_wrist_yaw_joint" value="0.0067" />
+    <joint name="right_shoulder_pitch_joint" value="0.2917" />
+    <joint name="right_shoulder_roll_joint" value="-0.1968" />
+    <joint name="right_shoulder_yaw_joint" value="0.0316" />
+    <joint name="right_elbow_joint" value="0.9889" />
+    <joint name="right_wrist_roll_joint" value="-0.1278" />
+    <joint name="right_wrist_pitch_joint" value="0.0393" />
+    <joint name="right_wrist_yaw_joint" value="-0.0020" />
+  </group_state>
+  <group_state name="home" group="left_arm">
+    <joint name="left_shoulder_pitch_joint" value="0.2901" />
+    <joint name="left_shoulder_roll_joint" value="0.1996" />
+    <joint name="left_shoulder_yaw_joint" value="-0.0030" />
+    <joint name="left_elbow_joint" value="0.9876" />
+    <joint name="left_wrist_roll_joint" value="0.1221" />
+    <joint name="left_wrist_pitch_joint" value="0.0476" />
+    <joint name="left_wrist_yaw_joint" value="0.0067" />
+  </group_state>
+  <group_state name="home" group="right_arm">
+    <joint name="right_shoulder_pitch_joint" value="0.2917" />
+    <joint name="right_shoulder_roll_joint" value="-0.1968" />
+    <joint name="right_shoulder_yaw_joint" value="0.0316" />
+    <joint name="right_elbow_joint" value="0.9889" />
+    <joint name="right_wrist_roll_joint" value="-0.1278" />
+    <joint name="right_wrist_pitch_joint" value="0.0393" />
+    <joint name="right_wrist_yaw_joint" value="-0.0020" />
+  </group_state>
+  <group_state name="home" group="waist">
+    <joint name="waist_yaw_joint" value="0.0018" />
+    <joint name="waist_roll_joint" value="-0.0017" />
+    <joint name="waist_pitch_joint" value="-0.0349" />
+  </group_state>
+  <group_state name="sim_home" group="upper_body">
+    <joint name="waist_yaw_joint" value="0.0000" />
+    <joint name="waist_roll_joint" value="0.0000" />
+    <joint name="waist_pitch_joint" value="0.0000" />
+    <joint name="left_shoulder_pitch_joint" value="0.1000" />
+    <joint name="left_shoulder_roll_joint" value="0.1000" />
+    <joint name="left_shoulder_yaw_joint" value="0.0000" />
+    <joint name="left_elbow_joint" value="0.3500" />
+    <joint name="left_wrist_roll_joint" value="0.0000" />
+    <joint name="left_wrist_pitch_joint" value="0.0000" />
+    <joint name="left_wrist_yaw_joint" value="0.0000" />
+    <joint name="right_shoulder_pitch_joint" value="0.1000" />
+    <joint name="right_shoulder_roll_joint" value="-0.1000" />
+    <joint name="right_shoulder_yaw_joint" value="0.0000" />
+    <joint name="right_elbow_joint" value="0.3500" />
+    <joint name="right_wrist_roll_joint" value="0.0000" />
+    <joint name="right_wrist_pitch_joint" value="0.0000" />
+    <joint name="right_wrist_yaw_joint" value="0.0000" />
+  </group_state>
+  <group_state name="sim_home" group="left_arm">
+    <joint name="left_shoulder_pitch_joint" value="0.1000" />
+    <joint name="left_shoulder_roll_joint" value="0.1000" />
+    <joint name="left_shoulder_yaw_joint" value="0.0000" />
+    <joint name="left_elbow_joint" value="0.3500" />
+    <joint name="left_wrist_roll_joint" value="0.0000" />
+    <joint name="left_wrist_pitch_joint" value="0.0000" />
+    <joint name="left_wrist_yaw_joint" value="0.0000" />
+  </group_state>
+  <group_state name="sim_home" group="right_arm">
+    <joint name="right_shoulder_pitch_joint" value="0.1000" />
+    <joint name="right_shoulder_roll_joint" value="-0.1000" />
+    <joint name="right_shoulder_yaw_joint" value="0.0000" />
+    <joint name="right_elbow_joint" value="0.3500" />
+    <joint name="right_wrist_roll_joint" value="0.0000" />
+    <joint name="right_wrist_pitch_joint" value="0.0000" />
+    <joint name="right_wrist_yaw_joint" value="0.0000" />
+  </group_state>
+  <group_state name="sim_home" group="waist">
+    <joint name="waist_yaw_joint" value="0.0000" />
+    <joint name="waist_roll_joint" value="0.0000" />
+    <joint name="waist_pitch_joint" value="0.0000" />
+  </group_state>
+
+  
+  <disable_collisions link1="pelvis" link2="pelvis_contour_link" reason="Adjacent" />
+  <disable_collisions link1="pelvis" link2="left_hip_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="left_hip_pitch_link" link2="left_hip_roll_link" reason="Adjacent" />
+  <disable_collisions link1="left_hip_roll_link" link2="left_hip_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="left_hip_yaw_link" link2="left_knee_link" reason="Adjacent" />
+  <disable_collisions link1="left_knee_link" link2="left_ankle_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="left_ankle_pitch_link" link2="left_ankle_roll_link" reason="Adjacent" />
+  <disable_collisions link1="pelvis" link2="right_hip_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="right_hip_pitch_link" link2="right_hip_roll_link" reason="Adjacent" />
+  <disable_collisions link1="right_hip_roll_link" link2="right_hip_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="right_hip_yaw_link" link2="right_knee_link" reason="Adjacent" />
+  <disable_collisions link1="right_knee_link" link2="right_ankle_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="right_ankle_pitch_link" link2="right_ankle_roll_link" reason="Adjacent" />
+  <disable_collisions link1="pelvis" link2="waist_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="waist_yaw_link" link2="waist_roll_link" reason="Adjacent" />
+  <disable_collisions link1="waist_roll_link" link2="torso_link" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="logo_link" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="head_link" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="imu_in_torso" reason="Adjacent" />
+  <disable_collisions link1="pelvis" link2="imu_in_pelvis" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="d435_link" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="mid360_link" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="left_shoulder_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="left_shoulder_pitch_link" link2="left_shoulder_roll_link" reason="Adjacent" />
+  <disable_collisions link1="left_shoulder_roll_link" link2="left_shoulder_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="left_shoulder_yaw_link" link2="left_elbow_link" reason="Adjacent" />
+  <disable_collisions link1="left_elbow_link" link2="left_wrist_roll_link" reason="Adjacent" />
+  <disable_collisions link1="left_wrist_roll_link" link2="left_wrist_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="left_wrist_pitch_link" link2="left_wrist_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="left_wrist_yaw_link" link2="left_rubber_hand" reason="Adjacent" />
+  <disable_collisions link1="torso_link" link2="right_shoulder_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="right_shoulder_pitch_link" link2="right_shoulder_roll_link" reason="Adjacent" />
+  <disable_collisions link1="right_shoulder_roll_link" link2="right_shoulder_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="right_shoulder_yaw_link" link2="right_elbow_link" reason="Adjacent" />
+  <disable_collisions link1="right_elbow_link" link2="right_wrist_roll_link" reason="Adjacent" />
+  <disable_collisions link1="right_wrist_roll_link" link2="right_wrist_pitch_link" reason="Adjacent" />
+  <disable_collisions link1="right_wrist_pitch_link" link2="right_wrist_yaw_link" reason="Adjacent" />
+  <disable_collisions link1="right_wrist_yaw_link" link2="right_rubber_hand" reason="Adjacent" />
+<group_state name="test_left_elbow_up" group="left_arm"><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="1.1376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /></group_state><group_state name="test_left_elbow_down" group="left_arm"><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="0.8376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /></group_state><group_state name="test_right_elbow_up" group="right_arm"><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="1.1389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state><group_state name="test_right_elbow_down" group="right_arm"><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="0.8389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state><group_state name="test_both_elbows_up" group="upper_body"><joint name="waist_yaw_joint" value="0.0018" /><joint name="waist_roll_joint" value="-0.0017" /><joint name="waist_pitch_joint" value="-0.0349" /><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="1.1376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="1.1389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state></robot>
