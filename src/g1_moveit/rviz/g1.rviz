@@ -87,14 +87,14 @@ Visualization Manager:
       Value: false
     - Class: rviz_default_plugins/Image
       Name: Camera
-      Enabled: false
+      Enabled: true
       Topic:
         Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
         Value: /camera/head/image_raw
-      Value: false
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 30; 34; 40
@@ -116,7 +116,7 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 2.6
+      Distance: 3.1
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.06
         Stereo Focal Distance: 1
@@ -125,16 +125,16 @@ Visualization Manager:
       Focal Point:
         X: 0
         Y: 0
-        Z: 0.85
+        Z: 0.30
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.01
-      Pitch: 0.2
+      Pitch: 0.30
       Target Frame: pelvis
       Value: Orbit (rviz)
-      Yaw: 0.7
+      Yaw: 0.9
     Saved: ~
 Window Geometry:
   Displays:

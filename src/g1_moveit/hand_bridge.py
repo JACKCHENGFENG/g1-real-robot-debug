@@ -231,6 +231,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.declare_parameter("still_time", 0.30)       # s
             self.declare_parameter("grasp_timeout", 8.0)     # s, hard cap
             self.declare_parameter("publish_state", True)
+            self.declare_parameter("state_rate_hz", 20.0)
+            self.declare_parameter("joint_states_topic", "/joint_states")
 
             gp = self.get_parameter
             self.kp = float(gp("kp").value)
@@ -243,6 +245,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.still_time = float(gp("still_time").value)
             self.grasp_timeout = float(gp("grasp_timeout").value)
             self.publish_state = bool(gp("publish_state").value)
+            self.state_period = 1.0 / max(float(gp("state_rate_hz").value), 1.0)
+            self._last_state = 0.0
             rate = float(gp("rate_hz").value)
             if rate <= 0.0:
                 raise ValueError("rate_hz must be positive")
@@ -277,6 +281,17 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     callback_group=self.group,
                 )
 
+            if self.publish_state:
+                # robot_state_publisher merges joint states by name, so adding
+                # the 14 finger joints here is enough to make RViz show the real
+                # finger pose: without it they sit at 0 (open) no matter what
+                # the hand is doing.
+                self.joint_state_pub = self.create_publisher(
+                    JointState, str(gp("joint_states_topic").value), 10
+                )
+            else:
+                self.joint_state_pub = None
+
             self.create_timer(1.0 / rate, self._tick, callback_group=self.group)
             self.get_logger().info(
                 f"Dex3 bridge ready: kp={self.kp} kd={self.kd} "
@@ -304,6 +319,34 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             js.name = list(JOINT_NAMES[side])
             js.position = list(q)
             pub.publish(js)
+
+        def _publish_joint_states(self) -> None:
+            """One combined message at ``state_rate_hz``.
+
+            The command loop runs at 100 Hz, which is far more than a joint
+            state needs; publishing both hands at 100 Hz would drown
+            ``/joint_states`` that the state bridge already fills at ~500 Hz.
+            """
+            if self.joint_state_pub is None:
+                return
+            now = time.monotonic()
+            if now - self._last_state < self.state_period:
+                return
+            names, positions = [], []
+            for side in SIDES:
+                q = self.measured[side]
+                if q is None:
+                    continue
+                names.extend(JOINT_NAMES[side])
+                positions.extend(q)
+            if not names:
+                return
+            self._last_state = now
+            js = JointState()
+            js.header.stamp = self.get_clock().now().to_msg()
+            js.name = names
+            js.position = list(positions)
+            self.joint_state_pub.publish(js)
 
         def _send(self, side: str, q: Sequence[float]) -> None:
             msg = HandCmd()
@@ -365,6 +408,7 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             max_step = self.max_velocity * period
             for side in SIDES:
                 self._publish_state(side)
+            self._publish_joint_states()
             with self._lock:
                 motions = list(self.motions.values())
             for motion in motions:
