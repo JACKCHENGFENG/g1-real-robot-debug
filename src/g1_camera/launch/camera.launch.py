@@ -42,7 +42,7 @@ LAUNCH_ARGS = (
     ("rate", "30.0", "publish rate, Hz"),
     ("remote_config", "true", "ask teleimager for ports and shapes"),
     ("publish_tf", "true", "broadcast static camera transforms"),
-    ("parent_frame", "head_link", "URDF link the camera is mounted on"),
+    ("parent_frame", "d435_link", "URDF link the camera is mounted on"),
     ("baseline", "0.06", "stereo baseline, metres"),
     ("params_file", str(PARAMS_FILE), "parameter file with the remaining defaults"),
 )

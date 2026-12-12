@@ -53,7 +53,7 @@ LAUNCH_ARGS = (
     ("host", "192.168.123.164", "robot address for the camera bridge"),
     ("camera_rate", "30.0", "camera publish rate, Hz"),
     ("publish_tf", "true", "broadcast the static camera transforms"),
-    ("parent_frame", "head_link", "URDF link the camera is mounted on"),
+    ("parent_frame", "d435_link", "URDF link the camera is mounted on"),
     ("baseline", "0.06", "stereo baseline, metres"),
 )
 

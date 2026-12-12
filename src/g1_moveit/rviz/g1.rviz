@@ -93,7 +93,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /camera/head/left/image_raw
+        Value: /camera/head/image_raw
       Value: false
   Enabled: true
   Global Options:

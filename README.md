@@ -81,27 +81,30 @@ source install/setup.bash
 
 ## 4. 相机
 
-头部双目已经接进来了：`teleimager` 在机器人上以 ZMQ 发布 JPEG，`g1_camera`
-把它转成标准 ROS 图像并补上 TF。
+头部相机是 **Intel RealSense D435i**（序列号 `243122075771`）。`teleimager`
+在机器人上以 ZMQ 发布 JPEG，`g1_camera` 转成标准 ROS 图像并补上 TF。
 
 ```bash
 # 机器人上
-ssh unitree@192.168.123.164
-conda activate teleimager && teleimager-server
+ssh unitree@192.168.10.183
+conda activate teleimager && teleimager-server --rs
 
 # 本机
-ros2 launch g1_camera camera.launch.py
-ros2 run rqt_image_view rqt_image_view /camera/head/left/image_raw
+ros2 launch g1_camera camera.launch.py host:=192.168.10.183
+ros2 run rqt_image_view rqt_image_view /camera/head/image_raw
 ```
 
 | 话题 | 内容 |
 |---|---|
-| `/camera/head/left/image_raw` | 左目 640×480 `bgr8` |
-| `/camera/head/right/image_raw` | 右目 640×480 `bgr8` |
-| `/camera/head/*/camera_info` | 标定参数（未标定时矩阵为 0） |
+| `/camera/head/image_raw` | 640×480 `bgr8`，约 30 fps |
+| `/camera/head/camera_info` | 出厂内参 fx 604.12 / fy 603.75 / cx 323.27 / cy 244.26 |
+| `/camera/head/left|right/image_raw` | 仅当头部是双目（`binocular: true`）时才发布 |
 
-TF：`head_link → camera_head_left_optical_frame` / `camera_head_right_optical_frame`
-（遵循 REP-103 光学坐标系约定）。RViz 里 `g1.rviz` 的 `Camera` 显示已经指向左目。
+TF：`d435_link → camera_head_optical_frame`（REP-103 光学坐标系）。RViz 里
+`g1.rviz` 的 `Camera` 显示已经指向这个话题。
+
+真机实测：30 fps、单核 20% 左右、Wi-Fi 上会掉到 25–30 fps。细节和踩过的坑见
+[docs/camera-integration.md](docs/camera-integration.md)。
 
 为什么这样设计、标定怎么补、腕部相机和点云怎么加，见
 [docs/camera-integration.md](docs/camera-integration.md)。

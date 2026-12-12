@@ -23,22 +23,22 @@ ros2 run rqt_image_view rqt_image_view /camera/head/left/image_raw
 
 | 话题 | 说明 |
 |---|---|
-| `/camera/head/left/image_raw` | 左目 640×480 `bgr8` |
-| `/camera/head/right/image_raw` | 右目 640×480 `bgr8` |
-| `/camera/head/{left,right}/camera_info` | 未标定时矩阵为 0（故意的） |
-| `/camera/<name>/image_raw` | 单目相机（如腕部） |
+| `/camera/head/image_raw` | 640×480 `bgr8`（D435i 彩色流，单目） |
+| `/camera/head/camera_info` | 出厂内参 |
+| `/camera/head/left|right/image_raw` | 仅当 `binocular: true`（双目拼接帧）时发布 |
+| `/camera/<name>/image_raw` | 其他单目相机（如腕部） |
 
 QoS：Best Effort，depth 1。上游 30 Hz，积压比丢帧更糟。
 
 ## TF
 
 ```
-head_link → camera_head_left_optical_frame
-          → camera_head_right_optical_frame
+d435_link → camera_head_optical_frame
 ```
 
-`mount_xyz` / `mount_rpy` / `baseline` / `intrinsics` 的默认值是**占位**，
-需要实测后填进 `config/camera.yaml`。详见
+`d435_link` 来自 URDF：它挂在 `torso_link` 下，俯仰 0.831 rad（47.6°），就是
+Unitree 给 D435 预留的安装位。`intrinsics` 是从设备读出来的实测值，
+`mount_xyz` / `mount_rpy` 仍是 0（假设光学中心与 link 原点重合）。详见
 [../../docs/camera-integration.md](../../docs/camera-integration.md)。
 
 ## 测试

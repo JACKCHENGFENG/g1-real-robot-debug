@@ -19,13 +19,16 @@ g1_camera:
 
     # --- transforms --------------------------------------------------------
     publish_tf: true
-    parent_frame: head_link
-    # Mount of the camera body in `parent_frame`, metres and radians.
-    # The URDF already carries a `d435_link` at
+    # The head unit is an Intel RealSense D435i, and the URDF was authored for
+    # exactly that sensor: `d435_link` hangs off torso_link at
     #   xyz: 0.0576235 0.01753 0.42987
-    #   rpy: 0 0.8307767239493009 0
-    # relative to torso_link; switch parent_frame to d435_link and leave these
-    # zeros if that mount matches your hardware.
+    #   rpy: 0 0.8307767239493009 0     <- 47.6 deg downward pitch
+    # so use it as the parent and leave the mount offsets at zero. Measured
+    # sanity check: with head_link as parent (identity mount) the images show
+    # the room ahead, but the real camera sees the floor -- consistent with a
+    # steep mounted-down pitch, not with a forward-looking head frame.
+    # Refine mount_rpy below only if the point cloud lands systematically off.
+    parent_frame: d435_link
     mount_xyz: [0.0, 0.0, 0.0]
     mount_rpy: [0.0, 0.0, 0.0]
     baseline: 0.06             # stereo baseline, metres -- measure yours
@@ -48,11 +51,15 @@ g1_camera:
     right_wrist_height: 480
 
     # --- calibration -------------------------------------------------------
-    # All zero means "not calibrated": CameraInfo is published with zero
-    # matrices rather than a made-up guess. Fill these in after a calibration
-    # run if you want projections or point clouds.
+    # Read from the D435i itself (pyrealsense2, serial 243122075771) for the
+    # 640x480@30 colour profile on 2026-12-12. Distortion coefficients are all
+    # zero on this unit, so CameraInfo publishes plumb_bob with d = 0, which is
+    # exact here rather than a simplification.
+    # Re-read these if you change the stream resolution: they are per-profile.
+    # All zero would mean "not calibrated" and CameraInfo would publish zero
+    # matrices on purpose.
     intrinsics:
-      fx: 0.0
-      fy: 0.0
-      cx: 0.0
-      cy: 0.0
+      fx: 604.12
+      fy: 603.75
+      cx: 323.27
+      cy: 244.26
