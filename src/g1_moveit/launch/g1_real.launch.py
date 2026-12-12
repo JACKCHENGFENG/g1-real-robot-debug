@@ -41,6 +41,10 @@ PKG = HERE.parent  # src/g1_moveit when run from a checkout
 SRC = PKG.parent  # src/ in a checkout, share/ when installed
 IN_SOURCE_TREE = SRC.name == "src"  # "share" once installed by colcon
 
+if IN_SOURCE_TREE:
+    sys.path.insert(0, str(SRC))
+from g1_moveit import model  # noqa: E402  (needs the path above)
+
 
 def _workspace_root() -> Path:
     """The repository root, i.e. the directory that holds ``third_party/``.
@@ -65,7 +69,7 @@ def _workspace_root() -> Path:
 WORKSPACE = _workspace_root()
 NODES = "g1_moveit"  # python package holding the node modules
 DEFAULT_URDF = (
-    WORKSPACE / "third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf"
+    WORKSPACE / "third_party/unitree_ros/robots/g1_description" / model.HAND_URDF
 )
 RVIZ_CONFIG = PKG / "rviz" / "g1.rviz"
 
@@ -80,6 +84,7 @@ LAUNCH_ARGS = (
     ("max_velocity", "0.3", "per-joint slew limit, rad/s"),
     ("weight_rate", "0.25", "arm_sdk hand-over ramp, 1/s"),
     ("auto_release_after", "2.0", "release the arms after N s without a goal"),
+    ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
 )
@@ -87,17 +92,7 @@ LAUNCH_ARGS = (
 
 def load_robot_description(urdf_path: str | Path) -> str:
     """Read the URDF and make every relative mesh path absolute."""
-    path = Path(urdf_path).expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"URDF not found: {path}")
-    root = ET.parse(path).getroot()
-    mesh_dir = path.parent
-    for mesh in root.iter("mesh"):
-        filename = mesh.get("filename")
-        if not filename or filename.startswith(("package://", "file://", "/")):
-            continue
-        mesh.set("filename", (mesh_dir / filename).as_uri())
-    return ET.tostring(root, encoding="unicode")
+    return model.load_robot_description(urdf_path)
 
 
 def _node(module: str) -> list[str]:
@@ -133,6 +128,7 @@ def _launch_setup(context: LaunchContext) -> list:
             f"   interface   : {arg['interface']}\n"
             f"   domain id   : {domain_id}\n"
             f"   DoF         : {arg['dof']}\n"
+            f"   hands       : {arg['hand']}\n"
             f"   slew limit  : {arg['max_velocity']} rad/s\n"
             f"   hand-over   : {arg['weight_rate']} /s\n"
             " Make sure the robot is standing and the arms are clear.\n"
@@ -184,6 +180,14 @@ def _launch_setup(context: LaunchContext) -> list:
         env=child_env,
     )
 
+    hand_bridge = ExecuteProcess(
+        cmd=_node("hand_bridge"),
+        output="screen",
+        emulate_tty=True,
+        env=child_env,
+        condition=IfCondition(LaunchConfiguration("hand")),
+    )
+
     rviz_node = Node(
         package="rviz2",
         executable="rviz2",
@@ -193,7 +197,8 @@ def _launch_setup(context: LaunchContext) -> list:
         output="screen",
     )
 
-    return [banner, robot_state_publisher, state_bridge, trajectory_executor, rviz_node]
+    return [banner, robot_state_publisher, state_bridge, trajectory_executor,
+            hand_bridge, rviz_node]
 
 
 def generate_launch_description() -> LaunchDescription:

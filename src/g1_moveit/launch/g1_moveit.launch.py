@@ -17,6 +17,7 @@ loaded with the configuration in ``config/``:
 from __future__ import annotations
 
 import os
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -37,6 +38,11 @@ from launch_ros.actions import Node
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent  # src/g1_moveit when run from a checkout
 SRC = PKG.parent  # src/ in a checkout, share/ when installed
+IN_SOURCE_TREE = SRC.name == "src"  # "share" once installed by colcon
+
+if IN_SOURCE_TREE:
+    sys.path.insert(0, str(SRC))
+from g1_moveit import model  # noqa: E402  (needs the path above)
 
 
 def _workspace_root() -> Path:
@@ -61,13 +67,14 @@ def _workspace_root() -> Path:
 
 WORKSPACE = _workspace_root()
 CONFIG = PKG / "config"
-URDF = WORKSPACE / "third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf"
+URDF = WORKSPACE / "third_party/unitree_ros/robots/g1_description" / model.HAND_URDF
 RVIZ_CONFIG = PKG / "rviz" / "g1_moveit.rviz"
 
 LAUNCH_ARGS = (
     ("dof", "29", "Degrees of freedom: 23 or 29"),
     ("domain_id", "1", "DDS domain id shared with MuJoCo"),
     ("interface", "lo", "DDS network interface"),
+    ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2 with the planning display"),
     ("bridge", "true", "also start the state bridge and trajectory executor"),
     ("max_velocity", "0.5", "per-joint slew limit for the arm executor, rad/s"),
@@ -80,15 +87,7 @@ LAUNCH_ARGS = (
 
 def load_urdf(urdf_path: Path = URDF) -> str:
     """URDF with relative mesh paths rewritten to absolute file:// URIs."""
-    urdf_path = Path(urdf_path).expanduser().resolve()
-    if not urdf_path.is_file():
-        raise FileNotFoundError(f"URDF not found: {urdf_path}")
-    root = ET.parse(urdf_path).getroot()
-    for mesh in root.iter("mesh"):
-        filename = mesh.get("filename")
-        if filename and not filename.startswith(("package://", "file://", "/")):
-            mesh.set("filename", (urdf_path.parent / filename).as_uri())
-    return ET.tostring(root, encoding="unicode")
+    return model.load_robot_description(urdf_path)
 
 
 def load_yaml(name: str) -> dict:
@@ -153,6 +152,7 @@ def _launch_setup(context: LaunchContext) -> list:
                             "dof": arg["dof"],
                             "domain_id": arg["domain_id"],
                             "interface": arg["interface"],
+                            "hand": arg["hand"],
                             "rviz": "false",
                             "max_velocity": arg["max_velocity"],
                             "weight_rate": arg["weight_rate"],
@@ -169,7 +169,8 @@ def _launch_setup(context: LaunchContext) -> list:
     actions.append(
         LogInfo(
             msg=(
-                "[g1_moveit] groups: left_arm, right_arm, waist, upper_body | "
+                "[g1_moveit] groups: left_arm, right_arm, waist, upper_body, "
+                "left_hand, right_hand | "
                 "pipeline: ompl | controller: g1_arm_controller | "
                 f"rviz={arg['rviz']} bridge={arg['bridge']} "
                 f"slew={arg['max_velocity']}rad/s excursion={arg['max_excursion']}rad"

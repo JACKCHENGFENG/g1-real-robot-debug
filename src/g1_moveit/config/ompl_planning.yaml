@@ -89,6 +89,23 @@ waist:
   projection_evaluator: joints(waist_yaw_joint,waist_pitch_joint)
   longest_valid_segment_fraction: 0.005
 
+# Fingers are joint-space only -- no IK, no pose goals -- and the only motion
+# ever asked of them is "open" or "close". RRTConnect is cheap in 7 DoF and
+# MoveIt refuses to plan a group that OMPL has no section for.
+left_hand:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+  projection_evaluator: joints(left_hand_index_0_joint,left_hand_middle_0_joint)
+  longest_valid_segment_fraction: 0.005
+
+right_hand:
+  default_planner_config: RRTConnect
+  planner_configs:
+    - RRTConnect
+  projection_evaluator: joints(right_hand_index_0_joint,right_hand_middle_0_joint)
+  longest_valid_segment_fraction: 0.005
+
 upper_body:
   default_planner_config: RRTConnect
   planner_configs:

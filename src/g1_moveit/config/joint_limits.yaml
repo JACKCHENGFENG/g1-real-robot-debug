@@ -296,3 +296,150 @@ joint_limits:
     max_acceleration: 3.75
     has_effort_limits: true
     max_effort: 5.0
+
+# --- Dex3-1 finger joints -------------------------------------------------
+# The URDF allows 12 rad/s on these (small motors, no load). Planning at that
+# speed would slam the fingers shut, so they are capped at 1.0 rad/s -- a full
+# 1.75 rad sweep then takes ~1.8 s, which is slow enough to watch and to stop.
+# hand_bridge applies its own slew limit on top; this one only bounds what
+# MoveIt2 may put into a trajectory.
+  left_hand_thumb_0_joint:
+    has_position_limits: true
+    min_position: -1.04719755
+    max_position: 1.04719755
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 2.45
+  left_hand_thumb_1_joint:
+    has_position_limits: true
+    min_position: -0.61086523
+    max_position: 1.04719755
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  left_hand_thumb_2_joint:
+    has_position_limits: true
+    min_position: 0.00000000
+    max_position: 1.74532925
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  left_hand_middle_0_joint:
+    has_position_limits: true
+    min_position: -1.57079632
+    max_position: 0.00000000
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  left_hand_middle_1_joint:
+    has_position_limits: true
+    min_position: -1.74532925
+    max_position: 0.00000000
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  left_hand_index_0_joint:
+    has_position_limits: true
+    min_position: -1.57079632
+    max_position: 0.00000000
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  left_hand_index_1_joint:
+    has_position_limits: true
+    min_position: -1.74532925
+    max_position: 0.00000000
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_thumb_0_joint:
+    has_position_limits: true
+    min_position: -1.04719755
+    max_position: 1.04719755
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 2.45
+  right_hand_thumb_1_joint:
+    has_position_limits: true
+    min_position: -1.04719755
+    max_position: 0.61086523
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_thumb_2_joint:
+    has_position_limits: true
+    min_position: -1.74532925
+    max_position: 0.00000000
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_middle_0_joint:
+    has_position_limits: true
+    min_position: 0.00000000
+    max_position: 1.57079632
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_middle_1_joint:
+    has_position_limits: true
+    min_position: 0.00000000
+    max_position: 1.74532925
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_index_0_joint:
+    has_position_limits: true
+    min_position: 0.00000000
+    max_position: 1.57079632
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40
+  right_hand_index_1_joint:
+    has_position_limits: true
+    min_position: 0.00000000
+    max_position: 1.74532925
+    has_velocity_limits: true
+    max_velocity: 1.00
+    has_acceleration_limits: true
+    max_acceleration: 2.50
+    has_effort_limits: true
+    max_effort: 1.40

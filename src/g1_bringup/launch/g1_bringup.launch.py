@@ -39,6 +39,7 @@ SRC = PKG.parent  # src/ in a checkout, share/ when installed
 LAUNCH_ARGS = (
     ("moveit", "true", "start the MoveIt2 arm stack"),
     ("camera", "true", "start the head camera bridge"),
+    ("hand", "true", "start the Dex3 hand bridge"),
     # --- arm stack pass-through -------------------------------------------
     ("dof", "29", "Degrees of freedom: 23 or 29"),
     ("domain_id", "1", "DDS domain id"),
@@ -107,6 +108,7 @@ def _launch_setup(context: LaunchContext) -> list:
                             "dof": arg["dof"],
                             "domain_id": arg["domain_id"],
                             "interface": arg["interface"],
+                            "hand": arg["hand"],
                             "rviz": arg["rviz"],
                             "max_velocity": arg["max_velocity"],
                             "weight_rate": arg["weight_rate"],

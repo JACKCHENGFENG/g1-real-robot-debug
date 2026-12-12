@@ -8,15 +8,15 @@ Unitree G1（29 自由度）的运动规划、遥操作与相机接入。代码�
 unitree_ws/
 ├── src/                    我们自己的代码，四个 ROS 2 包
 │   ├── g1_teleop/          关节级遥操作（CycloneDDS，不用 rclpy）
-│   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、MoveIt 配置与规划工具
+│   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
 │   ├── g1_camera/          teleimager → sensor_msgs/Image 桥接 + 相机 TF
-│   └── g1_bringup/         汇总启动（机械臂 + 相机，只含 launch）
+│   └── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
 ├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库
 │   ├── unitree_ros/        URDF / mesh（1.7G）
 │   └── unitree/            unitree_sdk2_python、unitree_mujoco、unitree_sdk2
 ├── scripts/                run_g1_teleop.sh
 ├── tools/                  fk_test.py（纯 numpy 正运动学自检）
-├── docs/                   布局说明、相机接入说明、迁移对照
+├── docs/                   布局说明、相机接入、灵巧手接入、迁移对照
 └── conftest.py             让 pytest 找到 src/ 下的包
 ```
 
@@ -77,6 +77,7 @@ source install/setup.bash
 | 只跑相机 | `ros2 launch g1_camera camera.launch.py` 或 `ros2 launch g1_bringup g1_bringup.launch.py moveit:=false` |
 | 手臂小幅度测试 | RViz 里 `Planning Group=left_arm`、`Goal State=test_left_elbow_up` |
 | 命令行执行增量动作 | `ros2 run g1_moveit execute_plan --delta left_elbow_joint=0.10` |
+| 手张开 / 合拢 | `ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"`（`true` 是合拢） |
 | 遥操作（务必先看安全） | `./scripts/run_g1_teleop.sh --dry-run` |
 
 ## 4. 相机
@@ -109,17 +110,37 @@ TF：`d435_link → camera_head_optical_frame`（REP-103 光学坐标系）。RV
 为什么这样设计、标定怎么补、腕部相机和点云怎么加，见
 [docs/camera-integration.md](docs/camera-integration.md)。
 
-## 5. 测试
+## 5. 灵巧手（Dex3-1）
+
+两只手各 7 个自由度，**不在 `/lowstate` 里** —— 它是独立的 DDS 设备，
+走 `/dex3/{left,right}/cmd` 和 `/dex3/{left,right}/state`。
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 239 passed
+ros2 launch g1_moveit g1_real.launch.py interface:=enp7s0f1 domain_id:=0
+
+ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: true}"   # 合拢
+ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张开
+```
+
+服务返回时动作已经做完，`message` 会告诉你**夹住了没有**
+（`grasped: fingers stalled …` / `closed without contact`）。
+`hand_bridge` 负责斜坡限速、URDF 限位、超时预算和静止检测，空闲时不发任何命令。
+
+模型已切到 `g1_29dof_with_hand_rev_1_0.urdf`，MoveIt2 的位姿目标打在
+`{left,right}_grasp_link`（指尖质心，不是掌心）。协议、参数、实测数据见
+[docs/hand-integration.md](docs/hand-integration.md)。
+
+## 6. 测试
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 264 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` 是必须的：本机 anyio/pytest 版本冲突会
 让插件自动加载失败。
 
-## 6. 安全（真机必读）
+## 7. 安全（真机必读）
 
 - **`/lowcmd` 归机器人自己的步态控制器所有**（约 990 Hz）。`g1_teleop` 会写
   全部 29 个电机，包括腿，**在能行走模式下绝不能对真机运行**。它只用于仿真或
@@ -133,7 +154,7 @@ python3 tools/fk_test.py                                      # 正运动学自�
   所以自由拖动大多会被拒，这是正确行为；用小幅度命名状态（`test_left_elbow_up` 等）。
 - 停止执行器用 `kill -INT`（触发降权重释放）。只关 RViz 不会交还手臂。
 
-## 7. `third_party/` 怎么恢复
+## 8. `third_party/` 怎么恢复
 
 这两个目录不纳入本仓库历史（详见 `.gitignore`），它们是上游代码：
 

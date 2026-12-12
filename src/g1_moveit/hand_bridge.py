@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""Drive the Dex3-1 hands over ``/dex3/{left,right}/cmd``.
+
+The hands are *not* part of ``/lowstate``: ``/lowstate`` carries 35 motor slots
+but only 0-28 are real body motors, the rest are zeros. Each Dex3-1 is a
+separate DDS device with its own 7 motors, reached through two topics::
+
+    /dex3/left/cmd          unitree_hg/HandCmd    -> this node publishes
+    /dex3/left/state        unitree_hg/HandState  <- 7 motors + press sensor
+    /lf/dex3/left/state     same data at ~9 Hz
+
+(rmw_cyclonedds maps ROS ``/dex3/left/cmd`` onto the robot's raw DDS topic
+``rt/dex3/left/cmd``, which is why the leading ``rt`` is absent here.)
+
+Command layout, from Unitree's ``g1_dex3_example.cpp``: ``motor_cmd[7]`` in URDF
+order -- ``thumb_0, thumb_1, thumb_2, middle_0, middle_1, index_0, index_1`` --
+position-controlled through ``q`` with ``kp`` / ``kd``. ``mode`` is a bitfield:
+low 4 bits are the motor id, bits 4-6 the status (``0x01`` = enabled), bit 7 a
+timeout flag. So the enabled mode byte for motor *i* is ``i | 0x10``.
+
+Why a bridge instead of letting the caller publish directly:
+
+* **Slew limit.** A step command to a 7-motor hand with ``kp=1.5`` is a small
+  impact, but repeated impacts are how fingers get worn out. Everything is
+  ramped at ``max_velocity``.
+* **Start from the measured pose.** The first command of a motion is the
+  measured ``q``, not the target, so nothing jumps.
+* **Stall detection.** Position control gives a free grasp signal: while
+  closing, if ``q`` stops following the command the fingers are on an object.
+  That is more reliable here than ``press_sensor_state``, which is present but
+  uncalibrated on this unit.
+* **Bounded motion.** Every service call has a timeout, and nothing is ever
+  published while idle -- a dead node leaves the hand where it was, which is the
+  safe failure for a hand that is holding an object.
+
+Services (``std_srvs/SetBool``)::
+
+    # close until the fingers stall (grasp) or the closed pose is reached
+    ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: true}"
+    # open fully
+    ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
+
+The response is sent when the motion finishes, so a caller learns whether
+something was actually grabbed.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Sequence, Tuple
+
+FINGERS: Tuple[str, ...] = (
+    "thumb_0",
+    "thumb_1",
+    "thumb_2",
+    "middle_0",
+    "middle_1",
+    "index_0",
+    "index_1",
+)
+
+SIDES: Tuple[str, ...] = ("left", "right")
+
+JOINT_NAMES: Dict[str, Tuple[str, ...]] = {
+    side: tuple(f"{side}_hand_{n}_joint" for n in FINGERS) for side in SIDES
+}
+
+#: URDF position limits, same order as :data:`FINGERS`. The right hand is the
+#: mirror image: the thumb flexes negative and the fingers flex positive.
+LIMITS: Dict[str, Tuple[Tuple[float, float], ...]] = {
+    "left": (
+        (-1.04719755, 1.04719755),
+        (-0.61086523, 1.04719755),
+        (0.0, 1.74532925),
+        (-1.57079632, 0.0),
+        (-1.74532925, 0.0),
+        (-1.57079632, 0.0),
+        (-1.74532925, 0.0),
+    ),
+    "right": (
+        (-1.04719755, 1.04719755),
+        (-1.04719755, 0.61086523),
+        (-1.74532925, 0.0),
+        (0.0, 1.57079632),
+        (0.0, 1.74532925),
+        (0.0, 1.57079632),
+        (0.0, 1.74532925),
+    ),
+}
+
+#: Fully extended. Every joint at 0 is inside both hands' limits.
+OPEN: Dict[str, Tuple[float, ...]] = {side: (0.0,) * 7 for side in SIDES}
+
+#: The pose both hands rest in when nothing commands them, measured on this
+#: robot (2026-12-12). It stops just short of the URDF limits, which is what the
+#: firmware itself does, so it presses the fingers against each other only
+#: lightly -- use it as the "closed" target instead of the mechanical limit.
+CLOSED: Dict[str, Tuple[float, ...]] = {
+    "left": (-0.029, 0.916, 1.498, -1.472, -1.666, -1.454, -1.693),
+    "right": (-0.026, -0.983, -1.622, 1.536, 1.712, 1.541, 1.708),
+}
+
+
+def mode_bits(motor_id: int, status: int = 1, timeout: int = 0) -> int:
+    """The ``HandCmd.motor_cmd[i].mode`` byte.
+
+    ``status=1`` enables the motor; ``timeout=1`` is what Unitree's ``stop``
+    command sets alongside ``kp=kd=0`` to release a hand.
+    """
+    return (motor_id & 0x0F) | ((status & 0x07) << 4) | ((timeout & 0x01) << 7)
+
+
+def clamp(q: Sequence[float], side: str) -> Tuple[float, ...]:
+    """Project a 7-vector into the side's URDF limits."""
+    return tuple(
+        min(max(float(v), lo), hi) for v, (lo, hi) in zip(q, LIMITS[side])
+    )
+
+
+def slew(current: Sequence[float], target: Sequence[float], max_step: float) -> Tuple[float, ...]:
+    """Move each joint toward ``target`` by at most ``max_step``.
+
+    Never overshoots: a joint closer than ``max_step`` lands exactly on target,
+    so a finished motion is bit-identical to the requested pose.
+    """
+    if max_step <= 0.0:
+        raise ValueError("max_step must be positive")
+    out = []
+    for c, t in zip(current, target):
+        d = float(t) - float(c)
+        if abs(d) <= max_step:
+            out.append(float(t))
+        else:
+            out.append(float(c) + max_step * (1.0 if d > 0 else -1.0))
+    return tuple(out)
+
+
+def max_error(measured: Sequence[float], commanded: Sequence[float]) -> float:
+    return max(abs(float(a) - float(b)) for a, b in zip(measured, commanded))
+
+
+def stalled(
+    measured: Sequence[float],
+    commanded: Sequence[float],
+    velocities: Sequence[float],
+    stall_error: float,
+    stall_velocity: float,
+) -> bool:
+    """True when the fingers stopped following the command.
+
+    A finger that is against an object keeps a large position error while its
+    velocity goes to zero. A finger that is merely slow still has a velocity in
+    the commanded direction, which is why both conditions are required.
+    """
+    err = max_error(measured, commanded)
+    speed = max(abs(float(v)) for v in velocities) if velocities else 0.0
+    return err > stall_error and speed < stall_velocity
+
+
+def settled(
+    at_target: bool,
+    err: float,
+    speed: float,
+    settle_error: float,
+    stall_velocity: float,
+    still_for: float,
+    still_time: float,
+) -> bool:
+    """True when a motion is over: the ramp finished and the fingers stopped.
+
+    ``at_target`` is part of the contract on purpose. On the first control tick
+    ``commanded`` equals the measured pose, so ``err`` is zero before anything
+    has moved; testing ``err`` alone ends every motion instantly.
+    """
+    if not at_target:
+        return False
+    if err < settle_error:
+        return True
+    return speed < stall_velocity and still_for >= still_time
+
+
+@dataclass
+class Motion:
+    """One open/close request in flight."""
+
+    side: str
+    target: Tuple[float, ...]
+    closing: bool
+    deadline: float
+    commanded: Tuple[float, ...]
+    still_since: Optional[float] = None
+    stall_since: Optional[float] = None
+    done: threading.Event = field(default_factory=threading.Event)
+    grasped: bool = False
+    message: str = ""
+    ever_stalled: bool = False
+
+
+# --------------------------------------------------------------------------
+# ROS node
+# --------------------------------------------------------------------------
+
+def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
+    import argparse
+
+    import rclpy
+    from rclpy.callback_groups import ReentrantCallbackGroup
+    from rclpy.executors import MultiThreadedExecutor
+    from rclpy.node import Node
+    from sensor_msgs.msg import JointState
+    from std_srvs.srv import SetBool
+    from unitree_hg.msg import HandCmd, HandState, MotorCmd
+
+    class HandBridge(Node):
+        def __init__(self) -> None:
+            super().__init__("g1_hand")
+            self.declare_parameter("left_cmd_topic", "/dex3/left/cmd")
+            self.declare_parameter("right_cmd_topic", "/dex3/right/cmd")
+            self.declare_parameter("left_state_topic", "/dex3/left/state")
+            self.declare_parameter("right_state_topic", "/dex3/right/state")
+            self.declare_parameter("rate_hz", 100.0)
+            self.declare_parameter("kp", 1.5)
+            self.declare_parameter("kd", 0.1)
+            self.declare_parameter("max_velocity", 1.0)      # rad/s per joint
+            self.declare_parameter("stall_error", 0.20)      # rad
+            self.declare_parameter("stall_velocity", 0.15)   # rad/s
+            self.declare_parameter("stall_time", 0.25)       # s
+            self.declare_parameter("settle_error", 0.06)     # rad
+            self.declare_parameter("still_time", 0.30)       # s
+            self.declare_parameter("grasp_timeout", 8.0)     # s, hard cap
+            self.declare_parameter("publish_state", True)
+
+            gp = self.get_parameter
+            self.kp = float(gp("kp").value)
+            self.kd = float(gp("kd").value)
+            self.max_velocity = float(gp("max_velocity").value)
+            self.stall_error = float(gp("stall_error").value)
+            self.stall_velocity = float(gp("stall_velocity").value)
+            self.stall_time = float(gp("stall_time").value)
+            self.settle_error = float(gp("settle_error").value)
+            self.still_time = float(gp("still_time").value)
+            self.grasp_timeout = float(gp("grasp_timeout").value)
+            self.publish_state = bool(gp("publish_state").value)
+            rate = float(gp("rate_hz").value)
+            if rate <= 0.0:
+                raise ValueError("rate_hz must be positive")
+
+            self.group = ReentrantCallbackGroup()
+            self.motions: Dict[str, Motion] = {}
+            self.measured: Dict[str, Optional[Tuple[float, ...]]] = {s: None for s in SIDES}
+            self.velocities: Dict[str, Tuple[float, ...]] = {s: (0.0,) * 7 for s in SIDES}
+            self.cmd_pub = {}
+            self.state_pub = {}
+            self._lock = threading.Lock()
+
+            for side in SIDES:
+                self.cmd_pub[side] = self.create_publisher(
+                    HandCmd, str(gp(f"{side}_cmd_topic").value), 10
+                )
+                self.create_subscription(
+                    HandState,
+                    str(gp(f"{side}_state_topic").value),
+                    self._make_state_cb(side),
+                    1,
+                    callback_group=self.group,
+                )
+                if self.publish_state:
+                    self.state_pub[side] = self.create_publisher(
+                        JointState, f"/g1_hand/{side}/state", 10
+                    )
+                self.create_service(
+                    SetBool,
+                    f"/g1_hand/{side}/grip",
+                    self._make_grip_cb(side),
+                    callback_group=self.group,
+                )
+
+            self.create_timer(1.0 / rate, self._tick, callback_group=self.group)
+            self.get_logger().info(
+                f"Dex3 bridge ready: kp={self.kp} kd={self.kd} "
+                f"vmax={self.max_velocity} rad/s, stall>{self.stall_error} rad "
+                f"@{self.stall_time}s"
+            )
+
+        # -- feedback ---------------------------------------------------
+        def _make_state_cb(self, side: str):
+            def cb(msg: HandState) -> None:
+                q = tuple(float(m.q) for m in msg.motor_state)
+                v = tuple(float(m.dq) for m in msg.motor_state)
+                self.measured[side] = q
+                self.velocities[side] = v
+
+            return cb
+
+        def _publish_state(self, side: str) -> None:
+            pub = self.state_pub.get(side)
+            q = self.measured[side]
+            if pub is None or q is None:
+                return
+            js = JointState()
+            js.header.stamp = self.get_clock().now().to_msg()
+            js.name = list(JOINT_NAMES[side])
+            js.position = list(q)
+            pub.publish(js)
+
+        def _send(self, side: str, q: Sequence[float]) -> None:
+            msg = HandCmd()
+            msg.reserve = [0, 0, 0, 0]
+            for i, value in enumerate(q):
+                cmd = MotorCmd()
+                cmd.mode = mode_bits(i)
+                cmd.q = float(value)
+                cmd.dq = 0.0
+                cmd.tau = 0.0
+                cmd.kp = self.kp
+                cmd.kd = self.kd
+                cmd.reserve = 0
+                msg.motor_cmd.append(cmd)
+            self.cmd_pub[side].publish(msg)
+
+        # -- service ----------------------------------------------------
+        def _make_grip_cb(self, side: str):
+            def cb(request: SetBool.Request, response: SetBool.Response):
+                with self._lock:
+                    if side in self.motions:
+                        response.success = False
+                        response.message = f"{side} hand is busy"
+                        return response
+                    measured = self.measured[side]
+                    if measured is None:
+                        response.success = False
+                        response.message = f"no {side} hand state yet"
+                        return response
+                    target = clamp(CLOSED[side] if request.data else OPEN[side], side)
+                    # Budget the time from the distance actually to travel: a
+                    # fixed timeout is either too tight for a full sweep or too
+                    # loose to catch a stuck finger.
+                    travel = max(abs(t - m) for t, m in zip(target, measured))
+                    budget = travel / self.max_velocity + self.still_time + 1.0
+                    budget = min(max(budget, 2.0), self.grasp_timeout)
+                    motion = Motion(
+                        side=side,
+                        target=target,
+                        closing=bool(request.data),
+                        deadline=time.monotonic() + budget,
+                        commanded=measured,
+                    )
+                    self.motions[side] = motion
+                self.get_logger().info(
+                    f"{side}: {'closing' if motion.closing else 'opening'} "
+                    f"from {tuple(round(v, 3) for v in measured)}"
+                )
+                motion.done.wait(budget + 1.0)
+                response.success = bool(motion.message) and not motion.message.startswith("timeout")
+                response.message = motion.message or "no result (waited too long)"
+                return response
+
+            return cb
+
+        # -- control loop -----------------------------------------------
+        def _tick(self) -> None:
+            period = 1.0 / float(self.get_parameter("rate_hz").value)
+            max_step = self.max_velocity * period
+            for side in SIDES:
+                self._publish_state(side)
+            with self._lock:
+                motions = list(self.motions.values())
+            for motion in motions:
+                side = motion.side
+                measured = self.measured[side]
+                if measured is None:
+                    continue
+                now = time.monotonic()
+                motion.commanded = slew(motion.commanded, motion.target, max_step)
+                self._send(side, motion.commanded)
+
+                err = max_error(measured, motion.commanded)
+                speed = max(abs(v) for v in self.velocities[side])
+                at_target = motion.commanded == motion.target
+
+                # A finger on an object keeps a large error while its velocity
+                # goes to zero. Only meaningful while closing.
+                if motion.closing and stalled(
+                    measured, motion.commanded, self.velocities[side],
+                    self.stall_error, self.stall_velocity,
+                ):
+                    # Require it to persist: a finger that briefly lags the
+                    # ramp is not an object, but one that has stopped following
+                    # it for stall_time is.
+                    if motion.stall_since is None:
+                        motion.stall_since = now
+                    if now - motion.stall_since >= self.stall_time:
+                        motion.grasped = True
+                        motion.message = (
+                            f"grasped: fingers stalled {err:.2f} rad short of "
+                            f"the closed pose"
+                        )
+                        self._finish(motion)
+                        continue
+                else:
+                    motion.stall_since = None
+
+                # kp=1.5 leaves a steady-state error of up to ~0.15 rad, so
+                # "reached the target" has to mean "the ramp finished and the
+                # fingers stopped", not "err < epsilon". Both halves are needed:
+                # on the first tick commanded == measured, so an err-only test
+                # would declare success before anything had moved.
+                if at_target and err >= self.settle_error and speed < self.stall_velocity:
+                    if motion.still_since is None:
+                        motion.still_since = now
+                else:
+                    motion.still_since = None
+                still_for = 0.0 if motion.still_since is None else now - motion.still_since
+                if settled(at_target, err, speed, self.settle_error,
+                           self.stall_velocity, still_for, self.still_time):
+                    motion.message = (
+                        f"closed without contact (err {err:.2f} rad)"
+                        if motion.closing
+                        else f"open (err {err:.2f} rad)"
+                    )
+                    self._finish(motion)
+                    continue
+
+                if time.monotonic() > motion.deadline:
+                    motion.message = (
+                        f"timeout after {self.grasp_timeout:.1f}s "
+                        f"(err {err:.2f} rad, commanded "
+                        f"{tuple(round(v, 2) for v in motion.commanded)})"
+                    )
+                    self._finish(motion)
+
+        def _finish(self, motion: Motion) -> None:
+            with self._lock:
+                self.motions.pop(motion.side, None)
+            self.get_logger().info(f"{motion.side}: {motion.message}")
+            motion.done.set()
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    rclpy.init(args=list(argv) if argv is not None else None)
+    node = HandBridge()
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
+    return _ros_main(argv)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

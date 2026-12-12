@@ -40,6 +40,7 @@ setup(
             "trajectory = g1_moveit.trajectory:main",
             "execute_plan = g1_moveit.execute_plan:main",
             "arm_sdk_smoke_test = g1_moveit.arm_sdk_smoke_test:main",
+            "hand_bridge = g1_moveit.hand_bridge:main",
         ],
     },
 )

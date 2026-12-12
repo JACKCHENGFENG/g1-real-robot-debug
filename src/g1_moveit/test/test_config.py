@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from g1_moveit import model
 from g1_moveit import state_bridge as bridge
 from g1_moveit import trajectory as tj
 
@@ -24,7 +25,26 @@ CONFIG = PKG / "config"
 LAUNCH = PKG / "launch"
 RVIZ = PKG / "rviz"
 WORKSPACE = PKG.parents[1]
-URDF = WORKSPACE / "third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf"
+#: The robot has Dex3-1 hands, so tests must read the same URDF the launch
+#: files load. ``g1_29dof_rev_1_0.urdf`` is the handless variant and no longer
+#: describes this machine.
+URDF = WORKSPACE / "third_party/unitree_ros/robots/g1_description" / model.HAND_URDF
+
+FINGER_JOINTS = {
+    f"{side}_hand_{n}_joint"
+    for side in ("left", "right")
+    for n in ("thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1")
+}
+
+_DESCRIPTION: ET.Element | None = None
+
+
+def description_root() -> ET.Element:
+    """The URDF as MoveIt2 sees it: meshes resolved, grasp links added."""
+    global _DESCRIPTION
+    if _DESCRIPTION is None:
+        _DESCRIPTION = ET.fromstring(model.load_robot_description(URDF))
+    return _DESCRIPTION
 
 
 def _load_module(filename: str):
@@ -204,6 +224,17 @@ def test_srdf_defines_the_expected_planning_groups(srdf_root):
     assert {"left_arm", "right_arm", "waist", "upper_body"} <= groups
 
 
+@pytest.mark.skipif(not URDF.exists(), reason="g1 URDF not present")
+def test_srdf_robot_name_matches_the_urdf(srdf_root):
+    """MoveIt needs both names to be equal.
+
+    When they differ it logs "Semantic description is not specified for the
+    same robot as the URDF" and keeps going, which makes the failure easy to
+    miss -- so it is asserted here instead.
+    """
+    assert srdf_root.get("name") == description_root().get("name")
+
+
 def test_srdf_upper_body_is_exactly_the_arm_sdk_joint_set(srdf_root):
     """The combined group must match what /arm_sdk is allowed to drive."""
     by_name = {g.get("name"): g for g in srdf_root.findall("group")}
@@ -228,7 +259,7 @@ def test_srdf_upper_body_is_exactly_the_arm_sdk_joint_set(srdf_root):
 
 def _chain_joints(base: str, tip: str) -> set:
     """Revolute joints on the URDF path from ``base`` to ``tip``."""
-    root = ET.parse(URDF).getroot()
+    root = description_root()
     parent_of = {}
     joint_of = {}
     for j in root.findall("joint"):
@@ -246,7 +277,7 @@ def _chain_joints(base: str, tip: str) -> set:
 
 @pytest.mark.skipif(not URDF.exists(), reason="g1 URDF not present")
 def test_srdf_references_only_real_links(srdf_root):
-    urdf_links = {link.get("name") for link in ET.parse(URDF).getroot().findall("link")}
+    urdf_links = {link.get("name") for link in description_root().findall("link")}
     referenced = set()
     for chain in srdf_root.findall(".//chain"):
         referenced |= {chain.get("base_link"), chain.get("tip_link")}
@@ -278,7 +309,7 @@ def test_kinematics_covers_both_arms():
 
 def test_joint_limits_cover_every_motor():
     limits = yaml.safe_load((CONFIG / "joint_limits.yaml").read_text(encoding="utf-8"))
-    assert set(limits["joint_limits"]) == set(tj.URDF_JOINT_NAMES)
+    assert set(limits["joint_limits"]) == set(tj.URDF_JOINT_NAMES) | FINGER_JOINTS
     for name, entry in limits["joint_limits"].items():
         assert entry["has_position_limits"] is True
         assert entry["min_position"] < entry["max_position"]
@@ -305,6 +336,56 @@ def test_joint_limits_match_the_urdf():
             f"{name}: planning velocity {entry['max_velocity']} exceeds the URDF "
             f"ceiling {urdf_velocity}"
         )
+
+
+# --------------------------------------------------------------------------
+# Dex3-1 hands and the grasp frame
+# --------------------------------------------------------------------------
+
+@pytest.mark.skipif(not URDF.exists(), reason="g1 URDF not present")
+def test_the_urdf_models_the_dex3_hands():
+    """The robot has Dex3-1 hands; the handless URDF must not come back."""
+    root = description_root()
+    joints = {j.get("name") for j in root.findall("joint")}
+    links = {link.get("name") for link in root.findall("link")}
+    assert FINGER_JOINTS <= joints
+    assert "left_rubber_hand" not in links
+
+
+def test_launch_files_load_the_hand_urdf():
+    for name in ("g1.launch.py", "g1_moveit.launch.py", "g1_real.launch.py"):
+        text = (LAUNCH / name).read_text(encoding="utf-8")
+        assert "model.HAND_URDF" in text, f"{name} does not use the hand URDF"
+        assert "g1_29dof_rev_1_0.urdf" not in text, f"{name} still hardcodes the rubber-hand URDF"
+
+
+def test_srdf_has_one_group_per_hand(srdf_root):
+    by_name = {g.get("name"): g for g in srdf_root.findall("group")}
+    for side in ("left", "right"):
+        group = by_name[f"{side}_hand"]
+        joints = {j.get("name") for j in group.findall("joint")}
+        assert joints == {n for n in FINGER_JOINTS if n.startswith(f"{side}_hand_")}
+
+
+def test_arm_chains_end_at_the_grasp_link(srdf_root):
+    """Pose goals must target the pinch point, not the wrist."""
+    tips = {c.get("tip_link") for c in srdf_root.findall(".//chain")}
+    assert {model.grasp_link("left"), model.grasp_link("right")} <= tips
+
+
+@pytest.mark.skipif(not URDF.exists(), reason="g1 URDF not present")
+def test_grasp_link_hangs_off_the_palm_at_the_fingertip_centroid():
+    joint_of = {j.find("child").get("link"): j for j in description_root().findall("joint")}
+    for side in ("left", "right"):
+        link = model.grasp_link(side)
+        assert link in joint_of, f"{link} missing from the description"
+        joint = joint_of[link]
+        assert joint.get("type") == "fixed"
+        assert joint.find("parent").get("link") == f"{side}_hand_palm_link"
+        xyz = [float(v) for v in joint.find("origin").get("xyz").split()]
+        # 9 cm out of the palm; the sign of y follows the side.
+        assert xyz[0] == pytest.approx(model.GRASP[side][2][0], abs=1e-6)
+        assert xyz[1] == pytest.approx(model.GRASP[side][2][1], abs=1e-6)
 
 
 def test_upper_body_velocities_are_practical():
@@ -467,3 +548,27 @@ def test_srdf_keeps_a_simulation_home_state(srdf_root):
     names = {(s.get("name"), s.get("group")) for s in srdf_root.findall("group_state")}
     assert ("sim_home", "upper_body") in names
     assert ("home", "upper_body") in names
+
+
+def test_launches_start_the_hand_bridge():
+    """The hands are only usable if the bridge is actually started."""
+    for name in ("g1.launch.py", "g1_real.launch.py"):
+        text = (LAUNCH / name).read_text(encoding="utf-8")
+        assert '("hand", "true"' in text, f"{name} has no hand launch argument"
+        assert "hand_bridge" in text, f"{name} does not start hand_bridge"
+
+
+def test_hand_bridge_entry_point_is_registered():
+    setup_py = (PKG / "setup.py").read_text(encoding="utf-8")
+    assert "hand_bridge = g1_moveit.hand_bridge:main" in setup_py
+
+
+def test_setup_py_declares_every_module_node():
+    """Each console script must point at a module that exists."""
+    setup_py = (PKG / "setup.py").read_text(encoding="utf-8")
+    for line in setup_py.splitlines():
+        line = line.strip()
+        if " = g1_moveit." not in line:
+            continue
+        module = line.split(" = g1_moveit.")[1].split(":")[0]
+        assert (PKG / f"{module}.py").is_file(), f"missing module for entry point: {module}"

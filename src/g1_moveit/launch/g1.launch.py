@@ -33,6 +33,10 @@ PKG = HERE.parent  # src/g1_moveit when run from a checkout
 SRC = PKG.parent  # src/ in a checkout, share/ when installed
 IN_SOURCE_TREE = SRC.name == "src"  # "share" once installed by colcon
 
+if IN_SOURCE_TREE:
+    sys.path.insert(0, str(SRC))
+from g1_moveit import model  # noqa: E402  (needs the path above)
+
 
 def _workspace_root() -> Path:
     """The repository root, i.e. the directory that holds ``third_party/``.
@@ -57,7 +61,7 @@ def _workspace_root() -> Path:
 WORKSPACE = _workspace_root()
 NODES = "g1_moveit"  # python package holding the node modules
 DEFAULT_URDF = (
-    WORKSPACE / "third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf"
+    WORKSPACE / "third_party/unitree_ros/robots/g1_description" / model.HAND_URDF
 )
 RVIZ_CONFIG = PKG / "rviz" / "g1.rviz"
 
@@ -68,6 +72,7 @@ LAUNCH_ARGS = (
     ("state_topic", "/lowstate", "unitree_hg/LowState topic"),
     ("arm_sdk_topic", "/arm_sdk", "unitree_hg/LowCmd topic for the arms"),
     ("trajectory_topic", "/g1_arm_trajectory", "trajectory_msgs/JointTrajectory input"),
+    ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
     ("max_velocity", "0.5", "per-joint slew limit for the arm executor, rad/s"),
@@ -85,20 +90,7 @@ def load_robot_description(urdf_path: str | Path) -> str:
     has no notion of "the directory the URDF came from". Relative
     ``meshes/xyz.STL`` references therefore only resolve if we rewrite them.
     """
-    path = Path(urdf_path).expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"URDF not found: {path}")
-    root = ET.parse(path).getroot()
-    mesh_dir = path.parent
-    rewritten = 0
-    for mesh in root.iter("mesh"):
-        filename = mesh.get("filename")
-        if not filename or filename.startswith(("package://", "file://", "/")):
-            continue
-        mesh.set("filename", (mesh_dir / filename).as_uri())
-        rewritten += 1
-    print(f"[g1.launch] {path.name}: {rewritten} mesh paths resolved")
-    return ET.tostring(root, encoding="unicode")
+    return model.load_robot_description(urdf_path)
 
 
 def _node(module: str) -> list[str]:
@@ -172,6 +164,14 @@ def _launch_setup(context: LaunchContext) -> list:
         env=child_env,
     )
 
+    hand_bridge = ExecuteProcess(
+        cmd=_node("hand_bridge"),
+        output="screen",
+        emulate_tty=True,
+        env=child_env,
+        condition=IfCondition(LaunchConfiguration("hand")),
+    )
+
     rviz_node = Node(
         package="rviz2",
         executable="rviz2",
@@ -181,7 +181,8 @@ def _launch_setup(context: LaunchContext) -> list:
         output="screen",
     )
 
-    return [robot_state_publisher, state_bridge, trajectory_executor, rviz_node]
+    return [robot_state_publisher, state_bridge, trajectory_executor,
+            hand_bridge, rviz_node]
 
 
 def generate_launch_description() -> LaunchDescription:
