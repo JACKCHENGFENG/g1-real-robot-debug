@@ -1,0 +1,58 @@
+# Defaults for the G1 head camera bridge.
+#
+#   ros2 run g1_camera camera --ros-args --params-file <this file>
+#   ros2 launch g1_camera camera.launch.py
+#
+# Values here matter in two situations:
+#   * the robot is not reachable, so teleimager's own config cannot be fetched
+#   * you want to override a single field without editing the robot
+#
+# When teleimager *is* reachable its reported zmq_port / image_shape / fps win;
+# `use_remote_config: false` forces these local values instead.
+g1_camera:
+  ros__parameters:
+    # --- where the robot is ------------------------------------------------
+    host: 192.168.123.164      # wired address; Wi-Fi is 192.168.10.183
+    config_port: 60000
+    use_remote_config: true
+    rate_hz: 30.0
+
+    # --- transforms --------------------------------------------------------
+    publish_tf: true
+    parent_frame: head_link
+    # Mount of the camera body in `parent_frame`, metres and radians.
+    # The URDF already carries a `d435_link` at
+    #   xyz: 0.0576235 0.01753 0.42987
+    #   rpy: 0 0.8307767239493009 0
+    # relative to torso_link; switch parent_frame to d435_link and leave these
+    # zeros if that mount matches your hardware.
+    mount_xyz: [0.0, 0.0, 0.0]
+    mount_rpy: [0.0, 0.0, 0.0]
+    baseline: 0.06             # stereo baseline, metres -- measure yours
+
+    # --- stream selection --------------------------------------------------
+    head_enabled: true
+    head_zmq_port: 55555
+    head_width: 1280           # both sensors side by side
+    head_height: 480
+    head_binocular: true
+
+    left_wrist_enabled: false
+    left_wrist_zmq_port: 55556
+    left_wrist_width: 640
+    left_wrist_height: 480
+
+    right_wrist_enabled: false
+    right_wrist_zmq_port: 55557
+    right_wrist_width: 640
+    right_wrist_height: 480
+
+    # --- calibration -------------------------------------------------------
+    # All zero means "not calibrated": CameraInfo is published with zero
+    # matrices rather than a made-up guess. Fill these in after a calibration
+    # run if you want projections or point clouds.
+    intrinsics:
+      fx: 0.0
+      fy: 0.0
+      cx: 0.0
+      cy: 0.0

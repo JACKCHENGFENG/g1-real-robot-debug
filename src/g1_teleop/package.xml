@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>g1_teleop</name>
+  <version>0.1.0</version>
+  <description>
+    Joint-level teleoperation app for the Unitree G1 over CycloneDDS: pose
+    sequencing, safety limiting and a browser viewer. Uses unitree_sdk2py
+    rather than rclpy.
+  </description>
+  <maintainer email="kailab0003@example.com">kailab0003</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>python3-numpy</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
