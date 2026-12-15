@@ -46,6 +46,7 @@ something was actually grabbed.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -210,6 +211,7 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.node import Node
     from sensor_msgs.msg import JointState
+    from std_msgs.msg import Float64MultiArray
     from std_srvs.srv import SetBool
     from unitree_hg.msg import HandCmd, HandState, MotorCmd
 
@@ -278,6 +280,16 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     SetBool,
                     f"/g1_hand/{side}/grip",
                     self._make_grip_cb(side),
+                    callback_group=self.group,
+                )
+                # A grasp usually needs a pose that is neither open nor shut: the
+                # fingers have to be half curled before they go down to an object
+                # on a table, or the extended fingers reach the table top first.
+                self.create_subscription(
+                    Float64MultiArray,
+                    f"/g1_hand/{side}/target",
+                    self._make_target_cb(side),
+                    10,
                     callback_group=self.group,
                 )
 
@@ -399,6 +411,44 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 response.success = bool(motion.message) and not motion.message.startswith("timeout")
                 response.message = motion.message or "no result (waited too long)"
                 return response
+
+            return cb
+
+        def _make_target_cb(self, side: str):
+            """Drive the fingers to an explicit pose (7 values, URDF order)."""
+
+            def cb(msg: "Float64MultiArray") -> None:
+                if len(msg.data) != len(FINGERS):
+                    self.get_logger().warn(
+                        f"{side}: target needs {len(FINGERS)} values, got "
+                        f"{len(msg.data)} -- ignored"
+                    )
+                    return
+                if not all(math.isfinite(float(v)) for v in msg.data):
+                    self.get_logger().warn(f"{side}: non-finite target -- ignored")
+                    return
+                target = clamp(tuple(float(v) for v in msg.data), side)
+                with self._lock:
+                    if side in self.motions:
+                        self.get_logger().warn(f"{side} hand is busy, target ignored")
+                        return
+                    measured = self.measured[side]
+                    if measured is None:
+                        self.get_logger().warn(f"no {side} hand state yet")
+                        return
+                    travel = max(abs(t - m) for t, m in zip(target, measured))
+                    budget = travel / self.max_velocity + self.still_time + 1.0
+                    budget = min(max(budget, 2.0), self.grasp_timeout)
+                    self.motions[side] = Motion(
+                        side=side,
+                        target=target,
+                        closing=False,
+                        deadline=time.monotonic() + budget,
+                        commanded=measured,
+                    )
+                self.get_logger().info(
+                    f"{side}: moving to {tuple(round(v, 2) for v in target)}"
+                )
 
             return cb
 

@@ -185,4 +185,24 @@
   <disable_collisions link1="right_hand_middle_0_link" link2="right_hand_middle_1_link" reason="Adjacent" />
   <disable_collisions link1="right_hand_palm_link" link2="right_hand_index_0_link" reason="Adjacent" />
   <disable_collisions link1="right_hand_index_0_link" link2="right_hand_index_1_link" reason="Adjacent" />
+  <!-- The shoulder housing is modelled inside the torso shell: these two meshes
+       overlap by 3-7 mm in every arm pose, including the measured rest pose.
+       Left enabled, every state looks "in collision" and the contacts that
+       matter (an elbow driven through the belly) are lost in the noise. -->
+  <disable_collisions link1="torso_link" link2="left_shoulder_roll_link" reason="Default" />
+  <disable_collisions link1="torso_link" link2="left_shoulder_yaw_link" reason="Default" />
+  <disable_collisions link1="torso_link" link2="right_shoulder_roll_link" reason="Default" />
+  <disable_collisions link1="torso_link" link2="right_shoulder_yaw_link" reason="Default" />
+  <!-- Same story one level down: in the *measured* rest pose the open thumb
+       rests 2 mm inside the hip shell, so the hand-down start state reads as a
+       collision and OMPL refuses to plan out of it at all. The palm and the
+       other fingers keep guarding the hip. -->
+  <disable_collisions link1="right_hip_pitch_link" link2="right_hand_thumb_2_link" reason="Default" />
+  <disable_collisions link1="left_hip_pitch_link" link2="left_hand_thumb_2_link" reason="Default" />
+  <!-- At rest both hands sit in their measured curled pose, which presses the
+       thumb tip into the palm by 0.1 mm. The hand really is closed there, so
+       the model's "collision" is the pose itself, and it makes the whole
+       current state invalid, and OMPL then refuses to plan anything. -->
+  <disable_collisions link1="right_hand_palm_link" link2="right_hand_thumb_2_link" reason="Default" />
+  <disable_collisions link1="left_hand_palm_link" link2="left_hand_thumb_2_link" reason="Default" />
 <group_state name="test_left_elbow_up" group="left_arm"><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="1.1376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /></group_state><group_state name="test_left_elbow_down" group="left_arm"><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="0.8376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /></group_state><group_state name="test_right_elbow_up" group="right_arm"><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="1.1389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state><group_state name="test_right_elbow_down" group="right_arm"><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="0.8389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state><group_state name="test_both_elbows_up" group="upper_body"><joint name="waist_yaw_joint" value="0.0018" /><joint name="waist_roll_joint" value="-0.0017" /><joint name="waist_pitch_joint" value="-0.0349" /><joint name="left_shoulder_pitch_joint" value="0.2901" /><joint name="left_shoulder_roll_joint" value="0.1996" /><joint name="left_shoulder_yaw_joint" value="-0.0030" /><joint name="left_elbow_joint" value="1.1376" /><joint name="left_wrist_roll_joint" value="0.1221" /><joint name="left_wrist_pitch_joint" value="0.0476" /><joint name="left_wrist_yaw_joint" value="0.0067" /><joint name="right_shoulder_pitch_joint" value="0.2917" /><joint name="right_shoulder_roll_joint" value="-0.1968" /><joint name="right_shoulder_yaw_joint" value="0.0316" /><joint name="right_elbow_joint" value="1.1389" /><joint name="right_wrist_roll_joint" value="-0.1278" /><joint name="right_wrist_pitch_joint" value="0.0393" /><joint name="right_wrist_yaw_joint" value="-0.0020" /></group_state></robot>

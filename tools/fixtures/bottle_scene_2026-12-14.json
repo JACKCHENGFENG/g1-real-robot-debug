@@ -1,0 +1,51 @@
+{
+ "measured_at": "2026-12-14T20:45+09:00",
+ "method": "head D435i depth aligned to colour via tools/measure_scene.py on the robot; teleimager-server stopped; 5-frame median; bottle moved ~4 cm back by the user",
+ "pose_source": "tools/fixtures/current_pose.json (waist joints give the pelvis->torso transform)",
+ "frame": "pelvis (x forward, y left, z up)",
+ "table": {
+  "plane_normal": [
+   -0.06663902814276343,
+   -0.011124238049387874,
+   0.997715135324712
+  ],
+  "plane_offset": -0.053032036885095696,
+  "note": "n . p = offset; n points up, i.e. out of the table. z(x,y) = (offset - nx*x - ny*y) / nz",
+  "z_at_origin": -0.053153485406268915,
+  "note_edges": "near edge re-extracted at x=0.2545 (visible far part 0.7035, y -0.340..0.364); user moved the bottle back, table unchanged",
+  "x_min": 0.2545338632758357,
+  "x_max": 0.7035204653159461,
+  "y_min": -0.3402697834363156,
+  "y_max": 0.36439740759635053
+ },
+ "bottle": {
+  "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
+  "axis_base_xy": [
+   0.3426480651440997,
+   -0.016589356971303634
+  ],
+  "axis_point": [
+   0.3426480651440997,
+   -0.016589356971303634,
+   0.04214860807204788
+  ],
+  "axis_point_note": "axis_point xy = measured axis; z from the circle fit; table at this xy is z=-0.03045",
+  "axis_direction": "along the table normal",
+  "body_radius_m": 0.03321574750082137,
+  "body_top_h_m": 0.115,
+  "shoulder_top_h_m": 0.135,
+  "neck_radius_m": 0.0145,
+  "cap_top_h_m": 0.1788,
+  "top_z_m": 0.14911682077333632,
+  "mass_kg": null,
+  "note": "diameter 66.4 mm from the circle fit; body silhouette 70.2 x 73.7 mm (transparent bottle, slightly worse depth now); heights above the table plane; cap_top_h_m = measured total height; mass not measured (~0.43 kg at water density)",
+  "silhouette_u_m": 0.07023475714544308,
+  "silhouette_v_m": 0.0736569957333161
+ },
+ "reach": {
+  "max_shoulder_to_grasp_link_m": 0.5412,
+  "bottle_to_shoulder_m_at_z0.047": 0.4358,
+  "note": "shoulder = right_shoulder_pitch_link origin; distances recomputed for the bottle position measured 20:45",
+  "bottle_to_shoulder_m_at_grasp_h0.08": 0.43
+ }
+}

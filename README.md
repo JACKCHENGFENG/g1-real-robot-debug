@@ -1,4 +1,4 @@
-# unitree_ws — Unitree G1 工作区
+# G1 真机调试项目 — Unitree G1 工作区
 
 Unitree G1（29 自由度）的运动规划、遥操作与相机接入。代码以 **ROS 2 包**组织，
 既可以直接从源码树运行（不需要编译），也可以用 `colcon build` 安装后
@@ -11,16 +11,22 @@ unitree_ws/
 │   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
 │   ├── g1_camera/          teleimager → sensor_msgs/Image 桥接 + 相机 TF
 │   └── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
-├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库
-│   ├── unitree_ros/        URDF / mesh（1.7G）
-│   └── unitree/            unitree_sdk2_python、unitree_mujoco、unitree_sdk2
-├── scripts/                run_g1_teleop.sh
-├── tools/                  fk_test.py（纯 numpy 正运动学自检）
-├── docs/                   布局说明、相机接入、灵巧手接入、迁移对照
+├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库（恢复方法见第 8 节）
+│   ├── unitree_ros/        URDF / mesh（约 1.7G）
+│   └── unitree/            unitree_sdk2_python、unitree_mujoco
+├── scripts/                run_g1_teleop.sh、run_g1_moveit.sh（单实例启停）
+├── tools/                  fk_test.py（正运动学自检）、urdf2mjcf.py、mujoco_grasp.py
+│   └── fixtures/           可复现的失败样本（MuJoCo 的默认输入）
+├── docs/                   布局说明、相机接入、灵巧手接入、迁移对照、**事故记录**
+├── AGENTS.md               **给 AI 助手的第一页（硬规则）**
 └── conftest.py             让 pytest 找到 src/ 下的包
 ```
 
 细节见 [docs/workspace-layout.md](docs/workspace-layout.md)。
+
+> **动真机之前请先读 [AGENTS.md](AGENTS.md) 和 [docs/incidents.md](docs/incidents.md)。**
+> 这两份是踩过的坑：手臂暴走、肘部卡进躯干、规划一直失败、抓取压到桌面。
+> 用 AI 编程助手的话，`AGENTS.md` / `CLAUDE.md` 会被自动载入。
 
 ---
 
@@ -31,7 +37,7 @@ unitree_ws/
 | ROS 2 | Humble（`/opt/ros/humble`） |
 | DDS | CycloneDDS，`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` |
 | 消息定义 | `~/unitree_ros2/cyclonedds_ws/install/setup.bash` 提供 `unitree_hg` |
-| 有线网卡 | `enp7s0f1`，本机 192.168.123.222，机器人 192.168.123.161 / .164 |
+| 有线网卡 | `enp7s0f1`，本机 192.168.123.170（DHCP），机器人 192.168.123.164 |
 | 无线 | 机器人 192.168.10.183 |
 
 `~/unitree_ros2/setup.sh` 里写死了无线网卡 `wlp0s20f3`，有线连接时必须自己覆盖：
@@ -140,6 +146,25 @@ python3 tools/fk_test.py                                      # 正运动学自�
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` 是必须的：本机 anyio/pytest 版本冲突会
 让插件自动加载失败。
 
+## 6.5 MuJoCo 预演
+
+`tools/urdf2mjcf.py` 把 **`g1_moveit` 用的同一份 URDF**（含 14 个手指关节、两个
+抓取帧）转成 MJCF，所以仿真里的机器人就是规划器眼里的机器人（55 个 link 的正运动
+学与 URDF 完全一致，0.0000 mm）。`tools/mujoco_grasp.py` 在实测的桌子/物体场景里
+重放真机的轨迹：
+
+```bash
+pip3 install --user mujoco                     # 一次性
+python3 tools/mujoco_grasp.py probe            # 最终位姿的静态干涉
+MUJOCO_GL=glfw python3 tools/mujoco_grasp.py run \
+    --finger-level 0.55 --render /tmp/g1_mujoco/frames
+python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
+```
+
+结论和边界（哪些能信、哪些不能信）写在 [docs/mujoco.md](docs/mujoco.md)。
+最重要的一条：**录下来的那份 `grasp_plan.json` 会把小臂压到桌面上，末端差 9 cm，
+全程没碰到物体——不要重放它。**
+
 ## 7. 安全（真机必读）
 
 - **`/lowcmd` 归机器人自己的步态控制器所有**（约 990 Hz）。`g1_teleop` 会写
@@ -156,12 +181,28 @@ python3 tools/fk_test.py                                      # 正运动学自�
 
 ## 8. `third_party/` 怎么恢复
 
-这两个目录不纳入本仓库历史（详见 `.gitignore`），它们是上游代码：
+这三个目录不纳入本仓库历史（详见 `.gitignore`），它们是上游代码。新机器上
+可以按下面的命令重建；提交号是本次验证过的那一版：
 
 ```bash
-cd third_party/unitree_ros && git remote -v     # unitree_ros 官方仓库
-cd ../../third_party/unitree/unitree_mujoco && git remote -v
+mkdir -p third_party/unitree
+
+git clone https://github.com/unitreerobotics/unitree_ros.git \
+  third_party/unitree_ros
+git -C third_party/unitree_ros checkout deeb607
+
+git clone https://github.com/unitreerobotics/unitree_mujoco.git \
+  third_party/unitree/unitree_mujoco
+git -C third_party/unitree/unitree_mujoco checkout c598f10
+
+git clone https://github.com/unitreerobotics/unitree_sdk2_python.git \
+  third_party/unitree/unitree_sdk2_python
+git -C third_party/unitree/unitree_sdk2_python checkout 814556d
 ```
 
+`third_party/unitree_ros` 约 1.7G（主要是 mesh），不想拉历史可以加
+`--filter=blob:none`。`third_party/unitree/opt` 是本机安装的 SDK 产物，不属于
+上游仓库，也不入库。
+
 上一轮数据丢失后是用 `git restore .` 从 `third_party/unitree_ros` 自己的
-git 历史恢复的，所以**不要删除这些 `.git` 目录**。
+git 历史恢复的，所以本地已有的 `.git` 目录**不要删除**。

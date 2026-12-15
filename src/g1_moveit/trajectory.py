@@ -64,7 +64,10 @@ URDF_JOINT_NAMES: Tuple[str, ...] = (
 )
 
 GAIN_TABLE: Dict[int, Tuple[float, float]] = {
-    # Arms: the values the reference arm_sdk example uses.
+    # Arms: the values the reference arm_sdk example uses. Do NOT raise these
+    # to stiffen tracking: kp=150/kd=3 was tried on 2026-12-14 to kill the
+    # ~0.17 rad gravity droop at full reach, and the arm oscillated violently.
+    # The droop has to be handled by commanding past it, not by gain.
     15: (60.0, 1.5), 16: (60.0, 1.5), 17: (60.0, 1.5), 18: (60.0, 1.5),
     19: (60.0, 1.5), 20: (60.0, 1.5), 21: (60.0, 1.5),
     22: (60.0, 1.5), 23: (60.0, 1.5), 24: (60.0, 1.5), 25: (60.0, 1.5),
@@ -621,6 +624,7 @@ def make_node_class():
             self.declare_parameter("max_plan_velocity", DEFAULT_MAX_PLAN_VELOCITY)
             self.declare_parameter("serve_action", True)
             self.declare_parameter("action_name", DEFAULT_ACTION_NAME)
+            self.declare_parameter("single_publisher", True)
 
             dof = int(self.get_parameter("dof").value)
             self.rate_hz = float(self.get_parameter("rate_hz").value)
@@ -646,6 +650,13 @@ def make_node_class():
                 depth=10,
                 reliability=ReliabilityPolicy.RELIABLE,
             )
+            # Before we become a second owner of /arm_sdk.  See
+            # docs/incidents.md I-1: on 2026-12-14 a bad restart left two of
+            # these nodes publishing 500 Hz frames with different targets and
+            # the arm thrashed.  Nothing has been published yet at this point
+            # (the timer is created below), so the wait costs nothing.
+            if bool(self.get_parameter("single_publisher").value):
+                self._refuse_if_someone_else_publishes()
             self.cmd_pub = self.create_publisher(LowCmd, self.arm_sdk_topic, qos)
             self.create_subscription(LowState, self.state_topic, self._on_state, qos)
             self.create_subscription(
@@ -675,6 +686,51 @@ def make_node_class():
                 f"{self.trajectory_topic} -> {self.arm_sdk_topic} at {self.rate_hz:.0f} Hz "
                 f"({dof} DoF, {len(self.commander.joints)} arm/waist joints)"
             )
+
+        def _refuse_if_someone_else_publishes(self) -> None:
+            """Become the only publisher of ``arm_sdk_topic``, or do not run.
+
+            ``scripts/run_g1_moveit.sh`` scans the process table for this, but a
+            hand-rolled restart can slip past it -- that is exactly what
+            happened on 2026-12-14 (docs/incidents.md I-1).  Two nodes at 500 Hz
+            with different targets make the arm fight itself, so this is a hard
+            refusal rather than a warning.
+
+            The check waits for DDS discovery: a publisher that is already
+            there only shows up in the graph after its announcement arrives.
+            2 s is short, but the failure mode is a 500 Hz publisher that has
+            been running for minutes, so it has announced itself long ago.  The
+            weight channel is still 0 and no frame has been sent, so nothing
+            happens on the robot during the wait.
+            """
+            deadline = time.monotonic() + 2.0
+            while True:
+                try:
+                    # No name filter: both stacks use the node name
+                    # "g1_trajectory", so comparing names would hide exactly
+                    # the duplicate we are looking for.  This call happens
+                    # before our own publisher exists, so every entry is
+                    # somebody else.
+                    others = list(
+                        self.get_publishers_info_by_topic(self.arm_sdk_topic))
+                except Exception as exc:  # graph API unavailable: stay permissive
+                    self.get_logger().warning(
+                        f"single-publisher check skipped: {exc}")
+                    return
+                if others:
+                    names = ", ".join(sorted({i.node_name for i in others}))
+                    message = (
+                        f"{self.arm_sdk_topic} is already published by {names}. "
+                        "Refusing to start a second owner: two of these nodes "
+                        "make the arm fight itself (docs/incidents.md I-1). "
+                        "Stop the other stack with "
+                        "'scripts/run_g1_moveit.sh stop' first, or pass "
+                        "--allow-multiple-publishers if this is deliberate.")
+                    self.get_logger().error(message)
+                    raise RuntimeError(message)
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(0.1)
 
         # -- callbacks -----------------------------------------------------
 
@@ -936,6 +992,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--auto-release-after", type=float, default=5.0,
                    help="release the arms after N s without a new goal (0 disables)")
     p.add_argument("--no-action", action="store_true", help="do not serve FollowJointTrajectory")
+    p.add_argument("--allow-multiple-publishers", action="store_true",
+                   help="skip the single-owner check on the arm_sdk topic "
+                        "(default: refuse to run if another node publishes there)")
     p.add_argument("--dry-run", action="store_true", help="print one frame and exit")
     return p
 
@@ -969,6 +1028,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         _make_param("max_excursion", args.max_excursion),
         _make_param("max_plan_velocity", args.max_plan_velocity),
         _make_param("serve_action", not args.no_action),
+        _make_param("single_publisher", not args.allow_multiple_publishers),
     ]
     node = node_class(parameter_overrides=overrides)
     # The action server's execute callback blocks while a goal runs, so a
