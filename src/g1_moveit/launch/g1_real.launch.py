@@ -84,6 +84,8 @@ LAUNCH_ARGS = (
     ("max_velocity", "0.3", "per-joint slew limit, rad/s"),
     ("weight_rate", "0.25", "arm_sdk hand-over ramp, 1/s"),
     ("auto_release_after", "2.0", "release the arms after N s without a goal"),
+    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (right arm)"),
+    ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
     ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
@@ -164,17 +166,19 @@ def _launch_setup(context: LaunchContext) -> list:
         env=child_env,
     )
 
+    trajectory_cmd = _node("trajectory") + [
+        "--dof", arg["dof"],
+        "--trajectory-topic", arg["trajectory_topic"],
+        "--arm-sdk-topic", arg["arm_sdk_topic"],
+        "--rate-hz", arg["rate_hz"],
+        "--max-velocity", arg["max_velocity"],
+        "--weight-rate", arg["weight_rate"],
+        "--auto-release-after", arg["auto_release_after"],
+    ]
+    if arg["gravity_ff"].lower() == "true":
+        trajectory_cmd += ["--gravity-ff", "--gravity-scale", arg["gravity_scale"]]
     trajectory_executor = ExecuteProcess(
-        cmd=_node("trajectory")
-        + [
-            "--dof", arg["dof"],
-            "--trajectory-topic", arg["trajectory_topic"],
-            "--arm-sdk-topic", arg["arm_sdk_topic"],
-            "--rate-hz", arg["rate_hz"],
-            "--max-velocity", arg["max_velocity"],
-            "--weight-rate", arg["weight_rate"],
-            "--auto-release-after", arg["auto_release_after"],
-        ],
+        cmd=trajectory_cmd,
         output="screen",
         emulate_tty=True,
         env=child_env,

@@ -1,5 +1,11 @@
 # 离线 MoveIt 规划 + MuJoCo 回放（2026-12-15 更新）
 
+> **当前状态（2026-12-15 20:33）：** 20:26 计划已在 20:32 执行到合手；用户确认
+> **瓶子确实抓住了**，但桌子被用户移动过，固定场景没有实时更新。执行后右手
+> 停在部分闭合的抓取手形，20:26 计划的 `start_state` 已过期；当前没有可重放的
+> 计划，MoveIt 当前姿态有效。下一步必须改成实时场景更新 + 闭环反馈。真机动作
+> 仍需先给用户看目标和数字并等确认。
+
 目标：在 **带桌子/瓶子的 MoveIt 场景**里规划右臂，把轨迹先送进 MuJoCo 跑一遍。
 全程离线：隔离 ROS domain，不启动 `/arm_sdk`，真机不动。
 
@@ -10,10 +16,16 @@
 | `tools/measure_scene.py` | 在机器人上用头部 D435i 量桌面平面和桌面上的物体（必须在机器人上跑，且先停 teleimager；见下文） |
 | `src/g1_moveit/launch/g1_plan.launch.py` | 离线规划栈：robot_state_publisher + move_group + 静态状态/场景节点；`rviz:=false` 可完全无界面。**没有** state bridge / hand bridge / 轨迹执行器 |
 | `src/g1_moveit/rviz/g1_plan.rviz` | 规划视图：`right_arm` 组、显示场景几何（桌子/瓶子） |
-| `tools/moveit_plan_state.py` | 发布 `current_pose.json` + `current_hands.json` 的 `/joint_states`（**右手设为张开**），并把桌子 + 4 段瓶子加到 `/apply_planning_scene` |
+| `tools/moveit_plan_state.py` | 发布 `current_pose.json` + `current_hands.json` 的 `/joint_states`（`--right-hand open` 是规划假设，默认；`real` 为实测闭手），并把桌子 + 4 段瓶子加到 `/apply_planning_scene` |
 | `tools/moveit_plan.py` | `/plan_kinematic_path`（OMPL）到 q_pre + `/compute_cartesian_path` 垂直下落到目标；保存 `tools/fixtures/moveit_plan.json`；发布 `/display_planned_path` |
+| `tools/moveit_plan_staged.py` | 先用**闭手** OMPL 到 15 cm pre-grasp，检查张手状态有效后再规划**开手** Cartesian 下探；保存分段计划 `tools/fixtures/moveit_plan_staged.json`（需要 `right_hand:=real` 的离线栈） |
+| `src/g1_moveit/staged_executor.py` | 实机回放存好的分段计划：`ros2 run g1_moveit run_staged_plan --through STEP [--return] [--yes]`；先核对完整 `start_state` 和 MoveIt 当前状态；按顺序调用 `/g1_hand/{left,right}/grip`；不做重新规划。`--recovery` 是仅用于单段移出已存在碰撞的受限模式 |
 | `tools/mujoco_play_moveit.py` | 在 MuJoCo 里回放 MoveIt 轨迹（先张右手 → 轨迹 → 合手 → 抬 8 cm），输出接触/抬升报告；`--headless` 或交互窗口 |
-| `tools/fixtures/moveit_plan.json` | 当前轨迹（2026-12-15 14:00：162 点、16.0 s） |
+| `tools/mujoco_play_staged.py` | 按新顺序回放分段计划：闭手接近 → 张手 → 开手下探 → 合手 → 抬升；可 `--render-dir` 输出检查图 |
+| `src/g1_moveit/gravity.py` | 用 G1 MJCF 计算机械臂重力前馈力矩（`motor_cmd[i].tau`），供 `trajectory.py` 的可选 `--gravity-ff` 使用 |
+| `tools/fixtures/moveit_plan.json` | 19:05 版轨迹（测试前姿态，186 点、18.4 s）；测试后重规划失败，**不能直接执行** |
+| `tools/fixtures/moveit_plan_staged.json` | **20:26 版分段计划（20:32 已执行到合手，手形变化后过期）**：闭手到 15 cm pre-grasp（153 点，5 段）→ 开手 Cartesian 下探（41 点）；含完整 43 关节 `start_state` |
+| `tools/fixtures/left_recovery_plan.json` | 20:23 左臂复位轨迹（31 点/3.0 s，最大 0.132 rad）；已执行，姿态已变，不能重放 |
 | `tools/fixtures/moveit_plan_2026-12-14.json` | 昨天瓶位生成的旧轨迹（保留作对照；不要和当前 scene 混用） |
 
 ## 瓶子移动后：重新测一次
@@ -35,8 +47,8 @@
    python3 tools/save_pose.py          # /lowstate，只读
    python3 tools/save_hand_state.py    # /dex3/*/state，只读
    ```
-   当前瓶心：`(0.3895, 0.0140)`，桌面 z≈`-0.0313`，总高约 `0.1796 m`；中心估计
-   不确定度约 ±5 mm。
+   当前瓶心：`(0.3553, 0.0697)`，桌面 z≈`-0.0310`，总高约 `0.180 m`；中心估计
+   不确定度约 ±5 mm。机器人 2026-12-15 约 17:58 重启后重新测过（19:05）。
 3. 本地启动无界面的离线 MoveIt（第一次启动约 8 s）：
    ```bash
    set +u; source /opt/ros/humble/setup.bash; source install/setup.bash; set -u
@@ -84,59 +96,225 @@ MUJOCO_GL=glfw python3 tools/mujoco_play_moveit.py # 可选交互窗口
 - 离线栈和真实栈不要同时当 MoveIt 用：`run_g1_moveit.sh status` 会把这里的
   move_group 算成“arm stack running”，所以跑真机栈前先停掉离线栈。
 
-## 当前结果（2026-12-15 14:00；瓶子中心 (0.3895, 0.0140)）
+## 19:05 版结果（测试前姿态；瓶子中心 (0.3553, 0.0697)）
 
 **MoveIt**
 
 - 目标：`GRASP_HEIGHT=0.10`，`TARGET_DY=-0.045`，`xdir=(0,0,-1)`。抓取点在瓶右侧：
-  `[0.38271, -0.03175, 0.06851]`。手从当前位到抓取姿态的旋转 **50.1°**（不是翻 180°；
+  `[0.34786, 0.02315, 0.06872]`。手从当前位到抓取姿态的旋转 **46.8°**（不是翻 180°；
   昨天的 xdir 错误见 I-12）。
 - 场景：table + body/shoulder/neck/cap 四个圆柱；右手张开、左手按真机闭手。
-- 路径：OMPL 到 q_pre（133 点、13.2 s）+ Cartesian 到 q_g（30 点、2.8 s）；
-  合并 162 点、16.0 s；起点误差 0，终点误差 0.0049 rad。规划命令墙钟约 6.6 s。
-- **实际最大关节行程 1.906 rad**（`right_wrist_roll_joint`，第 133 点）；峰值隐含
+- 路径：OMPL 到 q_pre（157 点、15.6 s）+ Cartesian 到 q_g（30 点、2.9 s）；
+  合并 186 点、18.4 s；起点误差 0，终点误差 0.0051 rad。规划命令墙钟约 6.8 s。
+- **实际最大关节行程 1.758 rad**（`right_wrist_roll_joint`，第 156 点）；峰值隐含
   速度 0.15 rad/s。这个值按每个 waypoint 与当前姿态取最大值，和
   `trajectory.py` 的护栏口径一致。
 - 真实栈轨迹执行器的**默认 `max_excursion=0.6 rad` 仍会拒绝这条轨迹**。这次没有
   执行，也没有改护栏；真机前必须明确决定分段还是确认放行。
-- 试过 `--low-motion`：IK 目标的最大关节差只有 1.064 rad，但 OMPL 找到的中间
-  轨迹在插值点撞桌（`table`–`right_hand_index_1_link`），`plan_kinematic_path`
-  返回 `-2`。所以默认仍用能通过规划的分支；这条低行程分支不能直接拿来执行。
+- 13:55 版试过 `--low-motion`：IK 目标的最大关节差只有 1.064 rad，但 OMPL 找到的
+  中间轨迹在插值点撞桌（`table`–`right_hand_index_1_link`），
+  `plan_kinematic_path` 返回 `-2`；本版没有重试。默认仍用能通过规划的分支。
 
 **MuJoCo 回放**（kp=60、双手真实起始状态、MuJoCo 无自碰撞）
 
-- 规划阶段有一次 `thumb_2`–桌面接触，最大 **0.1 mm**；合手/抬升阶段没有桌面接触。
-- 到抓取点时：瓶子仍直立，手比规划目标低 **11.2 mm**；右臂关节与轨迹一致，腰部
-  roll/pitch 被动下垂约 −0.012 / +0.029 rad（没有发腰指令）。
-- 合手 + 抬 8 cm：瓶子升高 **76.1 mm**、倾斜 19.8°；接触在
+- 规划阶段有一次 `thumb_2`–桌面接触，最大 **0.2 mm**；到抓取点时张开手没有接触瓶子，
+  合手/抬升阶段没有桌面接触。
+- 到抓取点时：手比规划目标低 **8.9 mm**；右臂关节与轨迹一致，腰部
+  roll/pitch 被动下垂约 −0.018 / +0.024 rad（没有发腰指令）。
+- 合手 + 抬 8 cm：瓶子升高 **77.0 mm**、倾斜 20.2°；接触在
   `thumb_2`、`index_1`、`middle_1`，最大穿透 1.4 mm。
 - 全程没有 `/arm_sdk`，真机没有动作。瓶心测量本身有约 ±5 mm 误差，所以这里的
   “能抬”不证明真机对准；真机前还要验证视觉中心/手爪间隙。
 
+## 19:30 测试后的重规划（失败 + 安全替代）
+
+2026-12-15 19:25 单关节测试后，`current_pose.json` 变成 19:26 姿态。用这个姿态
+直接重跑 `tools/moveit_plan.py` 失败：
+
+- MoveIt 报 `right_arm` 起点碰撞：`right_hand_thumb_1_link` × `right_hip_pitch_link`
+  （规划器按右手张开假设）。FixStartStateCollision 把起点移了 0.619 rad 才有效，
+  修完起点后的路径又出现 `table` × `right_hand_thumb_2_link`，`plan_kinematic_path`
+  返回 `-2`。
+- `/check_state_validity` 对照：**实际闭手**姿态有效（0 contact），**右手张开**姿态
+  无效（1 contact，thumb_1 × 右髋）。所以当前不能先在 rest 姿态张手。
+- 保持右手闭合、用当前实测状态做 OMPL 到旧 `q_pre`：成功，166 点 / 16.41 s，
+  最大行程 **1.7774 rad**（右腕 roll，仍需分段）；`q_pre` 处右手张开状态有效
+  （0 contact）。
+- 因此安全顺序必须改成“**闭手到 pre-grasp → 张手 → 下探**”，不能像旧计划那样
+  先在 rest 张手。抓取执行器与分段执行尚未实现；19:05 的 `moveit_plan.json`
+  不能直接执行。
+
+## 19:56 分段计划：闭手 15 cm → 张手 → 下探（历史；已被 20:26 取代）
+
+19:05 版 `moveit_plan.json` 和 10 cm pre-grasp 都不再使用。19:54 做完右肘
+重力前馈测试后，`current_pose.json` 已于 19:55 刷新；下面的新计划用 **19:55
+姿态**、实测闭手和 19:05 的瓶子场景，由 `tools/moveit_plan_staged.py` 生成。
+离线栈必须发布闭手状态：
+
+```bash
+ROS_DOMAIN_ID=77 ... ros2 launch g1_moveit g1_plan.launch.py \
+    rviz:=false right_hand:=real
+```
+
+- **为什么从 10 cm 改到 15 cm**：旧 10 cm `q_pre` 在 MuJoCo 几何里，右手中指
+  根部离瓶身只有 **-1.1 mm**（会碰）。15 cm 时同一位置闭手离瓶 **+35.0 mm**、
+  张手 **+44.6 mm**；MoveIt 的 `/check_state_validity` 对闭手和张手都返回
+  `valid=true`、0 个 contact。
+- 抓取点与 `q_g` 不变（当前腰部姿态下 FK 误差 0.32 mm / 0.06°）。新
+  `q_pre` 为 `[-1.1931, -0.3768, 0.9599, 0.0295, 1.8050, 0.3851, -1.4317]`；
+  `right_wrist_roll_joint` 离上限还有 0.167 rad。
+- 闭手 OMPL 到 pre-grasp：**163 点 / 16.14 s**，起点偏差 0，终点与 `q_pre`
+  差 0.0090 rad；按 0.45 rad 分成 **5 段**，时长分别为
+  3.10 / 4.50 / 3.00 / 3.00 / 2.54 s，每段峰值 0.15 rad/s。段内最大行程依次为
+  0.435（肘）、0.448（肩 pitch）、0.450（腕 roll）、0.450（腕 roll）、0.352（腕 roll）rad。
+- 张手后在 `/check_state_validity` 中有效；从 15 cm 到 `q_g` 的 Cartesian
+  垂直下探：**41 点 / 3.94 s**，fraction 1.000，1 段，最大 0.422 rad。
+- 文件：`tools/fixtures/moveit_plan_staged.json`。里面有 `stages`、
+  `segments` 和 `hand_actions`。**真机执行器还没实现**：按段发送
+  FollowJointTrajectory、在段间调用 `/g1_hand/right/grip`；下一次真机前要先写并
+  检查这个 runner。计划按 19:55 姿态；真机再动过就要重测/重规划。
+- `tools/mujoco_play_staged.py` 回放（手臂重力前馈打开）：
+  - 闭手接近阶段在 MuJoCo 里对桌最多 0.3 mm 擦碰、没有碰瓶；开手和下探
+    阶段没有接触，合手后抬升 **77.5 mm**、倾斜 22.9°。MoveIt 规划本身 0 碰撞，
+    但 MuJoCo 的跟踪误差说明余量很小，真机不能只看 MoveIt。
+  - 回放图在 `tools/fixtures/staged_replay/`（`approach_end.png`、
+    `open_end.png`、`grasp.png`、`closed.png`、`lifted.png`）。
+
+## 19:54 重力前馈右肘单关节真机测试（通过）
+
+19:54 以 `gravity_ff:=true` 启动真机栈，`/arm_sdk` 恰好一个 `g1_trajectory`。
+dry-run 右肘 `0.9907 → 0.8907 rad`，13 点/1.12 s。实际执行去程 13 点/1.13 s、
+回程 12 点/1.05 s，两次 action 都 `error_code=0`。测试后右肘 **0.9828 rad**
+（比测试前低 0.0080 rad），手臂 2 s 内变化 <0.0001 rad；
+`current_pose.json` / `current_hands.json` 刷新为 19:55:55。
+
+两个重要观察：
+
+- 去程和回程之间（19:54:41）触发了默认 5 s 的 auto-release，回程 0.19 s 后重新
+  接手仍成功。多段抓取序列必须把 `auto_release_after` 调到 **≥20 s**：新计划
+  最长一段 4.5 s，张手本身还要约 3 s，默认 5 s 不够。
+- 19:55 夹具里还包含左腕 roll 等约 0.029 rad 的残余（19:26 之后的姿态变化），
+  已用于 19:56 重规划；下一次真机前如果姿态再变，要再次刷新、重规划。
+
+这次测试只验证了低位、小前馈和动作回程的正常；**没有验证 pre-grasp 处约
+6.7 N·m 的高负载，也不能证明模型系数已经校准。**
+
+## 20:04 分段前馈测试与左臂自碰撞（I-14，已解除；历史）
+
+20:04 用新实现的 `run_staged_plan` 跑了 19:56 计划的 `approach_closed_1`
+及其原路回程（右手闭合，`gravity_ff:=true`，`auto_release_after:=20.0`）：
+
+- 去程 / 回程各 32 点、3.10 s，两次 action 都是 `error_code=0`。
+- 回程验证读到的起点偏差 **33.1 mrad**（节点日志；runner 打印 34.1 mrad），
+  在这种约 **3.36 N·m** 的较高负载下仍低于 50 mrad。
+- 但停止真机栈后，没有被轨迹命令过的左臂发生漂移：左肩 roll
+  `0.1986 → 0.0911 rad`，左肘 `0.9897 → 1.033 rad`。`/check_state_validity`
+  判定当前姿态 `valid=false`：左闭合手与左髋最深 **8.2 mm**（I-14）。
+
+当时因此不能继续规划/执行右侧抓取；19:56 计划基于 19:55 姿态，而
+`current_pose.json` 随后已变成无效姿态。**20:23 已按用户确认完成左臂复位**，
+见下一节。
+
+## 20:23 左臂复位与 20:26 重规划（当前）
+
+20:04 之后的当前姿态是左闭合手压左髋。用户在确认目标后，用受限的恢复模式
+执行 `tools/fixtures/left_recovery_plan.json`：
+
+- 只动左臂，闭手到 `[0.2899, 0.22, -0.0154, 0.9897, 0.1310, 0.0468, -0.0067]`
+  rad（19:55 安全姿态再外展 0.021 rad，留余量）；31 点/3.0 s，最大关节变化
+  0.132 rad，峰值 0.066 rad/s；右臂/腰/双手保持。
+- 运动前 MoveIt 确认当前状态无效、终点有效、路径没有引入新碰撞，约 1.5 s
+  后脱离左髋；动作返回 `error_code=0`。释放后左臂稳定，当前 MoveIt
+  `valid=true`、0 contact，本地手–髋间隙 **+18.1 mm**（右臂 +17.9 mm）。
+- 20:25 刷新 `current_pose.json` / `current_hands.json`；20:26 重跑
+  `tools/moveit_plan_staged.py`，生成当前 15 cm 分段计划：
+  **153 点/15.13 s，5 段（3.20/3.50/3.00/3.00/2.43 s）**，最大接近行程
+  **1.939 rad（右腕 roll）**；开手 Cartesian 下探 41 点/3.94 s，最大 0.426 rad。
+  计划带完整 43 关节 `start_state`，起点/闭手/张手状态都 valid。
+- MuJoCo 回放：接近阶段对桌最多 0.6 mm 擦碰、无瓶接触；合手后抬升 77.2 mm、
+  倾斜 23.1°。**该计划尚未在真机执行。**
+
+## 重力前馈：低位已测，高负载仍待验证
+
+上面的回放给手臂加了理想的 `tau = qfrc_bias`。在 19:54 之前，
+`trajectory.py` 一直把 `motor_cmd[i].tau` 发成 0；这次已开启可选前馈做了
+低位右肘测试。把姿态放进 MuJoCo 静置 6 s（kp=60，不施加 `qfrc_bias`）：
+
+| 目标 | 最大关节误差 | 手端相对目标 |
+|---|---|---|
+| 15 cm pre-grasp | 0.107 rad（右肩 pitch） | 低 **59.4 mm**（手在目标上方 90.6 mm，不是 150 mm） |
+| grasp `q_g` | 0.094 rad（右肩 pitch） | 低 **49.4 mm** |
+
+所以如果关闭前馈、用纯位置控制直接执行 15 cm 计划，张手前就会被重力拉到
+瓶口附近；不能执行，也不要用提高 kp 的办法压（2026-12-14 kp=150 已经剧烈震荡）。
+
+已经实现的**可选**前馈（默认关）：
+
+- `src/g1_moveit/gravity.py`：用 `third_party/.../g1_29dof_with_hand_rev_1_0.xml`
+  的质量/惯量，在实测姿态用 `mj_kinematics + mj_comPos + mj_rne` 算右臂重力矩；
+  模型只加载一次，500 Hz 下约 9 µs（`mj_forward` 约 1.1 ms，太慢）。
+- `trajectory.py`：`--gravity-ff --gravity-scale`；仅右臂关节 22–28，`tau` 按
+  `/arm_sdk` weight 同步缩放；不改 kp/kd/q；每个关节限制在 `actuatorfrcrange`
+  的 50%（肩/肘最大 ±12.5 N·m，腕最大 ±2.5 N·m）。
+- 模型在 q_pre 的右臂力矩：`[-6.70, -1.17, -2.96, -1.02, -0.50, -0.52, 0.02]`
+  N·m；当前 rest 最大约 1.75 N·m。
+- 真机栈启动：`./scripts/run_g1_moveit.sh start rviz:=false gravity_ff:=true`
+  （默认 false）。19:54 的低位右肘测试已用这个开关执行成功；**q_pre 处约
+  6.7 N·m 的高负载、以及 G1 电机对 `tau` 的实际响应系数仍未验证。**
+
+`run_staged_plan` 已写好，20:04 也跑了 3.36 N·m 的 `approach_closed_1`
+去程/回程（见 I-14）。它现在会核对完整 `start_state` 和 MoveIt 当前状态；
+20:23 的左臂复位使用了显式 `--recovery`。当前计划已重规划，下一步是用户
+确认后的真机抓取测试；1.9 rad 接近段不能直接跑。启动前仍要确认 `/arm_sdk` 0 个发布者、
+`g1_arm_example` 关闭，并在多步序列用 `auto_release_after>=20 s`；每次真机
+动作前仍要先把数字给用户看并确认。
+
 ## 真机执行前的待办
 
-1. 决定是否提高 `max_excursion`（当前 0.6 会拒绝 1.906 rad 的腕 roll 行程），或者
-   分段/重新规划；不要直接改护栏。
-2. 在真机上先张开右手（真实动作，需要确认）；MoveIt 轨迹本身假定右手已张开。
-   当前真机两手仍是闭手。
-3. 这次已经刷新了 `current_pose.json` / `current_hands.json`（2026-12-15 13:50 左右，
-   只读）；真机操作前如果姿态变了，要再刷新并重规划。
-4. 按 AGENTS 的顺序：先单关节 0.1 rad 验证，再小幅度，最后才是任务。
-5. 重新评估下垂/碰撞余量：回放里手位下垂 11.2 mm、规划阶段 0.1 mm 擦桌，但仿真
-   摩擦和自碰撞都是简化模型；真机规划按已知的 0.17 rad / ~8 cm 下垂再打折。
+> **2026-12-15 19:15 已解除：** `/arm_sdk` 那个发布者是 G1 内置手臂动作服务
+> `g1_arm_example`（`/arm/action/state` 当时显示 `holding:false`）。按官方接口用
+> RobotState `ServiceSwitch("g1_arm_example", False)` 关闭它（`ai_sport` 保持启用）；
+> `/arm_sdk` 发布者数变 0，随后用 `run_g1_moveit.sh start rviz:=false` 启动了真机栈，
+> 现在唯一发布者是 `g1_trajectory`（IDLE，0 条消息）。机器人重启后若服务恢复，按同样
+> 方法再关；恢复内置动作时用 `ServiceSwitch("g1_arm_example", True)`。19:25/19:54
+> 单关节、20:04 分段测试和 20:23 左臂复位都通过；每次测试后真机栈都已停止。
+> 当前没有 move_group，`/arm_sdk` 发布者为 0。
+
+1. I-14 左臂自碰撞已于 20:23 解除；当前姿态有效，20:26 计划带完整
+   `start_state`。下一次真机抓取前，先给用户看数字并等确认。机器人仍站立，
+   没有栈在运行。
+2. 不提高 `max_excursion`（仍是 0.6）：20:26 新计划已经把 1.939 rad 的接近段
+   切成 5 段（每段 ≤0.45 rad）+ 1 段下探；真实 runner 已实现。
+3. 右手不能在低位直接张开：MoveIt 判定 `right_hand_thumb_1_link` × 右髋碰撞；
+   实际闭手姿态有效。新计划改成先闭手到 **15 cm** pre-grasp，再张开右手。
+4. `current_pose.json` / `current_hands.json` 已刷新为 2026-12-15 20:25 的姿态；
+   该姿态在 MoveIt 中有效。真机操作前仍要再次检查状态。
+5. 单关节 0.1 rad 真机测试已执行并通过两次：19:25 左肘（+0.10 rad，12 点/1.03 s
+   去程、12 点/1.01 s 回程，均 `error_code=0`）和 19:54 右肘（0.9907 → 0.8907 rad，
+   13 点/1.13 s 去程、12 点/1.05 s 回程，均 `error_code=0`）。19:54 用了
+   `gravity_ff:=true`，但只验证低位；完成后 5 s 自动释放。20:04 的 32 点分段
+   去程/回程也通过，回程起点偏差 33.1 mrad，末端负载约 3.36 N·m。
+6. 下垂比旧回放显示的大：不加 `tau` 前馈时，MuJoCo 静置误差约 0.107 rad（pre）/
+   0.094 rad（grasp），手低约 6 cm / 5 cm。已实现并开启过默认关闭的右臂重力
+   前馈（`--gravity-ff`）：19:54 低位右肘测试通过。**高负载/模型系数仍未验证**，
+   6.7 N·m 的 pre-grasp 还要后续验证；不要直接跑 15 cm 接近段。
+7. 真机执行顺序：确认 `/arm_sdk` 0 个发布者、`g1_arm_example` 关闭 → 用
+   `run_g1_moveit.sh start rviz:=false gravity_ff:=true auto_release_after:=20.0`
+   → 确认 `/arm_sdk` 恰好一个 `g1_trajectory` → 先小幅度 → 确认后再分段抓取。
+   每一步前都给用户看数字。
 
 ## 踩坑记录
 
 - **透明瓶身的深度不能直接信半径。** 今天自由圆拟合得到直径 55 mm，而瓶子实际
   是 66.4 mm；瓶身中心也随拟合方式差约 5–10 mm。用已知半径的圆柱拟合和橙色瓶盖
-  交叉确认，最终 `axis_base_xy` 取 `(0.3895, 0.0140)`。真机前要验证这个中心。
+  交叉确认；19:05 的 `axis_base_xy` 取 `(0.3553, 0.0697)`。真机前要验证这个中心。
 - **`shape_msgs/SolidPrimitive` 的 CYLINDER 尺寸是 `[height, radius]`**，不是
   `[radius, height]`。按 `[radius, height]` 填会把瓶子变成半径 0.115 m 的薄饼，
   导致 `/compute_cartesian_path` 在 45% 处“撞”瓶而停住；改成 `[height, radius]`
   后 100%。这个顺序和 MuJoCo 的 cylinder `size` 正好相反。
 - **侧抓的 `xdir` 符号不是小事。** `xdir=(0,0,1)` 会令 `+y`（捏合轴）朝 −Y，
   手从 rest 到抓取姿态是 165.9°，就是用户看到的“转 180°”；改 `xdir=(0,0,-1)`
-  后是 46.7°（12-14）/50.1°（12-15）。`ik.rotation_from_axes` 的 doc 已写明，
+  后是 46.7°（12-14）/50.1°（13:55）/46.8°（19:05）。`ik.rotation_from_axes` 的 doc 已写明，
   详见 I-12。
 - **`max_excursion` 必须对每个 waypoint 取最大值。** `tools/moveit_plan.py` 曾经
   只看最后一点，把 12-14 的修正轨迹报成 1.315 rad（实际 1.712 rad）；现在输出
@@ -144,6 +322,17 @@ MUJOCO_GL=glfw python3 tools/mujoco_play_moveit.py # 可选交互窗口
 - **`/monitored_planning_scene` 依赖 RViz，不是 move_group 的无条件话题。**
   `rviz:=false` 时 `moveit_plan.py` 会等不到它；已改为查 `/get_planning_scene`
   服务。这样 headless 规划才能工作（也让规划更快）。
+- **打开手的位置和手臂姿态有关。** 19:25 单关节测试后，低位 rest 姿态下高举
+  `right_hand_thumb_1_link` 会碰右髋（MoveIt 的 `FixStartStateCollision` 试移
+  0.619 rad 才过；随后路径又撞桌）。闭手状态本身有效。先闭手移到 pre-grasp
+  再开手，离线检查中张开手在 `q_pre` 处有效。不要通过关掉碰撞检查来绕过。
+- **10 cm pre-grasp 对闭手太低。** 旧 10 cm `q_pre` 在 MuJoCo 里闭手指尖
+  离瓶身 **-1.1 mm**；张手时才有约 36 mm。新计划把闭手接近终点改到 15 cm
+  （闭手 +35 mm、张手 +45 mm），不是随手改的常量。
+- **无 `tau` 前馈时，纯 PD 在 15 cm pre-grasp 会低 6 cm。** MuJoCo 静置
+  kp=60 的肩 pitch 误差为 0.107 rad；这比旧回放（带理想前馈后手低 8.9 mm）
+  大一个数量级的情况。真机抓取前必须先验证 `--gravity-ff`，不能把“规划过了”
+  当成“会到位”。
 - **低关节行程的 IK 分支不等于可执行。** 今天 `--low-motion` 的 1.064 rad 分支
   虽通过状态检查，但 OMPL 的插值路径擦桌，规划服务返回 `-2`。选 IK 分支时要
   同时检查路径，不要只看目标姿态的行程。
@@ -154,3 +343,7 @@ MUJOCO_GL=glfw python3 tools/mujoco_play_moveit.py # 可选交互窗口
   Cartesian 服务。
 - 计划里右手的“张开”是按 `current_hands.json` 的右手值覆盖为 0 后发布的；左手保留
   实测闭手。不要把这个静态 `/joint_states` 当成实时真机状态。
+- **默认 `auto_release_after=5 s` 对多步序列太短。** 19:54 的右肘测试里，去程和
+  回程之间就触发了 auto-release；回程 0.19 s 后重新接手仍成功。新抓取计划的
+  最长一段 4.5 s，张手本身还要约 3 s，因此下一步真机栈必须用
+  `auto_release_after>=20.0`，否则可能在段间/张手期间释放手臂。

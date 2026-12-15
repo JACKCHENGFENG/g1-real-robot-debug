@@ -102,6 +102,12 @@ DEFAULT_MAX_EXCURSION = 0.6      # rad any joint may travel from its current pos
 DEFAULT_START_TOLERANCE = 0.10   # rad the first waypoint may differ from measured
 DEFAULT_MAX_PLAN_VELOCITY = 0.6  # rad/s implied between waypoints
 
+# Gravity feed-forward is opt-in.  The right arm is the one used for the
+# bottle grasp; the left arm has been stable at its measured rest pose without
+# feed-forward.  Keep the scope small until the mechanism is validated on the
+# robot.
+DEFAULT_GRAVITY_JOINTS: Tuple[int, ...] = tuple(range(22, 29))
+
 
 
 # --------------------------------------------------------------------------
@@ -173,6 +179,35 @@ def build_hold_frame(
 def clamp_joint(idx: int, value: float) -> float:
     lo, hi = JOINT_LIMITS.get(idx, (-np.inf, np.inf))
     return float(min(max(value, lo), hi))
+
+
+def apply_gravity_feedforward(
+    frame: LowCmdFrame,
+    torques: Dict[int, float],
+    scale: float = 1.0,
+    allowed_joints: Sequence[int] = DEFAULT_GRAVITY_JOINTS,
+) -> Dict[int, float]:
+    """Put model gravity torques into an active frame.
+
+    The /arm_sdk weight channel is the hand-over blend between the built-in
+    controller and this command.  Scaling the feed-forward by that weight makes
+    it enter and leave with the same ramp as the position command.  ``scale``
+    is an additional conservative factor; it does not change kp/kd.
+    """
+    if frame.weight <= 0.0 or scale <= 0.0:
+        return {}
+    allowed = set(int(i) for i in allowed_joints)
+    applied: Dict[int, float] = {}
+    for idx, torque in torques.items():
+        idx = int(idx)
+        if idx not in allowed or idx >= MOTOR_ARRAY_SIZE:
+            continue
+        if frame.kp[idx] <= 0.0:
+            continue
+        value = float(torque) * float(scale) * float(frame.weight)
+        frame.tau[idx] = value
+        applied[idx] = value
+    return applied
 
 
 # --------------------------------------------------------------------------
@@ -622,6 +657,9 @@ def make_node_class():
             self.declare_parameter("max_excursion", DEFAULT_MAX_EXCURSION)
             self.declare_parameter("start_tolerance", DEFAULT_START_TOLERANCE)
             self.declare_parameter("max_plan_velocity", DEFAULT_MAX_PLAN_VELOCITY)
+            self.declare_parameter("gravity_ff", False)
+            self.declare_parameter("gravity_scale", 1.0)
+            self.declare_parameter("gravity_model", "")
             self.declare_parameter("serve_action", True)
             self.declare_parameter("action_name", DEFAULT_ACTION_NAME)
             self.declare_parameter("single_publisher", True)
@@ -637,6 +675,13 @@ def make_node_class():
             self.max_excursion = float(self.get_parameter("max_excursion").value)
             self.start_tolerance = float(self.get_parameter("start_tolerance").value)
             self.max_plan_velocity = float(self.get_parameter("max_plan_velocity").value)
+            self.gravity_ff = bool(self.get_parameter("gravity_ff").value)
+            self.gravity_scale = float(self.get_parameter("gravity_scale").value)
+            self.gravity_model = str(self.get_parameter("gravity_model").value)
+            if self.gravity_ff and not (0.0 < self.gravity_scale <= 1.0):
+                raise ValueError(
+                    f"gravity_scale must be in (0, 1], got {self.gravity_scale}"
+                )
 
             self.commander = ArmSdkCommander(
                 dof=dof,
@@ -657,6 +702,23 @@ def make_node_class():
             # (the timer is created below), so the wait costs nothing.
             if bool(self.get_parameter("single_publisher").value):
                 self._refuse_if_someone_else_publishes()
+
+            self.gravity = None
+            if self.gravity_ff:
+                # Import lazily: simulations and tests without MuJoCo can still
+                # import this module, and a node started without the option
+                # must not need the gravity model at all.
+                from .gravity import GravityFeedforward
+
+                self.gravity = GravityFeedforward(
+                    model_path=self.gravity_model or None,
+                    joints=DEFAULT_GRAVITY_JOINTS,
+                )
+                self.gravity_applied: Dict[int, float] = {}
+                self.get_logger().info(
+                    f"gravity feed-forward enabled on joints "
+                    f"{list(DEFAULT_GRAVITY_JOINTS)} at scale {self.gravity_scale}"
+                )
             self.cmd_pub = self.create_publisher(LowCmd, self.arm_sdk_topic, qos)
             self.create_subscription(LowState, self.state_topic, self._on_state, qos)
             self.create_subscription(
@@ -921,6 +983,20 @@ def make_node_class():
             frame = self.commander.tick(now, self._measured_q)
             if frame is None:
                 return
+            if self.gravity is not None and self._measured_q is not None:
+                try:
+                    torques = self.gravity.torques(self._measured_q)
+                    applied = apply_gravity_feedforward(
+                        frame, torques, scale=self.gravity_scale,
+                        allowed_joints=self.commander.joints,
+                    )
+                    if applied:
+                        self.gravity_applied = applied
+                except Exception:  # never let feed-forward break the PD loop
+                    self.get_logger().error(
+                        "gravity feed-forward failed; disabling it", exc_info=True
+                    )
+                    self.gravity = None
             self.cmd_pub.publish(self._to_msg(frame))
             self.frames_published += 1
 
@@ -986,6 +1062,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="max rad any joint may travel from its current pose")
     p.add_argument("--max-plan-velocity", type=float, default=DEFAULT_MAX_PLAN_VELOCITY,
                    help="max implied rad/s in an accepted trajectory")
+    p.add_argument("--gravity-ff", action="store_true",
+                   help="add model gravity torque on the right arm to motor_cmd[].tau; "
+                        "does not change kp/kd")
+    p.add_argument("--gravity-scale", type=float, default=1.0,
+                   help="scale in (0, 1] on the model gravity feed-forward")
+    p.add_argument("--gravity-model", default="",
+                   help="G1 MJCF for gravity torques (default: Unitree's "
+                        "g1_29dof_with_hand_rev_1_0.xml next to the URDF)")
     p.add_argument("--weight-rate", type=float, default=DEFAULT_WEIGHT_RATE,
                    help="arm_sdk hand-over ramp, weight per second")
     p.add_argument("--trajectory-timeout", type=float, default=DEFAULT_TRAJECTORY_TIMEOUT)
@@ -1027,6 +1111,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         _make_param("auto_release_after", args.auto_release_after),
         _make_param("max_excursion", args.max_excursion),
         _make_param("max_plan_velocity", args.max_plan_velocity),
+        _make_param("gravity_ff", args.gravity_ff),
+        _make_param("gravity_scale", args.gravity_scale),
+        _make_param("gravity_model", args.gravity_model),
         _make_param("serve_action", not args.no_action),
         _make_param("single_publisher", not args.allow_multiple_publishers),
     ]

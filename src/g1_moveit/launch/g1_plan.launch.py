@@ -10,10 +10,11 @@ domain, e.g.::
       ros2 launch g1_moveit g1_plan.launch.py
 
 The current-robot state is the saved fixture (tools/fixtures/current_pose.json +
-current_hands.json).  The right hand is published OPEN because that is the state
-MoveIt must plan with; the real right hand is currently closed and has to be
-opened before any planned arm motion can be executed.  tools/moveit_plan_state.py
-also adds the measured table and bottle collision objects to the planning scene.
+current_hands.json).  ``right_hand:=open`` (the default) publishes the planning
+assumption used by the original grasp plan; ``right_hand:=real`` publishes the
+measured, closed right hand, which is required for planning the closed-hand
+approach to the pre-grasp pose.  tools/moveit_plan_state.py also adds the
+measured table and bottle collision objects to the planning scene.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ PLAN_STATE = WORKSPACE / "tools" / "moveit_plan_state.py"
 LAUNCH_ARGS = (
     ("rviz", "true", "start RViz2 with the right_arm planning display and scene geometry"),
     ("urdf", str(_full.URDF), "G1 URDF to publish"),
+    ("right_hand", "open",
+     "right hand state in /joint_states: open (planning assumption) or real (measured closed)"),
 )
 
 
@@ -91,7 +94,7 @@ def _launch_setup(context: LaunchContext) -> list:
         }],
     ))
     actions.append(ExecuteProcess(
-        cmd=[sys.executable, str(PLAN_STATE), "--right-hand", "open"],
+        cmd=[sys.executable, str(PLAN_STATE), "--right-hand", arg["right_hand"]],
         output="screen",
         emulate_tty=True,
         env=env,

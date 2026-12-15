@@ -5,8 +5,9 @@ Run this in an isolated ROS domain (never domain 0) together with
 ``move_group``.  It:
 
 * publishes ``/joint_states`` from ``current_pose.json`` + ``current_hands.json``
-  (left hand = measured closed rest pose, right hand = **open**; the right hand
-  must be opened before executing any plan on the real robot);
+  (left hand = measured closed rest pose; ``--right-hand open`` sets the right
+  hand to the planning assumption, ``--right-hand real`` publishes the measured
+  closed hand for the closed-hand approach plan);
 * adds the measured table and the four bottle cylinders to the MoveIt planning
   scene (ids ``table`` and ``bottle``, frame ``pelvis``).
 

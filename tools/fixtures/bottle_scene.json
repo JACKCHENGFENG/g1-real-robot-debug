@@ -1,51 +1,51 @@
 {
- "measured_at": "2026-12-15T13:55+09:00",
- "method": "head D435i depth aligned to colour via tools/measure_scene.py on the robot; teleimager-server stopped; 5-frame median. The bottle was moved by the user; the transparent PET body gives a noisy circle radius, so the centre is taken from the known-radius body fit and the opaque orange cap, not from the free-radius fit. Centre uncertainty about +/-5 mm.",
- "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-15 from /lowstate (read-only)",
+ "measured_at": "2026-12-15T19:05+09:00",
+ "method": "head D435i depth aligned to colour via tools/measure_scene.py on the robot; teleimager-server not running; 5-frame median. The robot was restarted and is in a new stance, so the bottle was re-measured. The transparent PET body gives a noisy free circle radius (61.8 mm), so the centre is taken from the known-radius (66.4 mm) body fit: 3-10 cm above the table gives (0.3553, 0.0697); the 7-11.5 cm fit is 2-3 mm away and the orange cap centre agrees in y. Centre uncertainty about +/-5 mm.",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-15 19:01 from /lowstate (read-only)",
  "frame": "pelvis (x forward, y left, z up)",
  "table": {
   "plane_normal": [
-   -0.06787660996502119,
-   -0.007484028252454975,
-   0.9976656529823871
+   -0.07440728216133512,
+   -0.015479848880446696,
+   0.9971077828600086
   ],
-  "plane_offset": -0.057727452831661225,
+  "plane_offset": -0.058413357292880774,
   "note": "n . p = offset; n points up, i.e. out of the table. z(x,y) = (offset - nx*x - ny*y) / nz",
-  "z_at_origin": -0.057862524042090434,
-  "note_edges": "table itself was not moved; edges from the 2026-12-15 capture (visible far part 0.719, y -0.339..0.366)",
-  "x_min": 0.2579152845346302,
-  "x_max": 0.7189708911428847,
-  "y_min": -0.3388595977289527,
-  "y_max": 0.3664021269680364
+  "z_at_origin": -0.058582791446410626,
+  "note_edges": "table itself was not moved; edges from the 2026-12-15 19:05 capture (visible far part 0.850, y -0.383..0.444). The robot's new stance gives a wider view than the 13:55 snapshot; the larger box is conservative for planning.",
+  "x_min": 0.25759465002418297,
+  "x_max": 0.8498288476633102,
+  "y_min": -0.38259181971428213,
+  "y_max": 0.44414260007038464
  },
  "bottle": {
   "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
   "axis_base_xy": [
-   0.3895,
-   0.0140
+   0.3553,
+   0.0697
   ],
   "axis_point": [
-   0.3895,
-   0.0140,
-   0.04374229681905102
+   0.3553,
+   0.0697,
+   0.04401287402915678
   ],
-  "axis_point_note": "xy = estimated axis; z = table + 0.075 m; table at this xy is z=-0.03126",
+  "axis_point_note": "xy = estimated axis; z = table + 0.075 m; table at this xy is z=-0.03099",
   "axis_direction": "along the table normal",
   "body_radius_m": 0.03321574750082137,
   "body_top_h_m": 0.115,
   "shoulder_top_h_m": 0.135,
   "neck_radius_m": 0.0145,
   "cap_top_h_m": 0.1796,
-  "top_z_m": 0.14834,
+  "top_z_m": 0.1486128740291568,
   "mass_kg": null,
-  "note": "bottle diameter is the known 66.4 mm; the 2026-12-15 depth silhouette was 66.6 x 78.6 mm because the transparent PET body returns partial depth. Cap top height measured 179.6 mm (range 178.2-180.6 mm across fits); heights are above the table plane; mass still not measured (~0.43 kg at water density).",
-  "silhouette_u_m": 0.0665851635222211,
-  "silhouette_v_m": 0.07855130305632813
+  "note": "bottle diameter is the known 66.4 mm; the 2026-12-15 19:05 depth silhouette was 68.9 x 80.9 mm because the transparent PET body returns partial depth. Cap top height measured 179.4-180.0 mm across fits; heights are above the table plane; mass still not measured (~0.43 kg at water density).",
+  "silhouette_u_m": 0.06888344153943277,
+  "silhouette_v_m": 0.08086710635852107
  },
  "reach": {
   "max_shoulder_to_grasp_link_m": 0.5412,
-  "bottle_to_shoulder_m_at_z0.047": 0.4915,
-  "note": "shoulder = right_shoulder_pitch_link origin; distances recomputed for the bottle position measured 2026-12-15 13:55",
-  "bottle_to_shoulder_m_at_grasp_h0.08": 0.4719
+  "bottle_to_shoulder_m_at_z0.047": 0.4723,
+  "note": "shoulder = right_shoulder_pitch_link origin in the current stance; distances recomputed for the bottle position measured 2026-12-15 19:05",
+  "bottle_to_shoulder_m_at_grasp_h0.08": 0.4712
  }
 }

@@ -130,6 +130,46 @@ def test_clamp_joint_uses_urdf_limits():
 
 
 # --------------------------------------------------------------------------
+# Gravity feed-forward
+# --------------------------------------------------------------------------
+
+def test_gravity_feedforward_enters_tau_but_not_position_or_gains():
+    frame = tj.build_hold_frame({i: 0.0 for i in tj.arm_sdk_joints(29)}, weight=1.0)
+    before_q = frame.q.copy()
+    before_kp = frame.kp.copy()
+    before_kd = frame.kd.copy()
+    applied = tj.apply_gravity_feedforward(
+        frame, {22: -6.0, 23: -1.0, 18: -9.0}, scale=0.5
+    )
+    assert applied == {22: pytest.approx(-3.0), 23: pytest.approx(-0.5)}
+    assert frame.tau[22] == pytest.approx(-3.0)
+    assert frame.tau[23] == pytest.approx(-0.5)
+    assert frame.tau[18] == 0.0  # not in the allowed right-arm set
+    assert np.array_equal(frame.q, before_q)
+    assert np.array_equal(frame.kp, before_kp)
+    assert np.array_equal(frame.kd, before_kd)
+
+
+def test_gravity_feedforward_scales_with_handover_weight_and_release():
+    held = tj.build_hold_frame({i: 0.0 for i in tj.arm_sdk_joints(29)}, weight=0.25)
+    tj.apply_gravity_feedforward(held, {22: -6.0}, scale=1.0)
+    assert held.tau[22] == pytest.approx(-1.5)
+
+    released = tj.build_hold_frame({}, weight=0.0)
+    applied = tj.apply_gravity_feedforward(released, {22: -6.0}, scale=1.0)
+    assert applied == {}
+    assert released.tau[22] == 0.0
+
+
+def test_gravity_feedforward_ignores_inactive_joints():
+    frame = tj.LowCmdFrame()
+    frame.weight = 1.0  # no kp -> this frame is not driving any arm joint
+    applied = tj.apply_gravity_feedforward(frame, {22: -6.0})
+    assert applied == {}
+    assert frame.tau[22] == 0.0
+
+
+# --------------------------------------------------------------------------
 # Trajectory interpolation
 # --------------------------------------------------------------------------
 

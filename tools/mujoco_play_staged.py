@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Replay the staged grasp plan (closed approach -> open -> descend -> close -> lift).
+
+This is the MuJoCo counterpart of ``tools/moveit_plan_staged.py``.  It uses the
+exact planned trajectories and the measured hands, starting with the right hand
+closed.  Self-collision is disabled in this model; the arm is held with gravity
+feed-forward, as in the earlier replay.  It is a geometry / sequence rehearsal,
+not a guarantee about the real arm's droop.
+
+    MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py
+    MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py \
+        --render-dir tools/fixtures/staged_replay
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import mujoco
+
+import ik
+import mujoco_bottle as mb
+
+WS = Path(__file__).resolve().parent.parent
+FIXTURES = WS / "tools" / "fixtures"
+DEFAULT_PLAN = FIXTURES / "moveit_plan_staged.json"
+ARM = list(ik.ARM_JOINTS["right"])
+WORLD = {"table", "bottle"}
+FINGERS = list(mb.FINGERS)
+
+
+def smooth(u: float) -> float:
+    u = min(1.0, max(0.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def sample(points, t):
+    times = np.array([p["t"] for p in points], float)
+    qs = np.array([p["q"] for p in points], float)
+    t = min(max(float(t), 0.0), float(times[-1]))
+    i = int(np.searchsorted(times, t, side="right") - 1)
+    i = min(max(i, 0), len(times) - 2)
+    dt = times[i + 1] - times[i]
+    u = 0.0 if dt <= 1e-12 else (t - times[i]) / dt
+    return qs[i] + (qs[i + 1] - qs[i]) * u
+
+
+def arm_at(t, current_arm, stages, times):
+    approach, descent = stages
+    t0 = times["hold0"]
+    if t < t0:
+        return np.asarray(current_arm, float)
+    if t < times["approach_end"]:
+        return sample(approach["points"], t - t0)
+    if t < times["open_end"]:
+        return np.asarray(approach["points"][-1]["q"], float)
+    if t < times["descent_end"]:
+        return sample(descent["points"], t - times["open_end"])
+    if t < times["close_end"]:
+        return np.asarray(descent["points"][-1]["q"], float)
+    u = (t - times["close_end"]) / (times["lift_end"] - times["close_end"])
+    q_g = np.asarray(descent["points"][-1]["q"], float)
+    return q_g + (times["q_lift"] - q_g) * smooth(u)
+
+
+def hand_at(t, times, closed, open_pose):
+    if t < times["open_start"]:
+        return closed
+    if t < times["open_end"]:
+        u = (t - times["open_start"]) / (times["open_end"] - times["open_start"])
+        return closed + (open_pose - closed) * smooth(u)
+    if t < times["close_start"]:
+        return open_pose
+    if t < times["close_end"]:
+        u = (t - times["close_start"]) / (times["close_end"] - times["close_start"])
+        return open_pose + (closed - open_pose) * smooth(u)
+    return closed
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
+    ap.add_argument("--render-dir", type=Path, default=None)
+    args = ap.parse_args(argv)
+
+    plan = json.loads(args.plan.read_text())
+    if list(plan["joint_names"]) != ARM:
+        raise SystemExit(f"plan joint order {plan['joint_names']} != {ARM}")
+    stages = plan["stages"]
+    if [s["name"] for s in stages] != ["approach_closed", "descend_open"]:
+        raise SystemExit("expected approach_closed + descend_open")
+    if [s["hand"] for s in stages] != ["closed", "open"]:
+        raise SystemExit("staged plan has the wrong hand states")
+    q_lift = np.array(plan["target"]["q_lift"], float)
+    q_g = np.array(plan["target"]["q_g"], float)
+    current_arm = np.array(plan["validation"]["current_arm"], float)
+
+    model, data, scene, base, quat = mb.build_scene()
+    pose = ik.load_pose()
+    mb.reset(model, data, pose, base, quat)
+    currents_hand = mb.load_hands()
+    closed = np.array(currents_hand["right"], float)
+    open_pose = np.zeros(len(FINGERS))
+    left_hand = np.array(currents_hand["left"], float)
+
+    # Timeline: hold, closed-hand approach, open, open-hand descent, close, lift.
+    approach_dur = float(stages[0]["points"][-1]["t"])
+    descent_dur = float(stages[1]["points"][-1]["t"])
+    times = {
+        "hold0": 0.5,
+        "approach_end": 0.5 + approach_dur,
+        "open_start": 0.5 + approach_dur + 0.3,
+        "open_end": 0.5 + approach_dur + 0.3 + 1.8,
+        "descent_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur,
+        "close_start": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3,
+        "close_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3 + 1.8,
+        "lift_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3 + 1.8 + 1.4,
+        "q_lift": q_lift,
+    }
+    end = times["lift_end"] + 1.0
+
+    arm_dofs = [int(model.jnt_dofadr[model.joint(n).id]) for n in ARM]
+    bottle_adr = int(model.jnt_qposadr[model.joint("bottle_free").id])
+    grasp_body = model.body("right_grasp_link").id
+
+    def set_initial():
+        mb.reset(model, data, pose, base, quat)
+        for name in ik.ORDER:
+            data.ctrl[model.actuator(name).id] = pose[name]
+        for name, value in zip(ARM, current_arm):
+            data.ctrl[model.actuator(name).id] = float(value)
+        for f, value in zip(FINGERS, closed):
+            data.ctrl[model.actuator(f"right_hand_{f}_joint").id] = float(value)
+            data.ctrl[model.actuator(f"left_hand_{f}_joint").id] = float(value)
+        mujoco.mj_forward(model, data)
+
+    def set_command(q, right_hand):
+        for name in ik.ORDER:
+            data.ctrl[model.actuator(name).id] = pose.get(name, 0.0)
+        for name, value in zip(ARM, q):
+            data.ctrl[model.actuator(name).id] = float(value)
+        for f, value in zip(FINGERS, right_hand):
+            data.ctrl[model.actuator(f"right_hand_{f}_joint").id] = float(value)
+        for f, value in zip(FINGERS, left_hand):
+            data.ctrl[model.actuator(f"left_hand_{f}_joint").id] = float(value)
+
+    def phase(t):
+        if t < times["hold0"]:
+            return "hold"
+        if t < times["approach_end"]:
+            return "approach"
+        if t < times["open_end"]:
+            return "open"
+        if t < times["descent_end"]:
+            return "descent"
+        if t < times["close_end"]:
+            return "close"
+        if t < times["lift_end"]:
+            return "lift"
+        if t < end - 0.1:
+            return "hold_lifted"
+        return "end"
+
+    records = {}
+    snaps = {}
+    bottle_base = data.qpos[bottle_adr:bottle_adr + 3].copy()
+
+    def snapshot():
+        b = data.qpos[bottle_adr:bottle_adr + 3]
+        return {
+            "bottle_rise_mm": round(float((b[2] - bottle_base[2]) * 1000), 1),
+            "hand_z_vs_target_mm": round(
+                float((data.xpos[grasp_body][2] - q_g_target[2]) * 1000), 1
+            ),
+            "arm_err_rad": round(
+                float(np.max(np.abs(
+                    np.array([data.qpos[model.jnt_qposadr[model.joint(n).id]]
+                              for n in ARM]) - q_G
+                ))), 3
+            ),
+        }
+
+    q_g_target = np.array(plan["target"]["grasp_link_position_pelvis"], float)
+    q_G = q_g
+
+    def scan():
+        for i in range(data.ncon):
+            contact = data.contact[i]
+            a = model.body(model.geom_bodyid[contact.geom1]).name
+            b = model.body(model.geom_bodyid[contact.geom2]).name
+            if a in WORLD and b in WORLD:
+                continue
+            if a not in WORLD and b not in WORLD:
+                continue
+            obj = "table" if "table" in (a, b) else "bottle"
+            other = b if a == obj else a
+            rec = records.setdefault((phase(t_now), obj), {"pairs": set(), "max_pen": 0.0})
+            rec["pairs"].add(other)
+            rec["max_pen"] = max(rec["max_pen"], max(0.0, -float(contact.dist)))
+
+    def render(tag):
+        if args.render_dir is None:
+            return
+        args.render_dir.mkdir(parents=True, exist_ok=True)
+        mb.render(model, data, args.render_dir / f"{tag}.png", "close",
+                  cam=(0.48, 105, -8), cam_lookat=(0.30, 0.01, 0.10))
+
+    set_initial()
+    t_now = 0.0
+    dt = model.opt.timestep
+    while t_now < end:
+        q = arm_at(t_now, current_arm, stages, times)
+        right_hand = hand_at(t_now, times, np.array(closed),
+                             open_pose)
+        set_command(q, right_hand)
+        data.qfrc_applied[arm_dofs] = data.qfrc_bias[arm_dofs]
+        mujoco.mj_step(model, data)
+        t_now += dt
+        scan()
+        for label, when in (
+            ("approach_end", times["approach_end"]),
+            ("open_end", times["open_end"]),
+            ("grasp", times["descent_end"]),
+            ("closed", times["close_end"]),
+            ("lifted", times["lift_end"]),
+        ):
+            if label not in snaps and t_now >= when:
+                snaps[label] = snapshot()
+                render(label)
+    print("---- staged replay report ----")
+    if records:
+        for (ph, obj), rec in sorted(records.items()):
+            print(f"  {ph:10s} {obj:6s}: contacts {sorted(rec['pairs'])}, "
+                  f"max_penetration {rec['max_pen'] * 1000:.1f} mm")
+    else:
+        print("  no table/bottle contacts")
+    for label, value in snaps.items():
+        print(f"  {label}: {value}")
+    b = data.qpos[bottle_adr:bottle_adr + 3]
+    rq = data.qpos[bottle_adr + 3:bottle_adr + 7]
+    m = np.zeros(9)
+    mujoco.mju_quat2Mat(m, rq)
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(m.reshape(3, 3)[2, 2])))))
+    print(f"  final: bottle rise {(b[2] - bottle_base[2]) * 1000:.1f} mm, tilt {tilt:.1f} deg")
+    if args.render_dir:
+        print(f"  renders: {args.render_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

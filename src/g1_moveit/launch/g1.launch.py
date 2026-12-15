@@ -80,6 +80,8 @@ LAUNCH_ARGS = (
     ("auto_release_after", "5.0", "release the arms after N s without a goal (0 disables)"),
     ("max_excursion", "0.6", "max rad any joint may travel from its current pose"),
     ("max_plan_velocity", "0.6", "max implied rad/s in an accepted trajectory"),
+    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (right arm)"),
+    ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
 )
 
 
@@ -147,12 +149,16 @@ def _launch_setup(context: LaunchContext) -> list:
         env=child_env,
     )
 
+    trajectory_cmd = _node("trajectory") + [
+        "--dof", arg["dof"],
+        "--trajectory-topic", arg["trajectory_topic"],
+        "--arm-sdk-topic", arg["arm_sdk_topic"],
+    ]
+    if arg["gravity_ff"].lower() == "true":
+        trajectory_cmd += ["--gravity-ff", "--gravity-scale", arg["gravity_scale"]]
     trajectory_executor = ExecuteProcess(
-        cmd=_node("trajectory")
+        cmd=trajectory_cmd
         + [
-            "--dof", arg["dof"],
-            "--trajectory-topic", arg["trajectory_topic"],
-            "--arm-sdk-topic", arg["arm_sdk_topic"],
             "--max-velocity", arg["max_velocity"],
             "--weight-rate", arg["weight_rate"],
             "--auto-release-after", arg["auto_release_after"],

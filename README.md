@@ -27,6 +27,8 @@ unitree_ws/
 > **动真机之前请先读 [AGENTS.md](AGENTS.md) 和 [docs/incidents.md](docs/incidents.md)。**
 > 这两份是踩过的坑：手臂暴走、肘部卡进躯干、规划一直失败、抓取压到桌面。
 > 用 AI 编程助手的话，`AGENTS.md` / `CLAUDE.md` 会被自动载入。
+> 新 AI 会话的最短路径：读 [docs/ai-quickstart.md](docs/ai-quickstart.md)，然后跑
+> `./scripts/ai_preflight.sh`（只读；有 BLOCKERS 就不要动真机）。
 
 ---
 
@@ -76,6 +78,7 @@ source install/setup.bash
 
 | 想做什么 | 命令 |
 |---|---|
+| 新会话只读体检 | `./scripts/ai_preflight.sh` |
 | 仿真链路（状态桥 + 执行器 + RViz） | `ros2 launch g1_moveit g1.launch.py` |
 | 仿真 + MoveIt 规划 | `ros2 launch g1_moveit g1_moveit.launch.py` |
 | 真机（有线） | `ros2 launch g1_moveit g1_real.launch.py interface:=enp7s0f1 domain_id:=0` |
@@ -83,6 +86,7 @@ source install/setup.bash
 | 只跑相机 | `ros2 launch g1_camera camera.launch.py` 或 `ros2 launch g1_bringup g1_bringup.launch.py moveit:=false` |
 | 手臂小幅度测试 | RViz 里 `Planning Group=left_arm`、`Goal State=test_left_elbow_up` |
 | 命令行执行增量动作 | `ros2 run g1_moveit execute_plan --delta left_elbow_joint=0.10` |
+| 回放存好的分段抓取计划 | `ros2 run g1_moveit run_staged_plan --through approach_closed_1 --return` |
 | 手张开 / 合拢 | `ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"`（`true` 是合拢） |
 | 遥操作（务必先看安全） | `./scripts/run_g1_teleop.sh --dry-run` |
 
@@ -139,7 +143,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 264 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 276 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
@@ -171,13 +175,19 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
   全部 29 个电机，包括腿，**在能行走模式下绝不能对真机运行**。它只用于仿真或
   机器人被吊起/趴下的场景。
 - 机械臂走的是 `/arm_sdk` 协议：`motor_cmd[29].q` 里存的是**权重**，0→1 接管、
-  1→0 交还。执行器只在收到合法轨迹后才爬权重，15 秒没新目标自动交还。
+  1→0 交还。执行器只在收到合法轨迹后才爬权重；默认 5 秒没新目标自动交还，
+  多步序列把 `auto_release_after` 调到 ≥20 秒（见 I-14 和 `docs/ai-quickstart.md`）。
 - 三层防护叠加：URDF 关节限位 → 执行器 slew 限速（默认 0.15 rad/s）→
   单关节相对当前位姿的最大位移 `max_excursion`（默认 0.6 rad）。
 - `max_excursion` 是故意的保守值。7 自由度手臂有冗余，只给末端位姿时规划器会
   选出奇怪解：实测末端拖 3 cm 会让 `left_shoulder_yaw_joint` 转 1.08 rad。
   所以自由拖动大多会被拒，这是正确行为；用小幅度命名状态（`test_left_elbow_up` 等）。
 - 停止执行器用 `kill -INT`（触发降权重释放）。只关 RViz 不会交还手臂。
+- **arm_sdk 交接/释放会动到另一只手臂。** 右臂轨迹不命令左臂，但释放时左臂
+  可能被内置控制器带走；I-14 中左闭合手进入左髋 8.2 mm。停栈后必须刷新
+  `current_pose.json` / `current_hands.json`，重跑 `./scripts/ai_preflight.sh`，
+  并在 MoveIt 中确认当前姿态有效；姿态变了就重规划。分段计划现在保存完整
+  43 关节 `start_state`，`run_staged_plan` 会核对并拒绝过期计划。
 
 ## 8. `third_party/` 怎么恢复
 

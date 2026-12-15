@@ -7,4 +7,7 @@ that is needed -- no colcon build, no installed overlay.
 
 from __future__ import annotations
 
-__all__ = ["arm_sdk_smoke_test", "execute_plan", "state_bridge", "trajectory"]
+__all__ = [
+    "arm_sdk_smoke_test", "execute_plan", "staged_executor", "state_bridge",
+    "trajectory",
+]
