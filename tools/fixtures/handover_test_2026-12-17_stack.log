@@ -1,0 +1,145 @@
+[INFO] [launch]: All log files can be found below /home/kailab0003/.ros/log/2026-12-17-13-55-01-548283-kailab0003-MB-K700-12016
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [launch.user]: [g1_moveit] groups: left_arm, right_arm, waist, upper_body, left_hand, right_hand | pipeline: ompl | controller: g1_arm_controller | rviz=false bridge=true slew=0.5rad/s excursion=0.6rad
+[INFO] [python3-2]: process started with pid [12023]
+[INFO] [python3-3]: process started with pid [12025]
+[INFO] [python3-4]: process started with pid [12027]
+[INFO] [robot_state_publisher-1]: process started with pid [12021]
+[INFO] [move_group-5]: process started with pid [12029]
+[robot_state_publisher-1] [WARN] [1797483302.296232671] [kdl_parser]: The root link pelvis has an inertia specified in the URDF, but KDL does not support a root link with an inertia.  As a workaround, you can add an extra dummy link to your URDF.
+[robot_state_publisher-1] [INFO] [1797483302.296570507] [robot_state_publisher]: got segment d435_link
+[robot_state_publisher-1] [INFO] [1797483302.296651437] [robot_state_publisher]: got segment head_link
+[robot_state_publisher-1] [INFO] [1797483302.296685210] [robot_state_publisher]: got segment imu_in_pelvis
+[robot_state_publisher-1] [INFO] [1797483302.296712992] [robot_state_publisher]: got segment imu_in_torso
+[robot_state_publisher-1] [INFO] [1797483302.296741049] [robot_state_publisher]: got segment left_ankle_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.296764451] [robot_state_publisher]: got segment left_ankle_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.296786671] [robot_state_publisher]: got segment left_elbow_link
+[robot_state_publisher-1] [INFO] [1797483302.296811816] [robot_state_publisher]: got segment left_grasp_link
+[robot_state_publisher-1] [INFO] [1797483302.296837982] [robot_state_publisher]: got segment left_hand_index_0_link
+[robot_state_publisher-1] [INFO] [1797483302.296861713] [robot_state_publisher]: got segment left_hand_index_1_link
+[robot_state_publisher-1] [INFO] [1797483302.296887321] [robot_state_publisher]: got segment left_hand_middle_0_link
+[robot_state_publisher-1] [INFO] [1797483302.296909228] [robot_state_publisher]: got segment left_hand_middle_1_link
+[robot_state_publisher-1] [INFO] [1797483302.296944590] [robot_state_publisher]: got segment left_hand_palm_link
+[robot_state_publisher-1] [INFO] [1797483302.296969695] [robot_state_publisher]: got segment left_hand_thumb_0_link
+[robot_state_publisher-1] [INFO] [1797483302.296997749] [robot_state_publisher]: got segment left_hand_thumb_1_link
+[robot_state_publisher-1] [INFO] [1797483302.297029004] [robot_state_publisher]: got segment left_hand_thumb_2_link
+[robot_state_publisher-1] [INFO] [1797483302.297052535] [robot_state_publisher]: got segment left_hip_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297078551] [robot_state_publisher]: got segment left_hip_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297101618] [robot_state_publisher]: got segment left_hip_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.297124265] [robot_state_publisher]: got segment left_knee_link
+[robot_state_publisher-1] [INFO] [1797483302.297149397] [robot_state_publisher]: got segment left_shoulder_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297172754] [robot_state_publisher]: got segment left_shoulder_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297198244] [robot_state_publisher]: got segment left_shoulder_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.297221641] [robot_state_publisher]: got segment left_wrist_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297243706] [robot_state_publisher]: got segment left_wrist_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297271189] [robot_state_publisher]: got segment left_wrist_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.297293448] [robot_state_publisher]: got segment logo_link
+[robot_state_publisher-1] [INFO] [1797483302.297315740] [robot_state_publisher]: got segment mid360_link
+[robot_state_publisher-1] [INFO] [1797483302.297340922] [robot_state_publisher]: got segment pelvis
+[robot_state_publisher-1] [INFO] [1797483302.297362824] [robot_state_publisher]: got segment pelvis_contour_link
+[robot_state_publisher-1] [INFO] [1797483302.297382815] [robot_state_publisher]: got segment right_ankle_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297408519] [robot_state_publisher]: got segment right_ankle_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297433318] [robot_state_publisher]: got segment right_elbow_link
+[robot_state_publisher-1] [INFO] [1797483302.297458039] [robot_state_publisher]: got segment right_grasp_link
+[robot_state_publisher-1] [INFO] [1797483302.297483041] [robot_state_publisher]: got segment right_hand_index_0_link
+[robot_state_publisher-1] [INFO] [1797483302.297505399] [robot_state_publisher]: got segment right_hand_index_1_link
+[robot_state_publisher-1] [INFO] [1797483302.297530333] [robot_state_publisher]: got segment right_hand_middle_0_link
+[robot_state_publisher-1] [INFO] [1797483302.297553529] [robot_state_publisher]: got segment right_hand_middle_1_link
+[robot_state_publisher-1] [INFO] [1797483302.297578746] [robot_state_publisher]: got segment right_hand_palm_link
+[robot_state_publisher-1] [INFO] [1797483302.297633509] [robot_state_publisher]: got segment right_hand_thumb_0_link
+[robot_state_publisher-1] [INFO] [1797483302.297665516] [robot_state_publisher]: got segment right_hand_thumb_1_link
+[robot_state_publisher-1] [INFO] [1797483302.297696866] [robot_state_publisher]: got segment right_hand_thumb_2_link
+[robot_state_publisher-1] [INFO] [1797483302.297733226] [robot_state_publisher]: got segment right_hip_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297771249] [robot_state_publisher]: got segment right_hip_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297803327] [robot_state_publisher]: got segment right_hip_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.297862833] [robot_state_publisher]: got segment right_knee_link
+[robot_state_publisher-1] [INFO] [1797483302.297905127] [robot_state_publisher]: got segment right_shoulder_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297946826] [robot_state_publisher]: got segment right_shoulder_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.297964627] [robot_state_publisher]: got segment right_shoulder_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.297980035] [robot_state_publisher]: got segment right_wrist_pitch_link
+[robot_state_publisher-1] [INFO] [1797483302.297995131] [robot_state_publisher]: got segment right_wrist_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.298010283] [robot_state_publisher]: got segment right_wrist_yaw_link
+[robot_state_publisher-1] [INFO] [1797483302.298025703] [robot_state_publisher]: got segment torso_link
+[robot_state_publisher-1] [INFO] [1797483302.298040944] [robot_state_publisher]: got segment waist_roll_link
+[robot_state_publisher-1] [INFO] [1797483302.298055922] [robot_state_publisher]: got segment waist_yaw_link
+[move_group-5] [WARN] [1797483302.394353315] [move_group.move_group]: Using default pipeline 'ompl'
+[move_group-5] [INFO] [1797483302.410180164] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0.0154502 seconds
+[move_group-5] [INFO] [1797483302.410238519] [moveit_robot_model.robot_model]: Loading robot model 'g1_29dof_with_hand_rev_1_0'...
+[move_group-5] [INFO] [1797483302.410257577] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[move_group-5] [WARN] [1797483302.410293355] [moveit_robot_model.robot_model]: Link pelvis has visual geometry but no collision geometry. Collision geometry will be left empty. Fix your URDF file by explicitly specifying collision geometry.
+[move_group-5] [WARN] [1797483302.644123596] [moveit_robot_model.robot_model]: Link waist_yaw_link has visual geometry but no collision geometry. Collision geometry will be left empty. Fix your URDF file by explicitly specifying collision geometry.
+[move_group-5] [WARN] [1797483302.644149183] [moveit_robot_model.robot_model]: Link waist_roll_link has visual geometry but no collision geometry. Collision geometry will be left empty. Fix your URDF file by explicitly specifying collision geometry.
+[python3-4] [INFO] [1797483302.859240001] [g1_hand]: Dex3 bridge ready: kp=1.5 kd=0.1 vmax=1.0 rad/s, stall>0.2 rad @0.25s
+[python3-2] [INFO] [1797483302.909011485] [g1_state_bridge]: bridging /lowstate -> /joint_states (29 DoF, 29 joints), imu -> /imu/data
+[move_group-5] [WARN] [1797483303.655141583] [kdl_parser]: The root link pelvis has an inertia specified in the URDF, but KDL does not support a root link with an inertia.  As a workaround, you can add an extra dummy link to your URDF.
+[move_group-5] [WARN] [1797483303.655613137] [kdl_parser]: The root link pelvis has an inertia specified in the URDF, but KDL does not support a root link with an inertia.  As a workaround, you can add an extra dummy link to your URDF.
+[python3-3] [INFO] [1797483305.637148013] [g1_trajectory]: gravity feed-forward enabled on joints [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] at scale 1.0
+[python3-3] [INFO] [1797483305.786027988] [g1_trajectory]: serving action /g1_arm_controller/follow_joint_trajectory
+[python3-3] [INFO] [1797483305.787305835] [g1_trajectory]: /g1_arm_trajectory -> /arm_sdk at 500 Hz (29 DoF, 17 arm/waist joints)
+[move_group-5] [INFO] [1797483306.756598817] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Publishing maintained planning scene on 'monitored_planning_scene'
+[move_group-5] [INFO] [1797483306.757122956] [moveit.ros_planning_interface.moveit_cpp]: Listening to 'joint_states' for joint states
+[move_group-5] [INFO] [1797483306.758446434] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[move_group-5] [INFO] [1797483306.762522076] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to '/attached_collision_object' for attached collision objects
+[move_group-5] [INFO] [1797483306.762576855] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Starting planning scene monitor
+[move_group-5] [INFO] [1797483306.772183392] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to '/planning_scene'
+[move_group-5] [INFO] [1797483306.772225084] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Starting world geometry update monitor for collision objects, attached objects, octomap updates.
+[move_group-5] [INFO] [1797483306.774385100] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to 'collision_object'
+[move_group-5] [INFO] [1797483306.777242448] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to 'planning_scene_world' for planning scene world geometry
+[move_group-5] [WARN] [1797483306.777670067] [moveit.ros.occupancy_map_monitor.middleware_handle]: Resolution not specified for Octomap. Assuming resolution = 0.1 instead
+[move_group-5] [ERROR] [1797483306.777704036] [moveit.ros.occupancy_map_monitor.middleware_handle]: No 3D sensor plugin(s) defined for octomap updates
+[move_group-5] [INFO] [1797483310.595084249] [moveit.ros_planning_interface.moveit_cpp]: Loading planning pipeline 'ompl'
+[move_group-5] [INFO] [1797483310.621083065] [moveit.ros_planning.planning_pipeline]: Using planning interface 'OMPL'
+[move_group-5] [INFO] [1797483310.624288103] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.path_tolerance' was not set. Using default value: 0.100000
+[move_group-5] [INFO] [1797483310.624314857] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.resample_dt' was not set. Using default value: 0.100000
+[move_group-5] [INFO] [1797483310.624324334] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.min_angle_change' was not set. Using default value: 0.001000
+[move_group-5] [INFO] [1797483310.624361636] [moveit_ros.fix_workspace_bounds]: Param 'ompl.default_workspace_bounds' was not set. Using default value: 10.000000
+[move_group-5] [INFO] [1797483310.624387543] [moveit_ros.fix_start_state_bounds]: Param 'ompl.start_state_max_bounds_error' was set to 0.100000
+[move_group-5] [INFO] [1797483310.624396912] [moveit_ros.fix_start_state_bounds]: Param 'ompl.start_state_max_dt' was not set. Using default value: 0.500000
+[move_group-5] [INFO] [1797483310.624415793] [moveit_ros.fix_start_state_collision]: Param 'ompl.start_state_max_dt' was not set. Using default value: 0.500000
+[move_group-5] [INFO] [1797483310.624425402] [moveit_ros.fix_start_state_collision]: Param 'ompl.jiggle_fraction' was set to 0.050000
+[move_group-5] [INFO] [1797483310.624434270] [moveit_ros.fix_start_state_collision]: Param 'ompl.max_sampling_attempts' was not set. Using default value: 100
+[move_group-5] [INFO] [1797483310.624452335] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Add Time Optimal Parameterization'
+[move_group-5] [INFO] [1797483310.624460317] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Resolve constraint frames to robot links'
+[move_group-5] [INFO] [1797483310.624466270] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Workspace Bounds'
+[move_group-5] [INFO] [1797483310.624471631] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State Bounds'
+[move_group-5] [INFO] [1797483310.624476778] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State In Collision'
+[move_group-5] [INFO] [1797483310.624482424] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State Path Constraints'
+[move_group-5] [WARN] [1797483310.632928493] [rcl.logging_rosout]: Publisher already registered for provided node name. If this is due to multiple nodes with the same name then all logs for that logger name will go out over the existing publisher. As soon as any node with that name is destructed it will unregister the publisher, preventing any further logs for that name from being published on the rosout topic.
+[move_group-5] [INFO] [1797483310.732470242] [moveit.plugins.moveit_simple_controller_manager]: Added FollowJointTrajectory controller for g1_arm_controller
+[move_group-5] [INFO] [1797483310.732713972] [moveit.plugins.moveit_simple_controller_manager]: Returned 1 controllers in list
+[move_group-5] [INFO] [1797483310.732782347] [moveit.plugins.moveit_simple_controller_manager]: Returned 1 controllers in list
+[move_group-5] [INFO] [1797483310.733299306] [moveit_ros.trajectory_execution_manager]: Trajectory execution is not managing controllers
+[move_group-5] [INFO] [1797483310.733320575] [move_group.move_group]: MoveGroup debug mode is ON
+[move_group-5] [INFO] [1797483310.831701556] [move_group.move_group]:
+[move_group-5]
+[move_group-5] ********************************************************
+[move_group-5] * MoveGroup using:
+[move_group-5] *     - ApplyPlanningSceneService
+[move_group-5] *     - ClearOctomapService
+[move_group-5] *     - CartesianPathService
+[move_group-5] *     - ExecuteTrajectoryAction
+[move_group-5] *     - GetPlanningSceneService
+[move_group-5] *     - KinematicsService
+[move_group-5] *     - MoveAction
+[move_group-5] *     - MotionPlanService
+[move_group-5] *     - QueryPlannersService
+[move_group-5] *     - StateValidationService
+[move_group-5] ********************************************************
+[move_group-5]
+[move_group-5] [INFO] [1797483310.831755377] [moveit_move_group_capabilities_base.move_group_context]: MoveGroup context using planning plugin ompl_interface/OMPLPlanner
+[move_group-5] [INFO] [1797483310.831771697] [moveit_move_group_capabilities_base.move_group_context]: MoveGroup context initialization complete
+[move_group-5] Loading 'move_group/ApplyPlanningSceneService'...
+[move_group-5] Loading 'move_group/ClearOctomapService'...
+[move_group-5] Loading 'move_group/MoveGroupCartesianPathService'...
+[move_group-5] Loading 'move_group/MoveGroupExecuteTrajectoryAction'...
+[move_group-5] Loading 'move_group/MoveGroupGetPlanningSceneService'...
+[move_group-5] Loading 'move_group/MoveGroupKinematicsService'...
+[move_group-5] Loading 'move_group/MoveGroupMoveAction'...
+[move_group-5] Loading 'move_group/MoveGroupPlanService'...
+[move_group-5] Loading 'move_group/MoveGroupQueryPlannersService'...
+[move_group-5] Loading 'move_group/MoveGroupStateValidationService'...
+[move_group-5]
+[move_group-5] You can start planning now!
+[move_group-5]
+[python3-3] [INFO] [1797483324.110555955] [g1_trajectory]: plan accepted: start_dev=0.0mrad excursion=0.000rad (right_wrist_yaw_joint) peak_v=0.000rad/s
+[python3-3] [INFO] [1797483324.559249310] [g1_trajectory]: goal canceled by client; holding current pose (manual hold)

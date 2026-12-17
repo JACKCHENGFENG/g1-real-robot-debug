@@ -1,16 +1,18 @@
 # G1 真机调试项目 — Unitree G1 工作区
 
-Unitree G1（29 自由度）的运动规划、遥操作与相机接入。代码以 **ROS 2 包**组织，
+Unitree G1（29 自由度）的运动规划、遥操作、相机接入与只读机器人智能体层。
+代码以 **ROS 2 包**组织，
 既可以直接从源码树运行（不需要编译），也可以用 `colcon build` 安装后
 `ros2 run` / `ros2 launch`。
 
 ```
 unitree_ws/
-├── src/                    我们自己的代码，四个 ROS 2 包
+├── src/                    我们自己的代码，五个 ROS 2 包
 │   ├── g1_teleop/          关节级遥操作（CycloneDDS，不用 rclpy）
 │   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
 │   ├── g1_camera/          teleimager → sensor_msgs/Image 桥接 + 相机 TF
-│   └── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
+│   ├── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
+│   └── g1_agent/           只读机器人智能体层（工具 / 安全门 / 审计 / 模型循环）
 ├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库（恢复方法见第 8 节）
 │   ├── unitree_ros/        URDF / mesh（约 1.7G）
 │   └── unitree/            unitree_sdk2_python、unitree_mujoco
@@ -68,17 +70,18 @@ export PYTHONPATH=$PWD/src:$PYTHONPATH
 ```bash
 cd ~/Desktop/unitree_ws
 source /opt/ros/humble/setup.bash
-colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup
+colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup g1_agent
 source install/setup.bash
 ```
 
-四个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
+五个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
 
 ## 3. 常用命令
 
 | 想做什么 | 命令 |
 |---|---|
 | 新会话只读体检 | `./scripts/ai_preflight.sh` |
+| Agent 只读能力列表 / 健康报告 | `PYTHONPATH=src python3 -m g1_agent tools` / `... health` |
 | 仿真链路（状态桥 + 执行器 + RViz） | `ros2 launch g1_moveit g1.launch.py` |
 | 仿真 + MoveIt 规划 | `ros2 launch g1_moveit g1_moveit.launch.py` |
 | 真机（有线） | `ros2 launch g1_moveit g1_real.launch.py interface:=enp7s0f1 domain_id:=0` |
@@ -143,7 +146,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 276 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 340 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
@@ -168,6 +171,51 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
 结论和边界（哪些能信、哪些不能信）写在 [docs/mujoco.md](docs/mujoco.md)。
 最重要的一条：**录下来的那份 `grasp_plan.json` 会把小臂压到桌面上，末端差 9 cm，
 全程没碰到物体——不要重放它。**
+
+## 6.6 机器人智能体层（只读）
+
+2026-12-16 新增 `src/g1_agent`。这是**执行层之上的 Agent 层**，不替换
+`g1_moveit` / `g1_camera`；它把已有信息包装成有 schema、风险等级和安全门的
+工具，并记录每次运行的审计日志。当前**只注册只读能力，没有动作工具**；世界
+状态是 `tools/fixtures` 的带时间戳快照，明确标记 `live=false`。
+
+```bash
+cd ~/Desktop/unitree_ws
+PYTHONPATH=src python3 -m g1_agent tools          # 列出能力和风险等级
+PYTHONPATH=src python3 -m g1_agent inspect-plan   # 只读计划摘要
+PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 计划检查
+```
+
+`ask` 需要一个 OpenAI-compatible 模型环境变量（`G1_AGENT_LLM_BASE_URL`、
+`G1_AGENT_LLM_MODEL`、`G1_AGENT_LLM_API_KEY`）；密钥不写进仓库。结构和后续
+实时闭环/动作层计划见 [docs/agent-architecture.md](docs/agent-architecture.md)
+与 [src/g1_agent/README.md](src/g1_agent/README.md)。动作工具在实时闭环完成
+之前不得启用（硬规则 10/11）。
+
+## 6.7 重启后的快速抓取流程
+
+每次重启后瓶子/机器人的相对位置可能变，不能直接重放旧计划。2026-12-16 新增
+`./scripts/g1_grasp_session.sh`：
+
+```bash
+# 先在机器人上临时释放相机、启动只读 live scene 服务：
+#   python3 tools/robot_services.py switch video_hub_pc4 off
+#   /usr/bin/python3 /home/unitree/live_scene_server.py \
+#       --host 192.168.123.164 --port 8765 --known-radius 0.0332
+
+./scripts/g1_grasp_session.sh prepare --sim-verify
+# 先看新的计划数字；只有用户明确确认后才执行：
+./scripts/g1_grasp_session.sh execute --yes
+# 中止/收尾（停相机服务、恢复视频）：
+./scripts/g1_grasp_session.sh cleanup
+```
+
+`prepare` 只读刷新姿态/手态、重测桌面/瓶子、离线重规划并打印数字，不发送手臂
+命令。`execute` 校验计划和场景哈希、只关闭 `g1_arm_example`、启动一次真机栈、
+先做右肘 0.1 rad 自检，再运行 `run_live_grasp`：整个接近/张手/下探/合手在同一个
+arm_sdk 会话里，每个臂段前从当前实测状态和实时场景重新规划。它仍要求用户先看
+数字并确认。完整流程、当前场景/计划数字和限制见
+[docs/fast-grasp.md](docs/fast-grasp.md)。
 
 ## 7. 安全（真机必读）
 

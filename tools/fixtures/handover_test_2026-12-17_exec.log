@@ -1,0 +1,16 @@
+plan: tools/fixtures/handover_test_plan.json
+selected: 2 step(s)
+  arm  handover_hold: 2 points, 2.00s
+  arm  right_home: 41 points, 7.50s
+scene gate: scene_age=59779.0s, plan_age=69.0s, table_margin=20mm
+WARNING: live scene checks disabled for explicit scene_occluded_return recovery
+waiting for the full live /joint_states (body + fingers) ...
+start state deviation vs plan: 0.9 mrad (left_knee_joint)
+MoveIt current-state validity: valid=True
+first step handover_hold: start_dev 0.0 mrad, excursion 0.000 rad (right_wrist_yaw_joint), peak_v 0.000 rad/s
+arm handover_hold: start_dev 0.0 mrad, excursion 0.000 rad (right_wrist_yaw_joint), peak_v 0.000 rad/s
+  executing ... (weight ramp + 2.00s path; motion guard active)
+  SAFETY STOP (tracking): tracking error 0.250 rad at right_elbow_joint exceeds 0.200 rad for 0.30 s
+  action result after safety stop: 0
+handover_hold stopped by motion guard (tracking): tracking error 0.250 rad at right_elbow_joint exceeds 0.200 rad for 0.30 s
+[ros2run]: Process exited with failure 1

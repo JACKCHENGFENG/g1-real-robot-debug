@@ -80,7 +80,7 @@ LAUNCH_ARGS = (
     ("auto_release_after", "5.0", "release the arms after N s without a goal (0 disables)"),
     ("max_excursion", "0.6", "max rad any joint may travel from its current pose"),
     ("max_plan_velocity", "0.6", "max implied rad/s in an accepted trajectory"),
-    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (right arm)"),
+    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
 )
 

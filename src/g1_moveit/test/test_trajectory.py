@@ -139,12 +139,17 @@ def test_gravity_feedforward_enters_tau_but_not_position_or_gains():
     before_kp = frame.kp.copy()
     before_kd = frame.kd.copy()
     applied = tj.apply_gravity_feedforward(
-        frame, {22: -6.0, 23: -1.0, 18: -9.0}, scale=0.5
+        frame, {22: -6.0, 23: -1.0, 18: -9.0, 12: -2.0}, scale=0.5
     )
-    assert applied == {22: pytest.approx(-3.0), 23: pytest.approx(-0.5)}
+    assert applied == {
+        22: pytest.approx(-3.0),
+        23: pytest.approx(-0.5),
+        18: pytest.approx(-4.5),
+    }
     assert frame.tau[22] == pytest.approx(-3.0)
     assert frame.tau[23] == pytest.approx(-0.5)
-    assert frame.tau[18] == 0.0  # not in the allowed right-arm set
+    assert frame.tau[18] == pytest.approx(-4.5)  # left arm is included now
+    assert frame.tau[12] == 0.0  # waist is not part of arm gravity FF
     assert np.array_equal(frame.q, before_q)
     assert np.array_equal(frame.kp, before_kp)
     assert np.array_equal(frame.kd, before_kd)
@@ -473,6 +478,101 @@ def test_path_starts_at_its_first_point_not_midway():
     assert c.state == tj.CommandState.RUNNING
     # Motion has only just begun, so the target is still near the start value.
     assert c._desired[18] < 0.15
+
+
+def test_engage_hold_does_not_follow_measured_drift():
+    """The weight ramp must hold the requested start, not chase the measured
+    arm.  Following the measured value let a built-in/gravity drift pull the
+    arm_sdk target all the way to the boot pose before the clock even started.
+    """
+    c = tj.ArmSdkCommander(weight_rate=0.5, max_velocity=10.0)
+    measured = _null_measured()
+    measured[18] = 0.20
+    c.tick(0.0, measured)
+    c.submit(_elbow_traj(duration=2.0, start=0.20, end=1.0), now=0.0)
+    assert c.state == tj.CommandState.ENGAGING
+
+    drift = _null_measured()
+    drift[18] = -0.30  # e.g. the arm is being pulled toward its home pose
+    frame = c.tick(0.5, drift)
+    assert frame is not None
+    assert c.state == tj.CommandState.ENGAGING
+    assert frame.q[18] == pytest.approx(0.20)
+
+
+def test_engage_hold_can_be_replaced_before_the_clock_starts():
+    c = tj.ArmSdkCommander(weight_rate=0.5, max_velocity=10.0)
+    measured = _null_measured()
+    measured[18] = 0.20
+    c.tick(0.0, measured)
+    c.submit(_elbow_traj(duration=2.0, start=0.20, end=1.0), now=0.0)
+    c.tick(0.1, measured)
+    # A new goal replaces the path while still ramping.  Its start becomes the
+    # new fixed hold pose.
+    c.submit(_elbow_traj(duration=2.0, start=0.35, end=1.0), now=0.1)
+    drift = _null_measured()
+    drift[18] = -0.30
+    frame = c.tick(0.3, drift)
+    assert c.state == tj.CommandState.ENGAGING
+    assert frame.q[18] == pytest.approx(0.35)
+
+
+def test_request_hold_keeps_authority_and_holds_measured_pose():
+    c = tj.ArmSdkCommander(weight_rate=10.0, max_velocity=10.0)
+    measured = _null_measured()
+    measured[18] = 0.20
+    c.tick(0.0, measured)
+    c.submit(_elbow_traj(duration=2.0, start=0.20, end=1.0), now=0.0)
+    _advance(c, 0.0, 0.2, measured=measured)
+    assert c.state == tj.CommandState.RUNNING
+    assert c.weight == pytest.approx(1.0)
+
+    drifted = _null_measured()
+    drifted[18] = 0.50
+    c.set_measured(drifted)
+    c.request_hold()
+    assert c.state == tj.CommandState.HOLDING
+    assert c.weight == pytest.approx(1.0)
+    assert c.manual_hold is True
+    assert c._desired[18] == pytest.approx(0.50)
+
+    more_drift = _null_measured()
+    more_drift[18] = 0.80
+    frame = c.tick(0.3, more_drift)
+    assert frame is not None
+    assert frame.q[18] == pytest.approx(0.50)
+
+
+def test_request_hold_during_engage_takes_full_weight():
+    c = tj.ArmSdkCommander(weight_rate=0.5, max_velocity=10.0)
+    measured = _null_measured()
+    measured[18] = 0.20
+    c.tick(0.0, measured)
+    c.submit(_elbow_traj(duration=2.0, start=0.20, end=1.0), now=0.0)
+    frame = c.tick(0.2, measured)
+    assert frame is not None and 0.0 < c.weight < 1.0
+
+    c.request_hold()
+    assert c.state == tj.CommandState.HOLDING
+    assert c.weight == pytest.approx(1.0)
+    assert c.manual_hold is True
+    assert c._target[18] == pytest.approx(0.20)
+
+
+def test_submit_clears_a_manual_hold_and_resumes():
+    c = tj.ArmSdkCommander(weight_rate=10.0, max_velocity=10.0)
+    measured = _null_measured()
+    measured[18] = 0.20
+    c.tick(0.0, measured)
+    c.submit(_elbow_traj(duration=2.0, start=0.20, end=1.0), now=0.0)
+    _advance(c, 0.0, 0.2, measured=measured)
+    c.request_hold()
+    assert c.manual_hold is True
+
+    c.submit(_elbow_traj(duration=1.0, start=0.20, end=0.50), now=5.0)
+    assert c.manual_hold is False
+    assert c.state == tj.CommandState.RUNNING
+    assert c._run_start == pytest.approx(5.0)
 
 
 def test_resubmit_while_running_retimes_from_now():

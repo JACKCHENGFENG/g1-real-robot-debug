@@ -1,0 +1,215 @@
+"""Pure tests for the live per-segment grasp recipe."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from g1_moveit import live_plan as lp
+from g1_moveit.hand_bridge import CLOSED
+
+ARM = list(lp.RIGHT_ARM_JOINTS)
+
+
+def _q(offset: float):
+    return [offset + 0.01 * i for i in range(len(ARM))]
+
+
+def _segment(start, end, duration=1.0):
+    return [
+        {"t": 0.0, "q": list(start)},
+        {"t": duration, "q": list(end)},
+    ]
+
+
+def _plan():
+    q0, q1, q2, qg = _q(0.0), _q(0.1), _q(0.2), _q(0.3)
+    hand = list(CLOSED["right"])
+    start_names = (
+        list(lp.URDF_JOINT_NAMES)
+        + list(lp.LEFT_HAND_JOINTS)
+        + list(lp.RIGHT_HAND_JOINTS)
+    )
+    body_positions = [0.0] * len(lp.URDF_JOINT_NAMES)
+    for name, value in zip(ARM, q0):
+        body_positions[lp.URDF_JOINT_NAMES.index(name)] = value
+    left_hand_positions = [0.0] * len(lp.LEFT_HAND_JOINTS)
+    return {
+        "target": {
+            "q_pre": q2,
+            "q_g": qg,
+            "grasp_link_position_pelvis": [0.4, -0.05, 0.07],
+            "grasp_link_orientation_xyzw": [0.0, 0.866, 0.0, 0.5],
+        },
+        "hand": {"approach": "right closed", "descent": "right open"},
+        "hand_actions": [
+            {"after": "approach_closed", "side": "right", "action": "open"},
+            {"after": "descend_open", "side": "right", "action": "close"},
+        ],
+        "stages": [
+            {
+                "name": "approach_closed",
+                "segments": [
+                    {"name": "a1", "points": _segment(q0, q1)},
+                    {"name": "a2", "points": _segment(q1, q2)},
+                ],
+            },
+            {
+                "name": "descend_open",
+                "segments": [
+                    {"name": "d1", "points": _segment(q2, qg)},
+                ],
+            },
+        ],
+        "start_state": {
+            "joint_names": start_names,
+            "positions": body_positions + left_hand_positions + hand,
+        },
+    }
+
+
+def test_extract_uses_ik_pre_grasp_as_final_checkpoint():
+    recipe = lp.extract_recipe(_plan())
+    assert len(recipe["approach_checkpoints"]) == 2
+    assert recipe["approach_checkpoints"][0] == _q(0.1)
+    assert recipe["approach_checkpoints"][-1] == _q(0.2)
+    assert recipe["q_pre"] == _q(0.2)
+    assert recipe["q_g"] == _q(0.3)
+    assert recipe["approach_hand_q"] == pytest.approx(list(CLOSED["right"]))
+    assert recipe["closed_hand_q"] == pytest.approx(list(CLOSED["right"]))
+    assert recipe["grasp_position"] == [0.4, -0.05, 0.07]
+
+
+def test_extract_rejects_unexpected_stage():
+    plan = _plan()
+    plan["stages"].append({"name": "lift", "segments": []})
+    with pytest.raises(lp.RecipeError, match="exactly two stages"):
+        lp.extract_recipe(plan)
+
+
+def test_extract_rejects_missing_or_wrong_hand_action():
+    plan = _plan()
+    plan["hand_actions"] = [plan["hand_actions"][0]]
+    with pytest.raises(lp.RecipeError, match="exactly the open and close"):
+        lp.extract_recipe(plan)
+
+    plan = _plan()
+    plan["hand_actions"][1]["action"] = "open"
+    with pytest.raises(lp.RecipeError, match="close"):
+        lp.extract_recipe(plan)
+
+
+def test_extract_rejects_mismatched_checkpoints():
+    plan = _plan()
+    plan["target"]["q_pre"] = _q(0.25)
+    with pytest.raises(lp.RecipeError, match="does not match target.q_pre"):
+        lp.extract_recipe(plan)
+
+
+def test_extract_rejects_non_contiguous_stage():
+    plan = _plan()
+    plan["stages"][0]["segments"][1]["points"][0]["q"] = _q(0.16)
+    with pytest.raises(lp.RecipeError, match="previous segment's endpoint"):
+        lp.extract_recipe(plan)
+
+
+def test_split_stage_limits_every_waypoint_and_rebases_time():
+    points = [
+        {"t": 0.0, "q": [0.0, 0.0]},
+        {"t": 1.0, "q": [0.2, 0.0]},
+        {"t": 2.0, "q": [0.4, 0.0]},
+        {"t": 3.0, "q": [0.5, 0.1]},
+    ]
+    pieces = lp.split_stage(
+        "test", points, ["a", "b"], max_excursion=0.25, max_duration=10.0
+    )
+    assert [piece["duration_s"] for piece in pieces] == [1.0, 1.0, 1.0]
+    assert [piece["start_q"] for piece in pieces] == [
+        [0.0, 0.0], [0.2, 0.0], [0.4, 0.0]
+    ]
+    assert pieces[0]["points"][0]["t"] == 0.0
+    assert max(p["validation"]["max_excursion_rad"] for p in pieces) <= 0.25
+
+
+def test_split_stage_rejects_one_big_step():
+    points = [
+        {"t": 0.0, "q": [0.0]},
+        {"t": 1.0, "q": [0.5]},
+    ]
+    with pytest.raises(lp.RecipeError, match="one waypoint step"):
+        lp.split_stage("test", points, ["a"], max_excursion=0.45,
+                       max_duration=8.0)
+
+
+def test_real_staged_fixture_extracts():
+    path = Path(__file__).resolve().parents[3] / "tools" / "fixtures" / \
+        "moveit_plan_staged.json"
+    plan = json.loads(path.read_text())
+    recipe = lp.extract_recipe(plan)
+    assert len(recipe["approach_checkpoints"]) == len(
+        plan["stages"][0]["segments"]
+    )
+    assert len(recipe["approach_hand_q"]) == 7
+    assert len(recipe["q_pre"]) == 7
+    assert len(recipe["q_g"]) == 7
+    # The current fixture uses the closed-hand approach and open-hand descent.
+    assert "closed" in plan["hand"]["approach"]
+    assert "open" in plan["hand"]["descent"]
+
+
+def test_message_points_reorders_joints_and_reads_times():
+    trajectory = SimpleNamespace(
+        joint_names=["b", "a"],
+        points=[
+            SimpleNamespace(
+                positions=[2.0, 1.0],
+                time_from_start=SimpleNamespace(sec=0, nanosec=0),
+            ),
+            SimpleNamespace(
+                positions=[3.0, 1.5],
+                time_from_start=SimpleNamespace(sec=1, nanosec=500_000_000),
+            ),
+        ],
+    )
+    points = lp.message_points(trajectory, ["a", "b"])
+    assert [p["t"] for p in points] == [0.0, 1.5]
+    assert [p["q"] for p in points] == [[1.0, 2.0], [1.5, 3.0]]
+    with pytest.raises(lp.RecipeError, match="planned joints"):
+        lp.message_points(trajectory, ["a"])
+
+
+def test_merged_scene_uses_live_table_and_bottle_xy():
+    scene = {
+        "table": {
+            "plane_normal": [0.0, 0.0, 1.0],
+            "plane_offset": -0.05,
+            "x_min": 0.2, "x_max": 1.2, "y_min": -1.0, "y_max": 1.0,
+        },
+        "bottle": {
+            "axis_base_xy": [0.4, 0.0],
+            "body_radius_m": 0.033,
+            "body_top_h_m": 0.115,
+            "neck_radius_m": 0.0145,
+            "shoulder_top_h_m": 0.135,
+            "cap_top_h_m": 0.18,
+        },
+    }
+    live = {
+        "ok": True,
+        "table": {
+            "plane_normal": [0.01, 0.0, 0.99995],
+            "plane_offset": -0.048,
+        },
+        "bottle": {"axis_base_xy": [0.405, 0.002]},
+    }
+    merged = lp.merged_scene(scene, live)
+    assert merged["table"]["plane_normal"] == [0.01, 0.0, 0.99995]
+    assert merged["table"]["plane_offset"] == -0.048
+    assert merged["table"]["x_max"] == 1.2
+    assert merged["bottle"]["axis_base_xy"] == [0.405, 0.002]
+    assert merged["bottle"]["cap_top_h_m"] == 0.18
+    # the source plan scene must not be mutated
+    assert scene["table"]["plane_offset"] == -0.05

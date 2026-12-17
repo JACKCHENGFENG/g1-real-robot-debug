@@ -1,0 +1,22 @@
+# g1_agent configuration.  Secrets do not belong in this file: the LLM
+# section only names the environment variables where they are looked up.
+agent:
+  max_steps: 8
+  max_tool_output_chars: 16000
+  log_dir: log/g1_agent
+
+world:
+  fixtures_dir: tools/fixtures
+  stale_after_s: 300
+  plan_start_tolerance_rad: 0.05
+
+safety:
+  mode: read_only
+  motion_allowlist: []
+  approved_tools: []
+
+llm:
+  base_url_env: G1_AGENT_LLM_BASE_URL
+  api_key_env: G1_AGENT_LLM_API_KEY
+  model_env: G1_AGENT_LLM_MODEL
+  timeout_s: 120

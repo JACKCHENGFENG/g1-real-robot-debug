@@ -7,7 +7,7 @@ the model's gravity torque into ``LowCmd.motor_cmd[i].tau`` while leaving the
 PD gains alone.
 
 This module uses Unitree's G1 MJCF (same masses/joints as the URDF the planner
-uses) to compute the gravity generalized force for the right arm at the
+uses) to compute the gravity generalized force for both arms at the
 **measured** posture.  The computation is deliberately small:
 
     mj_kinematics -> mj_comPos -> mj_rne(qacc=0, qvel=0)
@@ -48,7 +48,7 @@ def default_gravity_xml() -> Path:
 
 def gravity_torques(
     measured_q: Sequence[float],
-    joint_indices: Sequence[int] = RIGHT_ARM,
+    joint_indices: Sequence[int] = BOTH_ARMS,
     model_path: str | Path | None = None,
     torque_fraction: float = DEFAULT_TORQUE_FRACTION,
 ) -> Dict[int, float]:
@@ -68,7 +68,7 @@ class GravityFeedforward:
     def __init__(
         self,
         model_path: str | Path | None = None,
-        joints: Sequence[int] = RIGHT_ARM,
+        joints: Sequence[int] = BOTH_ARMS,
         torque_fraction: float = DEFAULT_TORQUE_FRACTION,
     ) -> None:
         import mujoco

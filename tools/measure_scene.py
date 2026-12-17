@@ -139,7 +139,57 @@ def _circle_fit(xy: np.ndarray):
     return float(cu), float(cv), float(math.sqrt(max(0.0, s + cu * cu + cv * cv)))
 
 
-def measure(depth, colour, intrinsics, transform, out=None):
+def _circle_fit_fixed_radius(xy: np.ndarray, radius: float,
+                            initial: tuple = None, iterations: int = 50):
+    """Fit a circle centre with the radius fixed to a known value.
+
+    The transparent PET body only returns a partial depth arc, and its
+    algebraic free-circle fit can drift in diameter (seen as 64 mm instead of
+    the known 66.4 mm).  For this bottle the physical diameter is known, so
+    use it to constrain the centre fit.  Gauss-Newton on
+    ``sum((|p-c|-r)^2)``, started from the free-fit centre.
+    """
+    radius = float(radius)
+    if radius <= 0.0:
+        raise ValueError("known radius must be positive")
+    xy = np.asarray(xy, float)
+    if initial is None:
+        cu, cv, _ = _circle_fit(xy)
+        centre = np.array([cu, cv], float)
+    else:
+        centre = np.asarray(initial, float).copy()
+    for _ in range(int(iterations)):
+        deltas = xy - centre
+        distances = np.linalg.norm(deltas, axis=1)
+        good = distances > 1e-9
+        if int(good.sum()) < 3:
+            break
+        jac = -deltas[good] / distances[good, None]
+        residual = distances[good] - radius
+        normal = jac.T @ jac
+        gradient = jac.T @ residual
+        step = np.linalg.solve(normal + 1e-9 * np.eye(2), -gradient)
+        magnitude = float(np.linalg.norm(step))
+        if magnitude > 0.05:  # do not let one noisy point throw the centre away
+            step *= 0.05 / magnitude
+        centre += step
+        if magnitude < 1e-10:
+            break
+    return float(centre[0]), float(centre[1])
+
+
+def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
+            known_radius=None):
+    """Measure table/object; optionally restrict objects to an xy neighbourhood.
+
+    ``object_hint`` is ``(x, y, radius)`` in the pelvis frame.  The live scene
+    service passes the planned bottle centre so the approaching arm cannot be
+    selected as the "largest object above the table".
+
+    ``known_radius`` constrains the body-centre fit to a known bottle radius
+    (for the current PET bottle, 0.0332 m).  The free-fit geometry is still
+    reported for diagnostics and as a fallback if no known radius is given.
+    """
     fx, fy, cx, cy = intrinsics
     h, w = depth.shape
     u, v = np.meshgrid(np.arange(w), np.arange(h))
@@ -161,6 +211,11 @@ def measure(depth, colour, intrinsics, transform, out=None):
     signed = pts[..., 0] * normal[0] + pts[..., 1] * normal[1] + pts[..., 2] * normal[2] - offset
     object_mask = valid & (signed > 0.010) & (pts[..., 0] > 0.2) & (pts[..., 0] < 0.75) \
         & (np.abs(pts[..., 1]) < 0.35)
+    if object_hint is not None:
+        hx, hy, hr = (float(v) for v in object_hint)
+        if hr <= 0.0:
+            raise ValueError("object_hint radius must be positive")
+        object_mask &= ((pts[..., 0] - hx) ** 2 + (pts[..., 1] - hy) ** 2) < hr ** 2
     above = pts[object_mask][:, :3]
     if len(above) < 50:
         raise SystemExit("no object above the table")
@@ -182,7 +237,22 @@ def measure(depth, colour, intrinsics, transform, out=None):
     cu, cv, radius = _circle_fit(local[body][:, :2])
     centre = cu * R[:, 0] + cv * R[:, 1]
     t = obj[body].mean(axis=0) @ up - centre @ up
-    centre = centre + t * up
+    centre_free = centre + t * up
+    centre_used = centre_free
+    known_error_m = None
+    if known_radius is not None:
+        if int(body.sum()) < 20:
+            raise SystemExit("not enough body points for the known-radius fit")
+        kcu, kcv = _circle_fit_fixed_radius(
+            local[body][:, :2], float(known_radius), initial=(cu, cv)
+        )
+        kcentre = kcu * R[:, 0] + kcv * R[:, 1]
+        kt = obj[body].mean(axis=0) @ up - kcentre @ up
+        centre_used = kcentre + kt * up
+        local_diff = local[body][:, :2] - np.array([kcu, kcv])
+        known_error_m = float(np.mean(np.abs(
+            np.linalg.norm(local_diff, axis=1) - float(known_radius)
+        )))
 
     inlier_mask = np.abs(cloud @ normal - offset) < 0.004
     tab = cloud[inlier_mask]
@@ -200,7 +270,11 @@ def measure(depth, colour, intrinsics, transform, out=None):
             "x": float(obj[:, 0].min()), "x_max": float(obj[:, 0].max()),
             "y": float(obj[:, 1].min()), "y_max": float(obj[:, 1].max()),
             "height": float(hs.max()),
-            "axis_point": centre.tolist(),
+            "axis_point": centre_used.tolist(),
+            "axis_point_free": centre_free.tolist(),
+            "known_radius_m": (None if known_radius is None
+                               else float(known_radius)),
+            "known_radius_fit_error_m": known_error_m,
             "radius": radius,
             "diameter": 2 * radius,
             "body_silhouette_u": u_width,
@@ -224,11 +298,18 @@ def main(argv=None) -> int:
                     help="current waist joints (read tools/fixtures/current_pose.json)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--frames", type=int, default=5)
+    ap.add_argument("--known-radius", type=float, default=None,
+                    help="known bottle body radius in metres; for the current "
+                         "66.4 mm bottle use 0.0332")
+    ap.add_argument("--hint", nargs=3, type=float, default=None,
+                    metavar=("X", "Y", "RADIUS"),
+                    help="restrict the object search to this xy disc in pelvis frame")
     args = ap.parse_args(argv)
 
     depth, colour, intr = capture(frames=args.frames)
     transform = pelvis_to_optical(*args.waist)
-    result = measure(depth, colour, intr, transform, out=args.out)
+    result = measure(depth, colour, intr, transform, out=args.out,
+                     object_hint=args.hint, known_radius=args.known_radius)
     print(json.dumps(result, indent=1))
     return 0
 

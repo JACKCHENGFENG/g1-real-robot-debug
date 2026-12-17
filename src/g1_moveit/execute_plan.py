@@ -166,6 +166,7 @@ class PlanExecutor(Node):
     def __init__(self) -> None:
         super().__init__("g1_execute_plan")
         self.state: JointState | None = None
+        self.position: dict[str, float] = {}
         self.create_subscription(JointState, "/joint_states", self._on_state, 10)
         self.plan_client = self.create_client(GetMotionPlan, "/plan_kinematic_path")
         self.action_client = ActionClient(
@@ -173,18 +174,31 @@ class PlanExecutor(Node):
         )
 
     def _on_state(self, msg) -> None:
-        if getattr(msg, "name", None):
+        # /joint_states is shared: the real stack's state bridge publishes the
+        # 29 body joints, hand_bridge publishes 14 hand joints, and the robot's
+        # own ROS bridge can publish a different 29-joint layout.  Merge by
+        # name and ignore names outside this URDF instead of letting the last
+        # arbitrary message replace the whole sample.  Otherwise a hand or
+        # vendor-bridge message can hide right_elbow_joint and crash the
+        # single-joint check with a KeyError.
+        names = getattr(msg, "name", None)
+        positions = getattr(msg, "position", None)
+        if names:
+            for name, value in zip(names, positions or ()):
+                name = str(name)
+                if name in tj.URDF_JOINT_NAMES:
+                    self.position[name] = float(value)
             self.state = msg
 
     def measured(self) -> dict[str, float]:
-        assert self.state is not None
-        return dict(zip(self.state.name, self.state.position))
+        return dict(self.position)
 
-    def wait_for_state(self, timeout: float = 15.0) -> bool:
+    def wait_for_state(self, required=None, timeout: float = 15.0) -> bool:
+        required = set(required or ())
         end = time.monotonic() + timeout
-        while self.state is None and time.monotonic() < end:
+        while not required.issubset(self.position) and time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.05)
-        return self.state is not None
+        return required.issubset(self.position)
 
     def plan(self, group: str, targets: dict[str, float], position: dict,
              velocity_scale: float, acceleration_scale: float,
@@ -326,9 +340,12 @@ def main(argv: list[str] | None = None) -> int:
     rclpy.init()
     node = PlanExecutor()
 
-    print("waiting for /joint_states from g1_moveit.state_bridge ...")
-    if not node.wait_for_state():
-        print("FAIL: no /joint_states. Start the g1_moveit state bridge first.")
+    required = set(group_joint_names(args.group)) | {joint}
+    print("waiting for /joint_states from g1_moveit.state_bridge "
+          f"({len(required)} required joints) ...")
+    if not node.wait_for_state(required, timeout=15.0):
+        missing = sorted(required - set(node.position))
+        print(f"FAIL: no complete /joint_states; missing {missing}")
         return 1
 
     meas = node.measured()
@@ -357,8 +374,14 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
         back_meas = node.measured()
-        _run_one(node, "return", args.group, joint, back_meas[joint] - delta,
-                 back_meas, args, True)
+        return_ok = _run_one(
+            node, "return", args.group, joint, back_meas[joint] - delta,
+            back_meas, args, True,
+        )
+        if not return_ok:
+            node.destroy_node()
+            rclpy.try_shutdown()
+            return 1
 
     node.destroy_node()
     rclpy.try_shutdown()

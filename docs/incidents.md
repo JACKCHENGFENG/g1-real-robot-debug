@@ -535,6 +535,348 @@ I-9 只测了"把张开的手静态放到目标点，再合手"，据此说瓶�
 
 ---
 
+## I-15｜执行期安全监视器在首条反馈处崩溃，单个接近段在无监控下执行
+
+**日期** 2026-12-16 14:52–14:54（机器人站立；用户确认只跑 `approach_closed_1`）
+
+**现象**
+
+- 用户确认后，`run_staged_plan --through approach_closed_1` 通过了场景门禁
+  （`--scene-max-age-s 3600` 覆盖了默认 180 s 年龄门，因为用户确认桌面/瓶子
+  未动；14:51 新测量与计划 scene 的瓶心差 0.7 mm、桌面差 1.5 mm），并通过了
+  执行前的 live RGB-D 检查（桌面 1.4 mm / 0.20°，瓶心 0.5 mm）。
+- 动作已发出、motion guard 已创建并打印 `motion guard active`，随后客户端在
+  第一条 action feedback 上崩溃：
+
+  ```
+  TypeError: 'JointTrajectoryPoint' object is not iterable
+  ```
+
+- 客户端进程退出，**没有发出 cancel**；trajectory 服务端继续执行了已接受的
+  3.20 s 轨迹，20 s 后自动释放。释放前 live joint state 读到的右臂位置
+  `[-0.0749, -0.6176, -0.1451, 0.6273, 0.2223, 0.0075, -0.1639]` 接近计划
+  终点 `[-0.0855, -0.6477, -0.1663, 0.6131, 0.2253, 0.0029, -0.1670]`
+  （最大关节差约 0.03 rad）。动作期间没有运行中的 watcher/guard。
+- 自动释放/停栈后刷新姿态：右臂回到接近原 rest 的位置
+  `[0.2942, -0.2093, 0.0296, 0.9822, -0.1060, 0.0335, -0.0193]`。停栈后
+  live D435i 再次确认桌面 0.91 mm / 0.17°、瓶心 0.72 mm 仍在计划 scene 内；
+  离线 MoveIt 对当前状态 `/check_state_validity` 为 `valid=true`、0 contact；
+  `ai_preflight.sh` 退出 0，手–髋间隙 >+23 mm。**没有发现碰撞或物体位移。**
+
+**根因**
+
+1. ROS 2 的 `control_msgs/action/FollowJointTrajectory` feedback 中
+   `desired` / `actual` / `error` 是 `trajectory_msgs/JointTrajectoryPoint`
+   消息，误差值在 `.positions` 里，不是顶层 float 数组。`_feedback_errors()`
+   按数组调用 `list(getattr(feedback, "error", []) or [])`，抛出 `TypeError`。
+2. 外层只捕获了 `ValueError`，异常从执行循环逃出；action client 进程退出时，
+   服务端不会因为客户端消失而取消已经接受的 goal。此前没有 finally 兜底
+   cancel，所以这一个段在无监控下继续执行。
+3. 另一个运行事实：**arm_sdk 释放/停栈时，手臂会回到内部控制器/rest 位置**。
+   只执行一段然后释放的“逐段重规划”流程不能累积到 pre-grasp；要完成抓取，
+   必须让 arm_sdk 保持 engaged 跨多段，或在保持状态下逐段重规划。
+
+**修复**
+
+- `_feedback_errors()` 同时支持 `JointTrajectoryPoint.positions` 和裸 list，
+  并用 `desired.positions - actual.positions` 兜底；用真实消息形状补了单测。
+- 执行循环对 feedback 解析异常采取 fail-safe：任何异常都转为 guard fault、
+  取消当前 action，而不是让进程退出。
+- 外层 `finally` 若仍有 active goal，会再发一次 cancel 并短暂 spin，然后
+  销毁节点。该 finally 在下次真机动作中仍需再验证（尚未真机复测）。
+- 全仓测试 `327 passed`，`g1_moveit` 已重新构建。
+
+**尚未解决 / 教训**
+
+- 新安全层的真实动作验证失败：这次不能算“带监控通过”；下一步必须先复测
+  一个已确认的动作，确认 feedback 解析、guard fault、cancel 真的工作。
+- “执行一段 → 停栈 → 释放 → 重规划”在当前控制器下无法保持进度。后续必须
+  设计保持 arm_sdk engaged 的跨段流程（含实时姿态/场景重算），不能假设释放
+  后手臂停在段终点。
+- 因为场景年龄门用 3600 s 覆盖了默认 180 s，后续不能把这次当成“场景门禁
+  已经验证通过”的先例；真正执行前仍需新鲜测量与更新。
+
+## I-16｜真机 live 抓取首次执行：左臂复位成功，右臂接近 2/6 后被抬高桌 guard 拦住（未抓到）
+
+**经过（2026-12-16 20:23–20:28）**
+
+- 用户确认后先关闭 `g1_arm_example`、启动真机栈、确认 `/arm_sdk` 只有一个
+  `g1_trajectory`，右肘 0.1 rad 自检两次 action 均 `error_code=0`。
+- 启动阶段先后暴露并修复三个问题（均在动作前被拦住）：
+  1. `ServiceSwitch("g1_arm_example", False)` 返回成功但紧接着的 `ServiceList`
+     仍显示旧值，脚本误判关闭失败；`tools/robot_services.py` 现在轮询 8 s。
+  2. live 相机 HTTP 请求阻塞约 2 s 后，手部 `/joint_states` 尚未被本节点处理，
+     `ensure_state_valid` 报手状态 stale 1.97 s；现在校验前先等新鲜状态。
+  3. `/joint_states` 同时有身体 29、双手 14 和机器人自带 29 关节发布者；
+     `execute_plan` 用最后一条消息会缺 `right_elbow_joint`。现在按关节名合并
+    并等目标关节齐全；`run_live_grasp` 也过滤非本 URDF 名称。
+- 左臂在 arm_sdk 交接后闭合手压左髋（preflight -17.6 mm，I-14 同类）。用户确认
+  后，在同一真机栈会话里按当前实测姿态生成
+  `tools/fixtures/left_recovery_plan_current.json`（目标左肩 roll 0.22 rad，
+  最大 0.119 rad，31 点/3.0 s，只动左臂），`run_staged_plan --recovery`
+  返回 `error_code=0`。
+- 保持同一个真机栈立即运行 `run_live_grasp`：右手闭手执行接近 checkpoint 1 和
+  2（各 3.2 s，action 均 `error_code=0`，MotionGuard 正常）。到 checkpoint 3
+  规划前，MoveIt 当前状态检查发现 `right_hand_index_0_link` 与 20 mm 抬高长桌
+  guard 侵入 1.5 mm，立即停止；没有张手、下探或合手，瓶子未接触/未抓。
+- 该 guard 在实测桌面上方 20 mm，1.5 mm 侵入对应真实桌面间隙约 18.5 mm；
+  live 场景桌面差 0.3 mm/0.47°，所以不是实际碰桌。停止原因是我们把**规划
+  余量**当成实际状态的硬碰撞门槛：kp=60 的跟踪残差（约 45 mrad）足以让实际
+  状态落入 20 mm guard 1.5 mm，但仍远高于硬规则要求的 5 mm。
+- 停栈后刷新姿态：左闭合手–髋 +14.3 mm（左臂复位保持），`/arm_sdk` 无发布者，
+  视频恢复，相机服务停止。20:06 计划的 `start_state` 与当前右腕 roll 差
+  0.717 rad，场景测量也临近 30 min 确认窗，旧计划不能继续使用。
+
+**待决策/未解决**
+
+- 需要确认如何拆分“规划余量（20 mm guard）”与“实际状态安全门槛（至少 5 mm）”，
+  或在检测到这种状态时先做右臂小幅撤回/重新规划后再继续；不能在未确认前直接
+  放宽安全检查继续。
+- 左臂根因（arm_sdk 交接时左臂无重力前馈）仍未修；本次靠用户确认的复位恢复，
+  以后可能复发。
+
+## I-17｜双臂回开机初值后的身体复查与左臂重力前馈接入
+
+**经过（2026-12-16 20:45–20:58）**
+
+- 按用户确认，先用左臂平滑回位计划（31 点/2.0 s）移动左臂，再用小幅度 MoveIt
+  整组规划分别把左臂、右臂补到开机初值。两次动作 `error_code=0`。期间真机栈的
+  120 s auto-release 触发，内置控制器把两臂带回休息位；随后又在栈停止前做了
+  0.55 s 的小幅修正并立即 `stop`。最终与 20:06 开机初值最大差：左臂 0.036 rad、
+  右臂 0.0197 rad；左手–髋 +5.9 mm、右手–髋 +15.2 mm，均无碰撞。
+- 用户反馈回位动作可能导致“整个身体有点偏移”。复查：`mode_machine=5`，
+  IMU roll/pitch/yaw 约 -0.394/+2.49/-1.295°，陀螺仪接近 0；腿部相对开机最大
+  0.0146 rad（右髋 pitch），腰部 pitch 差 0.0133 rad；头部相机桌面外参相对
+  20:06 仅 0.69 mm、法向 0.24°。**没有发现持续失稳或身体相对桌面的偏移**；
+  机器人没有全局定位，无法量化整机在地面上的绝对平移。相机在手臂移动期间
+  报过瓶心偏 27.5 mm、瓶高 0.271 m（正常约 0.181 m），原因未确认（遮挡或瓶子
+  被碰动），因此旧场景不能继续用。
+- 左臂重力前馈接入：`gravity.py` 的默认关节改为 `BOTH_ARMS`（左 15–21、右
+  22–28），`trajectory.py` 的 `DEFAULT_GRAVITY_JOINTS` 改为 15–28，三个 launch
+  描述从“right arm”改为“both arms”；不改 kp/kd，力矩限幅仍为 50%（左臂在
+  开机姿态的模型肩 roll 力矩约 1.78 N·m、肘约 -0.93 N·m）。测试 **341 passed**，
+  `g1_moveit` 已重建。**尚未真机验证**；下次带 `gravity_ff:=true` 启动真机栈
+  时才会生效。
+- 当前真机栈、离线栈和相机服务均停，`/arm_sdk` 无发布者，`g1_arm_example`
+  关闭，视频恢复。20:06 计划仍因 `start_state` 过期不可用。
+
+**未解决**
+
+- 瓶子相机读数的 27.5 mm / 0.271 m 异常尚未查清；下次抓取前必须重新确认瓶子
+  是否还在原位并重测场景。
+- 左臂重力前馈只通过单元测试；需要一次低速真机验证后才能视为真机可用。
+
+## I-18｜左臂重力前馈真机测试通过
+
+**2026-12-16 21:00 左右**
+
+- 以 `./scripts/run_g1_moveit.sh start rviz:=false gravity_ff:=true
+  auto_release_after:=60.0` 启动真机栈；`/arm_sdk` 恰好一个 `g1_trajectory`，
+  日志确认 `gravity feed-forward enabled on joints [15..28] at scale 1.0`
+  （左臂 15–21、右臂 22–28）。
+- 单关节左肩 roll 慢速测试（`execute_plan --group left_arm`, velocity scale 0.1）：
+  起点 `0.16973` → 目标 `0.26973` rad，轨迹 13 点/1.13 s；保持 2 s 后实测
+  `0.26642` rad，静态误差仅 `+0.00331` rad（0.19°）。回程到 `0.1698` rad
+  （12 点/1.03 s），最终 `0.17231` rad，误差 `+0.00258` rad。去程/回程
+  action 均 `error_code=0`，峰值 0.15 rad/s。
+- 停栈后刷新：左肩 roll `0.1723` rad（仍比 20:06 开机实测 `0.2057` 低
+  约 0.033 rad，这是停栈后的静止位差异），左手–髋 +7.0 mm、右手–髋
+  +11.1 mm；MoveIt 栈停、`/arm_sdk` 0、视频恢复、`g1_arm_example` 关闭。
+- 测试后只读复查：腿部/腰部相对 20:06 最大约 0.0194 rad，IMU roll/pitch
+  约 -0.35/+2.62°，陀螺仪接近零；未再发现踏空或持续失稳。没有再做其他
+  手臂动作，也没有用没确认过的力/增益参数。
+
+**结论**
+
+- 左臂重力前馈已在真机上验证到小位移静态保持；此前“未真机验证”的状态
+  关闭。它仍只在前馈开启（`gravity_ff:=true`）并处于 `/arm_sdk` 接管时
+  生效；停栈后由内置控制器接管。
+- 地面绝对位移仍无法用机载定位量化。
+
+## I-19｜live guard 判定修正：实时 5 mm floor 与 20→10→5 mm 规划阶梯
+
+**背景**
+
+I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 mm 抬高 guard
+判为“当前状态无效”。20 mm 是给离线/规划用的保守余量，不应成为实际状态的
+硬碰撞门槛。
+
+**修正（2026-12-16 21:07，尚未用新计划做真机复测）**
+
+- `runtime_guard.table_guard_candidates(plan, live, fallback)` 返回降序的规划
+  guard 候选：计划 guard → 配置 fallback（默认 10 mm）→ live floor（默认 5 mm），
+  永不把 fallback 压到 live floor 以下。
+- `run_live_grasp` 的实时状态检查改为按实测桌面 + `--live-table-margin`
+  （默认 5 mm，不能低于 5 mm）应用场景；`ensure_state_valid` 每次都先切回
+  live guard。规划前 `prepare_planning_guard` 用 `/check_state_validity` 逐一
+  选择最高可用候选：当前状态能在 20 mm 下通过就用 20 mm，否则用 10 mm 或 5 mm。
+- 每个规划段仍带 MotionGuard/LiveSceneWatcher，`start_state` 仍是实测 43 关节；
+  kp/kd、速度、行程和自检规则未放宽。`run_staged_plan` 的旧静态回放不在本次
+  修改范围内，仍不能拿来绕过预先规划要求。
+- 全仓测试 **343 passed**，`g1_moveit` 已重建。当前相机瓶心偏 27.5 mm、瓶高
+  读数异常，所以尚未用新的测量/计划做真机复测。
+
+## I-20｜新瓶位 live 抓取：接近 5/5 完成，下探规划 96.3% 安全中止
+
+**2026-12-16 21:22 左右**
+
+- 新瓶位重新测量为 `(0.34883, -0.00944)`（相对 20:06 旧位约 28.4 mm；
+  两次新测量差 1.2 mm），`plan` 选 15 cm pre-grasp，接近 5 段 / 15.09 s，
+  下探 2 段 / 4.16 s，所有段 ≤0.450 rad、峰值 0.150 rad/s。右手先合到闭合
+  休息位（最大误差 0.053 rad），由人确认后才执行。
+- 真机执行：`/arm_sdk` 唯一发布者 `g1_trajectory`，右肘 0.1 rad 自检去程/
+  回程均 `error_code=0`。live runner 依次到达 **5/5 个接近 checkpoint**
+  （每个 checkpoint 前实时测量：桌面差 0.1–1.8 mm/0.08–1.10°，瓶心
+  1.2–6.4 mm）；每次当前状态在 20 mm 规划 guard 下都有效，所以实际选用的
+  规划 guard 一直是 20 mm。到达 pre-grasp 时还剩 37.2 mrad，右手随后打开成功。
+- 下探前：`descent pre-plan` 实时桌面 0.6 mm/0.87°、瓶心偏移 5.8 mm；当前
+  状态在 20 mm guard 下 valid=True。调用 `compute_cartesian_path (descent)`
+  返回 **fraction=0.963**，live runner 立刻中止。未合手、未接触瓶子。
+- 停栈后的只读状态（21:22:56，保持到 21:23）：右臂停在 pre-grasp 附近、
+  右手张开，左手仍在闭合休息位；右臂 `q=[-1.0619,-0.7830,0.9588,-0.1970,
+  1.9208,0.3753,-1.2615]`。右手离髋 **+350.4 mm**，左手离髋 **+9.6 mm**；
+  MoveIt 当前状态无碰撞，preflight 唯一 blocker 是计划 `start_state` 相对
+  当前右腕 roll 差 2.060 rad。真机栈停、`/arm_sdk` 0、相机服务停、视频恢复。
+- 21:19 计划和 `grasp_preview.json` 已不能继续执行；需要重新闭合右手、
+  按当前右臂姿态重新测量和规划。**没有继续发送任何未确认的手臂/手爪命令。**
+
+**可能原因（未定论）**
+
+- 下探失败不是实时状态碰撞（状态 valid），而是完整 Cartesian 路径在 20 mm
+  虚拟 guard 下只到 96.3%；当前 guard 回退逻辑只在“当前状态落入 guard”时
+  降级，不会在“规划失败”时重试 10/5 mm。
+- 下探时实测瓶心相对计划偏移 5.8 mm，而 live runner 按设计不重算 target；
+  pre-grasp 跟踪残差 37.2 mrad 也可能叠加。两者需分开验证，不能只凭现象
+  认定原因。
+
+**工具变更**
+
+- `tools/moveit_plan_staged.py` 新增（默认开启）`--accept-descent-nullspace`：
+  若下探终点换了 7-DoF 零空间，但终点 FK 仍在抓取姿态容差内，就把实际
+  终点写回 `q_g` 并重解 `q_lift`；可用 `--no-accept-descent-nullspace` 保留
+  旧的严格关节等价检查。本次 15 cm 计划终点偏差 0.0067 rad，没有走这个
+  回退。
+
+## I-21｜右臂回起始点：慢速计划未完成，安全停止后落回起始点附近
+
+**2026-12-16 21:39 左右**
+
+- 用户要求把右臂从 pre-grasp 回到初始点，并强调动作必须缓慢。右臂当前值
+  `[-1.0835,-0.7901,0.9701,-0.1996,1.9216,0.3780,-1.2616]`，起始目标为这次
+  抓取前的右臂值 `[0.28225,-0.18717,0.03169,0.98274,-0.13951,0.02480,-0.00152]`，
+  右手应回到 CLOSED。
+- 先慢速合手（0.25 rad/s，误差 0.045 rad）。用户把桌子移开；移桌后 live scene
+  服务仍测不到瓶体（`not enough body points`），因为右臂/右手本身遮挡了
+  相机。曾尝试慢速打开手让相机可见，但仍无有效瓶体点；最终回到闭手。
+- 为完成“回位”这一恢复动作，新增并构建了显式的
+  `run_staged_plan --skip-live-scene-recovery`：仅接受带有
+  `scene_occluded_return=true` 的计划，跳过 live RGB-D 场景检查，但仍检查
+  MoveIt 当前状态、起始姿态、每段行程/速度上限和 MotionGuard；不用于抓取。
+- 回位计划 `tools/fixtures/right_home_plan_current.json`：沿已验证的接近路径
+  反向，时间放大 3.0 倍，7 段，总 46.07 s，规划峰值约 0.05 rad/s，计划带
+  `scene_occluded_return=true`。dry-run 通过，当前状态 valid=True。
+- 真机执行第一段 `right_home_1` 时，MotionGuard 以
+  `tracking error 2.049 rad at right_wrist_roll_joint` 对 0.30 s 超限触发
+  安全停止。随后按流程停栈。慢速 46 s 路径**没有完整执行**。
+- 停栈后的实际状态（21:39）：右臂
+  `[0.29394,-0.20914,0.05912,0.98896,-0.13697,0.04008,0.01944]`，与 21:19
+  起始目标最大差 **0.02743 rad**（约等于 20:06 开机休息位）；右手已闭合。
+  左手–髋 **+20.6 mm**、右手–髋 **+15.0 mm**，无碰撞；真机栈停、`/arm_sdk` 0、
+  相机服务停、视频恢复、`g1_arm_example` 关闭。
+- 未能把“慢速轨迹完成”与“落回起始点”分开验证：手臂最终位置是停止后
+  回到的，不代表 46 s 慢路径走完。下一步若要再动，需要先查清第一段的
+  2.049 rad 跟踪误差原因，不能把它当成已通过的慢速回位。
+
+**测试**
+
+- 更新 `test_gravity.py`：左臂重力矩测试改用固定的 20:06 左臂起始姿态，
+  不再从移动中的 plan fixture 读取左臂；全仓 **343 passed**。
+- 新增恢复开关没有独立的自动化测试；本次通过 dry-run 和一次真机执行
+  （被 MotionGuard 中止）验证了其行为路径。
+
+## I-22｜手臂回位的 2.049 rad 偏差：权重交接跟随实测 + 取消时释放
+
+**2026-12-17 检查（机器人已重启，昨晚 /tmp 日志被清）**
+
+- 回位计划第一段的右腕 roll 只要求从 `1.9216` 到 `1.6272` rad
+  （**0.294 rad**）；MotionGuard 报的实际跟踪误差是 **2.049 rad**。
+  手臂最终停在开机休息位附近（右腕 roll 约 `-0.106`），与起点差约 2.03 rad。
+  这个量级与“手臂被带回休息位”一致，不是第一段轨迹本身。
+- 代码显示根因在 `/arm_sdk` 权重交接：
+  - 真机栈启动后，在没有第一个动作目标前不发送 arm_sdk 帧；第一目标到来才
+    开始 weight ramp。
+  - 交接期间原实现每个 tick 把 `_desired/_target` 设成**当时的实测值**
+    （`trajectory.py` 原 `ENGAGING` 分支）。如果内置控制器/重力把手带离起始
+    姿态，arm_sdk 目标会跟着漂移，而不是固定住起点。权重到 1 后轨迹时钟才
+    启动，此时手臂已经离 pre-grasp 约 2 rad，触发 MotionGuard。
+  - 另外，安全停止取消 goal 时原回调调用 `request_release()`，把权重降回 0；
+    此时内置控制器接管，手臂回休息位会进一步掩盖/加重问题。
+- 这不是 MotionGuard 阈值错误。0.20 rad / 0.30 s 是保护；放宽它会让大偏差
+  继续运动。
+
+**2026-12-17 代码修改（尚未真机复测）**
+
+- `trajectory.py`：交接时为所有 arm/waist 关节固定一个 `_engage_hold` 目标
+  （在轨迹里出现的关节用 trajectory 的 t=0 位置，其余用提交时的测量值）；
+  ENGAGING 期间只保持该固定目标，不再跟随 measured。
+- 新增 `ArmSdkCommander.request_hold()`：保持控制、把 weight 提到 1、把目标
+  固定在当前 measured，并设置 `manual_hold`。取消/安全停止时改用它，不再
+  `request_release()`；`manual_hold` 期间自动释放被禁用。新动作提交会清除
+  manual hold；显式 release/shutdown 仍会释放。
+- `g1_grasp_session.py`：`execute` 失败时默认不再自动停栈，而是保留真机栈
+  以保持当前姿态，并打印检查/手动停止提示；默认 `--auto-release-after=0`
+  （避免失败后 30 s 自动放臂），可用 `--stop-stack-on-failure` 恢复旧行为、
+  或显式设置 `--auto-release-after`。
+- 单测新增交接漂移、固定保持、取消保持、重置 manual hold 等；全仓
+  **348 passed**，`g1_moveit` 已重建。
+- 操作约束：`run_staged_plan` 自身在安全停止后不会停栈；若操作者随后执行
+  `run_g1_moveit.sh stop`，仍会执行显式释放，手臂可能离开保持姿态。安全停止后
+  应先检查并做受控回位，不要直接停栈。
+
+---
+
+## I-23｜固定交接保持仍不足：非休息位 fresh `/arm_sdk` 交接时内置控制器把手臂拉向 rest
+
+**2026-12-17 13:55 真机测试（机器人刚重启；用户已确认方案）**
+
+- 目的：验证 I-22 的“交接固定目标 + 取消保持”能否支持从非休息位
+  重新起栈后的首个动作。`g1_arm_example` 临时关闭（`ai_sport` 保持开），
+  真机栈以 `gravity_ff:=true`、`auto_release_after=0` 启动。
+- 前置自检：右肘 `0.10 rad` 往返成功，两次 action 均为 `error_code=0`。
+  随后慢速右肘移到 **0.69365 rad**（-0.30 rad，离线手–髋间隙仍约
+  +23.5 mm），停栈后刷新姿态确认手臂保持在非休息位；`/arm_sdk` 发布者 0。
+- 重新启动真机栈（`/arm_sdk` 唯一发布者 `g1_trajectory`），计划首段是
+  **2 s 原地保持**，目标右肘 0.69365 rad；dry-run 显示 start_dev 0.0 mrad、
+  当前状态有效。执行时：
+  - `SAFETY STOP (tracking): tracking error 0.250 rad at right_elbow_joint
+    exceeds 0.200 rad for 0.30 s`
+  - 手臂实际从 **0.69365 rad 移到 0.93354 rad**，即 ramp 初段仍向 rest
+    （0.98375 rad）移动了约 0.24 rad；第二条 7.5 s 慢速回位没有执行。
+  - 新的取消保持生效：轨迹节点日志
+    `goal canceled by client; holding current pose (manual hold)`；栈没有停，
+    手臂在 0.93354 rad 稳定保持（2 s 后复查），没有释放回休息位；
+    `/arm_sdk` 仍然只有 `g1_trajectory` 一个发布者，`auto_release_after=0`。
+- 结论：
+  - I-22 固定的 `_engage_hold` 目标是对的，但**慢速 weight ramp 本身不够**：
+    ramp 初段内置控制器仍占主要权重，且它的目标姿态是 rest；即使
+    arm_sdk 目标固定在 0.69365，手臂也被拉到 0.93354，触发 0.20 rad 跟踪
+    保护。I-23 说明 I-22 的根因判断需要补充：不只是在 ramp 时跟随 measured，
+    而是**从非休息位做 fresh 交接时内置控制器会把臂拉向 rest**。
+  - 新的取消保持和“安全停止后不停栈”有效；停栈/释放后回落的风险在本次
+    失败路径没有发生。
+  - 不能放宽 0.20 rad / 0.30 s。下一步只能在两者间选择：
+    - **硬门禁**：禁止在非休息位从 weight=0 开始 fresh 交接（必须保持同一
+      engaged 栈，或先回 rest）；这是确定性安全方案。
+    - **立即接管试验**：测试从 weight=0 直接置 1（或极快 ramp）并保持当前
+      姿态；若可行才允许非休息位 fresh 交接，但必须重新做真机确认。
+- 当前状态（13:55 之后）：真机栈仍在运行并 hold，`/arm_sdk` 一个发布者
+  `g1_trajectory`，右臂约 0.93354 rad，`g1_arm_example` 关闭，视频开，
+  相机服务停；没有停栈、没有恢复内部手臂服务。测试计划/日志：
+  `tools/fixtures/handover_test_plan.json`、
+  `tools/fixtures/handover_test_2026-12-17_{stack,dry,exec}.log`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

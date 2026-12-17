@@ -72,8 +72,8 @@ def _quat_z_to(n: np.ndarray) -> np.ndarray:
     return np.r_[math.cos(angle / 2), axis * math.sin(angle / 2)]
 
 
-def build_scene():
-    scene = json.loads(SCENE.read_text())
+def build_scene(scene_override=None):
+    scene = json.loads(SCENE.read_text()) if scene_override is None else scene_override
     n = np.asarray(scene["table"]["plane_normal"], float)
     n /= np.linalg.norm(n)
     d = float(scene["table"]["plane_offset"])

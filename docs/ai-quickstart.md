@@ -13,11 +13,15 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-截至 **2026-12-15 20:33**：20:32 右臂抓取测试已执行到合手，用户确认**瓶子确实
-抓住了**；但桌子被用户移动过，程序仍用 20:25 的静态场景和离线轨迹，无法实时
-适应环境变化。执行后手形/姿态变化，20:26 的 `start_state` 已过期，当前没有可
-重放的计划。真机栈/离线栈都停着，`/arm_sdk` 发布者为 0。下一步必须改成实时
-场景更新 + 闭环反馈；**真机动作前仍要先展示目标和数字并等确认。**
+截至 **2026-12-16 20:07**：机器人重启后，新流程已重新测量并生成当前场景的
+计划（瓶心约 `(0.359311, 0.016621)`，18 cm pre-grasp，接近 162 点/6 段，
+下探 49 点/2 段）；**新计划还没有真机执行**，等待用户确认。新入口是
+`./scripts/g1_grasp_session.sh prepare|execute|cleanup` 和 `run_live_grasp`；
+`execute --yes` 会先做右肘 0.1 rad 自检，再保持 `/arm_sdk` 进行每段在线
+重规划。当前 `g1_arm_example` 仍开、`/arm_sdk` 为内置发布者、真机栈未启动、
+视频已恢复、机器人侧 live scene 服务已停。当前测试 **340 passed**。
+2026-12-16 14:52 的 I-15 监视器 bug 修复仍待真机复测；细节见
+[docs/fast-grasp.md](fast-grasp.md) 与 [docs/live-safety.md](live-safety.md)。
 
 ## 1. 新 AI 会话的最短启动提示词
 
@@ -25,7 +29,8 @@ cd ~/Desktop/unitree_ws
 
 ```text
 你是这个 G1 真机项目的操作者。先读取 AGENTS.md、docs/ai-quickstart.md、
-docs/incidents.md、docs/moveit-plan.md，然后运行 ./scripts/ai_preflight.sh。
+docs/incidents.md、docs/moveit-plan.md、docs/live-safety.md，然后运行
+./scripts/ai_preflight.sh。
 只读优先；任何真机动作（启动/停止真机栈、向 /arm_sdk 或手爪发命令）都必须先
 展示目标和数字，得到用户明确确认。当前若有 BLOCKERS，先汇报阻塞并给出处理
 建议，不要绕过。需要规划时优先离线（ROS_DOMAIN_ID=77），不要在真机栈运行时
@@ -49,7 +54,8 @@ export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterfac
 ros2 launch g1_moveit g1_plan.launch.py rviz:=false right_hand:=real
 #    B（同样 source 和 export 后）:
 python3 tools/moveit_plan_staged.py
-MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py --render-dir tools/fixtures/staged_replay
+MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py --long-table \
+    --render-dir tools/fixtures/staged_replay_current
 
 # 4) 收尾：清姿态夹具，再做一次 preflight
 python3 tools/save_pose.py
@@ -61,9 +67,34 @@ python3 tools/save_hand_state.py
 在终端 A 按 Ctrl-C；不需要用 `run_g1_moveit.sh stop` 收离线栈，但**跑真机栈前
 必须确认离线栈已停**（`./scripts/run_g1_moveit.sh status` 会同时识别离线栈）。
 
+## 2.5 重启后的快速抓取流程（2026-12-16 新增）
+
+机器人重启后**不要复用旧计划**。先临时让出相机、在机器人上启动只读 live scene
+服务（命令见 [docs/fast-grasp.md](fast-grasp.md)；AI 可以通过 `g1_exec` 启动），
+然后在控制 PC 上：
+
+```bash
+./scripts/g1_grasp_session.sh prepare --sim-verify
+# 把打印的计划数字给用户看；得到明确确认后才运行：
+./scripts/g1_grasp_session.sh execute --yes
+# 若中止：关闭相机服务并恢复视频
+./scripts/g1_grasp_session.sh cleanup
+```
+
+`prepare` 不发送手臂/手爪命令。`execute` 会校验计划/场景哈希，只关闭
+`g1_arm_example`，启动一次真机栈，验证只有一个 `g1_trajectory` 发布 `/arm_sdk`，
+做右肘 0.1 rad 去程/回程自检，再运行 `run_live_grasp`（保持 arm_sdk、每个臂段
+前实时重规划）。成功结束会停栈并释放，默认不做抬升。规划器在当前场景对 15 cm
+pre-grasp 会因中间插值碰桌而拒绝，18 cm + 200 attempts 才成功；`prepare` 已带
+候选高度/重试。
+
 ## 3. 真机测试的固定顺序
 
 只有用户明确确认了**具体目标和数字**后才执行下面这段：
+
+> 这里保留的是旧的 `run_staged_plan` 单段/回放验证路径。真正的抓取使用
+> 2.5 的 `g1_grasp_session.sh` / `run_live_grasp`，不要用旧的静态逐步回放
+> 代替新的逐段重规划。
 
 ```bash
 ./scripts/run_g1_moveit.sh status
@@ -74,10 +105,18 @@ ros2 topic info /arm_sdk --verbose   # 必须恰好 1 个发布者，且是 g1_t
 
 # 单关节：先 dry-run，再在确认数字后加 --yes
 ros2 run g1_moveit execute_plan --group right_arm --delta right_elbow_joint=-0.10
-# 分段回放：--through STEP 可以只跑到某一段；--return 原路返回
+# 分段回放：--through STEP 可以只跑到某一段；--return 原路返回（仅 dry-run 示例）
 ros2 run g1_moveit run_staged_plan --through approach_closed_1 --return
 
+# 真机执行第一步：先在机器人上启动只读 live scene service
+#   /usr/bin/python3 /home/unitree/live_scene_server.py --host 192.168.123.164 --port 8765
+# D435i 必须空闲；如果 video_hub_pc4 在推流，临时停它，结束后恢复（见 live-safety.md）。
+# 执行命令必须带 --scene-url，且只用新鲜测量重建过的计划：
+ros2 run g1_moveit run_staged_plan --through approach_closed_1 \
+    --scene-url http://192.168.123.164:8765/scene --yes
+
 ./scripts/run_g1_moveit.sh stop
+# 机器人上停 live scene service；若暂停过视频，恢复 video_hub_pc4
 # 停栈后等释放完成，再刷新夹具并复检
 python3 tools/save_pose.py
 python3 tools/save_hand_state.py
@@ -85,25 +124,50 @@ python3 tools/save_hand_state.py
 ```
 
 多步序列**不要用默认的 `auto_release_after=5 s`**：计划里最长一段约 4.5 s，
-张手服务还要约 3 s。用 `auto_release_after>=20 s`。停止栈后要重新检查
+张手服务还要约 3 s；新 live scene 检查每次约 2–4 s。单段可用 20 s，多步用
+`auto_release_after>=60 s`。停止栈后要重新检查
 MoveIt 状态：右臂的轨迹不会命令左臂，但 arm_sdk 交接/释放时左臂可能漂移，
 曾把闭合左手带进左髋（I-14）。
 
 ## 4. 现在项目里新增的防线（据此操作）
 
 - `moveit_plan_staged.py` 会：
+  - 从当前 `bottle_scene.json` / `current_pose.json` 计算 target；旧
+    `moveit_plan.json` 只提供 IK seeds，不再使用它的旧 target；
   - 检查**当前完整姿态**在 MoveIt 中有效，再开始规划；
   - 检查闭手/张开手的 pre-grasp 状态；
-  - 把**完整 43 关节 start_state**写入计划（当前 20:26 计划已有；旧 19:56
-    文件已作废）。
+  - 默认用长/抬高桌 guard 规划，避开桌子右下角方向；
+  - 把**完整 43 关节 start_state**写入计划（2026-12-16 14:41 计划已有）。
 - `run_staged_plan` 会：
+  - 要求计划嵌入的相机 scene 与当前 fixture 一致、测量不超过 180 s、桌面 guard
+    余量不小于 5 mm（否则拒绝执行）；
   - 在动作前比较完整实时姿态和计划 `start_state`，并调用 MoveIt
     `/check_state_validity`；不一致或无效就拒绝发送；
-  - 只回放存好的分段轨迹，不做重新规划；不做 MoveIt 碰撞规划。
+  - 真机 `--yes`（非 `--recovery`）必须带 `--scene-url`；每个 arm step 前后
+    做 live RGB-D 检查，动作期间 watcher 持续轮询，超限就取消 action；
+  - 用 `MotionGuard` 监测 tracking error、关节速度、`tau_est` 和数据超时；
+  - 仍然回放存好的分段轨迹，不在执行器内重新规划；只回放一段后必须停栈、重测、
+    重规划，不能顺手接着跑计划里后面的段。
 - `./scripts/ai_preflight.sh` 会额外做本地手–髋/腿/躯干间隙检查，能直接看到
   I-14 这类左臂漂移；它不能替代 MoveIt 的完整碰撞检查。
-- `gravity_ff` 是默认关闭的右臂重力前馈，不是增益。开启后仍只用 kp=60；
+- `gravity_ff` 是默认关闭的双臂重力前馈（左右臂 15–28），不是增益。开启后仍只用 kp=60；
   实际验证见 AGENTS.md / docs/moveit-plan.md。
+
+## 4.5 Agent 层（2026-12-16，只读）
+
+`src/g1_agent` 是执行层之上的 Agent 层，当前只注册只读工具：
+
+```bash
+cd ~/Desktop/unitree_ws
+PYTHONPATH=src python3 -m g1_agent tools          # 名字 / 类型 / 风险
+PYTHONPATH=src python3 -m g1_agent inspect-plan   # 只读计划摘要
+PYTHONPATH=src python3 -m g1_agent health         # preflight + 世界 + 计划偏差
+```
+
+`health` 会执行只读 preflight，可能因机器人不在线或 BLOCKERS 返回非 0。
+当前 `SafetyGate` 拒绝所有 `MOTION`/`EMERGENCY` 工具，也没有注册动作工具；
+世界快照标记 `live=false`，**不能**把这层当实时感知或执行器使用。完整设计、
+扩展和后续实时闭环计划见 [docs/agent-architecture.md](agent-architecture.md)。
 
 ## 5. 文件地图（只记这些）
 
@@ -118,6 +182,7 @@ MoveIt 状态：右臂的轨迹不会命令左臂，但 arm_sdk 交接/释放时
 | 这次左臂恢复轨迹（仅供记录；姿态变了不能用） | `tools/fixtures/left_recovery_plan.json` |
 | 离线规划工具 / MuJoCo 回放 / 实机分段回放 | `tools/moveit_plan_staged.py`、`tools/mujoco_play_staged.py`、`src/g1_moveit/staged_executor.py` |
 | 单实例真机栈启停 | `scripts/run_g1_moveit.sh` |
+| Agent 层结构 / 只读能力 / 安全门 / 后续动作前置条件 | [docs/agent-architecture.md](agent-architecture.md)、`src/g1_agent/README.md` |
 
 ## 6. 不要做
 
@@ -129,4 +194,6 @@ MoveIt 状态：右臂的轨迹不会命令左臂，但 arm_sdk 交接/释放时
   `max_excursion` 而改护栏；分段。
 - 不要在规划场景里去掉桌子/瓶子，不要关碰撞检查。
 - 不要在没给用户看过目标和数字之前动真机。
+- 不要给 `g1_agent` 注册动作工具、把 `/arm_sdk` 暴露成通用工具，或修改
+  `SafetyGate` 绕过只读模式；实时闭环完成前它只能是只读的。
 - 测试前记得 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`。

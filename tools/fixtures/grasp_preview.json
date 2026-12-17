@@ -1,0 +1,15 @@
+{
+ "prepared_at": "2026-12-16T21:19:22+09:00",
+ "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
+ "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
+ "plan_sha256": "dc0ba7b4a7d4d3dd6d6170ff24c098e05646e43158897556afc8ce634ea2ed9f",
+ "scene_sha256": "4528b10f103ffe7b6d01b43b2fc54bd3577302edb581ec9424ec40ade902bc6b",
+ "plan_created_at": "2026-12-16T21:19:21+09:00",
+ "scene_measured_at": "2026-12-16T21:19:04+09:00",
+ "bottle_xy": [
+  0.34883440776243874,
+  -0.009437082855434667
+ ],
+ "table_guard_top_margin_m": 0.02,
+ "pre_grasp_height_m": 0.15
+}

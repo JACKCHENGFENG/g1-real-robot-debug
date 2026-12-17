@@ -102,11 +102,11 @@ DEFAULT_MAX_EXCURSION = 0.6      # rad any joint may travel from its current pos
 DEFAULT_START_TOLERANCE = 0.10   # rad the first waypoint may differ from measured
 DEFAULT_MAX_PLAN_VELOCITY = 0.6  # rad/s implied between waypoints
 
-# Gravity feed-forward is opt-in.  The right arm is the one used for the
-# bottle grasp; the left arm has been stable at its measured rest pose without
-# feed-forward.  Keep the scope small until the mechanism is validated on the
-# robot.
-DEFAULT_GRAVITY_JOINTS: Tuple[int, ...] = tuple(range(22, 29))
+# Gravity feed-forward is opt-in and applies to both arms.  The right arm
+# drives the bottle grasp; the left arm holds its measured pose during the
+# arm_sdk session.  Left-arm feed-forward was added after the I-14 arm-sdk
+# handover droop (left closed hand into the hip).
+DEFAULT_GRAVITY_JOINTS: Tuple[int, ...] = tuple(range(15, 29))
 
 
 
@@ -433,6 +433,14 @@ class ArmSdkCommander:
         self._trajectory_start = 0.0
         self._run_start: Optional[float] = None
         self._trajectory_received_at = 0.0
+        # Pose captured for the weight ramp.  It must stay fixed: following
+        # the measured pose here would make the arm_sdk side agree with a
+        # built-in controller that is moving the arm, instead of holding the
+        # requested start pose.
+        self._engage_hold: Dict[int, float] = {}
+        # Set when a client cancellation/fault must keep the arms engaged
+        # (hold) rather than hand them back to the built-in controller.
+        self.manual_hold = False
         # _desired is the instantaneous goal, _target the slew-limited output
         # that actually goes on the wire. Keeping them apart is what makes the
         # velocity limit meaningful.
@@ -459,20 +467,37 @@ class ArmSdkCommander:
     def set_mode_machine(self, value: int) -> None:
         self._mode_machine = int(value)
 
+    def _capture_engage_hold(self) -> None:
+        """Freeze the pose that will be held while the weight ramps in."""
+        if self.trajectory is None:
+            return
+        # Joints not mentioned by the trajectory stay where they are measured
+        # now; commanded joints hold the trajectory's first point.
+        hold = {idx: float(self._measured.get(idx, self._desired[idx]))
+                for idx in self.joints}
+        for name, value in self.trajectory.sample(0.0).items():
+            idx = self.joint_index_for(name)
+            if idx in hold:
+                hold[idx] = float(value)
+        self._engage_hold = hold
+
     def submit(self, trajectory: Trajectory, now: float) -> None:
         """Queue ``trajectory``. Its clock starts when we actually take over."""
         self.trajectory = self._restrict(trajectory)
         self._trajectory_received_at = float(now)
+        self.manual_hold = False
         if self.state in (CommandState.IDLE, CommandState.RELEASING):
             # The weight still has to ramp in. Starting the trajectory clock
             # now would make the arm skip the beginning of the path and slew
             # toward a later waypoint -- on hardware that is a visible jerk.
             # The clock is armed in tick() once weight reaches 1.0.
+            self._capture_engage_hold()
             self.state = CommandState.ENGAGING
             self._run_start = None
         elif self.state == CommandState.ENGAGING:
             # Still ramping in: keep the ramp, just replace the path. The clock
             # is armed when the weight reaches 1.0.
+            self._capture_engage_hold()
             pass
         else:
             # RUNNING or HOLDING: we already own the arms, so start the new path
@@ -490,10 +515,31 @@ class ArmSdkCommander:
 
     def request_release(self) -> None:
         """Give the arms back (ramps the weight down, then idles)."""
+        self.manual_hold = False
         if self.state in (CommandState.IDLE,):
             self.weight = 0.0
             return
         self.state = CommandState.RELEASING
+
+    def request_hold(self) -> None:
+        """Keep control and hold the measured pose (cancellation/fault).
+
+        This is deliberately *not* :meth:`request_release`: handing a
+        non-resting arm back to the built-in controller can drop it to the
+        boot posture.  Take full arm_sdk authority at the measured pose
+        instead, and do not auto-release this hold.
+        """
+        if self.state == CommandState.IDLE:
+            return
+        for idx in self.joints:
+            self._desired[idx] = clamp_joint(
+                idx, self._measured.get(idx, self._desired[idx])
+            )
+            self._target[idx] = self._desired[idx]
+        self.weight = 1.0
+        self.state = CommandState.HOLDING
+        self.manual_hold = True
+        self._run_start = None
 
     # -- helpers -----------------------------------------------------------
 
@@ -546,9 +592,16 @@ class ArmSdkCommander:
 
         if self.state == CommandState.ENGAGING:
             self.weight = min(1.0, self.weight + self.weight_rate * dt)
-            # Hold wherever the robot actually is while the weight ramps in.
+            # Hold the trajectory's start pose while the weight ramps in.
+            # Following the measured pose here would let a built-in move (or
+            # gravity droop) drag the arm_sdk target along with it.
             for idx in self.joints:
-                self._desired[idx] = self._measured.get(idx, self._desired[idx])
+                self._desired[idx] = clamp_joint(
+                    idx,
+                    self._engage_hold.get(
+                        idx, self._measured.get(idx, self._desired[idx])
+                    ),
+                )
                 self._target[idx] = self._desired[idx]
             if self.weight >= 1.0:
                 self.state = CommandState.RUNNING
@@ -890,8 +943,15 @@ def make_node_class():
                 while True:
                     time.sleep(0.02)
                     if goal_handle.is_cancel_requested:
-                        self.get_logger().info("goal canceled by client")
-                        self.commander.request_release()
+                        # A safety cancel must not hand a non-home arm back to
+                        # the built-in controller.  Keep /arm_sdk engaged and
+                        # hold the measured pose; a deliberate stack stop is a
+                        # separate operation.
+                        self.get_logger().info(
+                            "goal canceled by client; holding current pose "
+                            "(manual hold)"
+                        )
+                        self.commander.request_hold()
                         goal_handle.canceled()
                         return FollowJointTrajectory.Result()
 
@@ -973,6 +1033,7 @@ def make_node_class():
             if (
                 self.auto_release_after > 0.0
                 and self.commander.state == CommandState.HOLDING
+                and not self.commander.manual_hold
                 and self._last_trajectory_time is not None
                 and now - self._last_trajectory_time > self.auto_release_after
             ):
@@ -1063,7 +1124,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-plan-velocity", type=float, default=DEFAULT_MAX_PLAN_VELOCITY,
                    help="max implied rad/s in an accepted trajectory")
     p.add_argument("--gravity-ff", action="store_true",
-                   help="add model gravity torque on the right arm to motor_cmd[].tau; "
+                   help="add model gravity torque on both arms to motor_cmd[].tau; "
                         "does not change kp/kd")
     p.add_argument("--gravity-scale", type=float, default=1.0,
                    help="scale in (0, 1] on the model gravity feed-forward")

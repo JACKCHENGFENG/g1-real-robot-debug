@@ -1,0 +1,23 @@
+{
+ "note": "pre-test rest pose used as the return target in the handover test",
+ "right_arm": [
+  0.29013,
+  -0.20965,
+  0.03082,
+  0.98375,
+  -0.10617,
+  0.04828,
+  -0.00131
+ ],
+ "nonhome_start": [
+  0.27424,
+  -0.20875,
+  0.03038,
+  0.69365,
+  -0.10167,
+  0.04296,
+  -0.009
+ ],
+ "elbow_target_rad": 0.98375,
+ "outcome": "first handover hold failed at 0.250 rad; stack kept holding at 0.93354; return not run"
+}

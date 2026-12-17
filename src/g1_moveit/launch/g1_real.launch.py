@@ -84,7 +84,7 @@ LAUNCH_ARGS = (
     ("max_velocity", "0.3", "per-joint slew limit, rad/s"),
     ("weight_rate", "0.25", "arm_sdk hand-over ramp, 1/s"),
     ("auto_release_after", "2.0", "release the arms after N s without a goal"),
-    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (right arm)"),
+    ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
     ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),

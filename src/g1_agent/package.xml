@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>g1_agent</name>
+  <version>0.1.0</version>
+  <description>
+    Read-first robot-agent layer for the Unitree G1 workspace. It exposes
+    typed, whitelisted capabilities over the existing ROS 2 execution stack,
+    with a safety gate, timestamped world snapshots and an audit log. Robot
+    motion is intentionally not enabled in this version.
+  </description>
+  <maintainer email="kailab0003@example.com">kailab0003</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>python3-jsonschema</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

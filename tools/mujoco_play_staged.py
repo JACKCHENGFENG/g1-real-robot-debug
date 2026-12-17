@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 import mujoco
+from PIL import Image
 
 import ik
 import mujoco_bottle as mb
@@ -88,6 +89,14 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     ap.add_argument("--render-dir", type=Path, default=None)
+    ap.add_argument("--gif", type=Path, default=None,
+                    help="render an animation of the whole replay to this GIF")
+    ap.add_argument("--gif-fps", type=float, default=6.0)
+    ap.add_argument("--gif-size", type=int, nargs=2, default=(640, 480),
+                    metavar=("WIDTH", "HEIGHT"))
+    ap.add_argument("--long-table", action="store_true",
+                    help="render the plan's table_guard extents (long/wide table) "
+                         "while keeping the measured tabletop height")
     args = ap.parse_args(argv)
 
     plan = json.loads(args.plan.read_text())
@@ -102,7 +111,16 @@ def main(argv=None) -> int:
     q_g = np.array(plan["target"]["q_g"], float)
     current_arm = np.array(plan["validation"]["current_arm"], float)
 
-    model, data, scene, base, quat = mb.build_scene()
+    scene_doc = json.loads(mb.SCENE.read_text())
+    guard = plan.get("table_guard") or {}
+    if args.long_table:
+        if not guard.get("enabled"):
+            raise SystemExit("--long-table needs a plan with an enabled table_guard")
+        for key in ("x_min", "x_max", "y_min", "y_max"):
+            if key not in guard:
+                raise SystemExit(f"plan table_guard lacks {key!r}")
+            scene_doc["table"][key] = float(guard[key])
+    model, data, scene, base, quat = mb.build_scene(scene_doc)
     pose = ik.load_pose()
     mb.reset(model, data, pose, base, quat)
     currents_hand = mb.load_hands()
@@ -212,7 +230,29 @@ def main(argv=None) -> int:
         mb.render(model, data, args.render_dir / f"{tag}.png", "close",
                   cam=(0.48, 105, -8), cam_lookat=(0.30, 0.01, 0.10))
 
+    gif_renderer = None
+    gif_camera = None
+    gif_frames = []
+    gif_period = 1.0 / max(float(args.gif_fps), 1e-6)
+    next_gif_t = gif_period
+    if args.gif is not None:
+        width, height = args.gif_size
+        gif_renderer = mujoco.Renderer(model, int(height), int(width))
+        gif_camera = mujoco.MjvCamera()
+        gif_camera.type = mujoco.mjtCamera.mjCAMERA_FREE
+        # Wide side view: the robot, the whole approach and the table edge.
+        gif_camera.distance, gif_camera.azimuth, gif_camera.elevation = 1.35, 100, -12
+        gif_camera.lookat[:] = [0.20, -0.02, 0.04]
+
+    def capture_gif():
+        if gif_renderer is None:
+            return
+        gif_renderer.update_scene(data, gif_camera)
+        image = Image.fromarray(gif_renderer.render())
+        gif_frames.append(image.convert("P", palette=Image.ADAPTIVE, colors=128))
+
     set_initial()
+    capture_gif()
     t_now = 0.0
     dt = model.opt.timestep
     while t_now < end:
@@ -234,6 +274,10 @@ def main(argv=None) -> int:
             if label not in snaps and t_now >= when:
                 snaps[label] = snapshot()
                 render(label)
+        if t_now >= next_gif_t:
+            capture_gif()
+            while next_gif_t <= t_now:
+                next_gif_t += gif_period
     print("---- staged replay report ----")
     if records:
         for (ph, obj), rec in sorted(records.items()):
@@ -251,6 +295,21 @@ def main(argv=None) -> int:
     print(f"  final: bottle rise {(b[2] - bottle_base[2]) * 1000:.1f} mm, tilt {tilt:.1f} deg")
     if args.render_dir:
         print(f"  renders: {args.render_dir}")
+    if args.gif and gif_frames:
+        args.gif.parent.mkdir(parents=True, exist_ok=True)
+        duration_ms = max(1, int(round(1000.0 / args.gif_fps)))
+        gif_frames[0].save(
+            args.gif,
+            save_all=True,
+            append_images=gif_frames[1:],
+            duration=duration_ms,
+            loop=0,
+            optimize=True,
+        )
+        print(f"  animation: {args.gif} ({len(gif_frames)} frames, "
+              f"{args.gif_fps:.1f} fps)")
+    if gif_renderer is not None:
+        gif_renderer.close()
     return 0
 
 

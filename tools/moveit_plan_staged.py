@@ -19,6 +19,21 @@ This tool plans the corrected sequence against the same measured scene:
 3. ``descend_open``: Cartesian straight down from that pre-grasp to the grasp
    pose with the right hand **open**.
 
+The grasp hand pose is the target.  A 7-DoF arm can reach that pose in more
+than one elbow/wrist configuration, so when the Cartesian descent ends in a
+different nullspace than the initial ``q_g`` IK, the endpoint is used as the
+plan's ``q_g`` after its FK is verified against the grasp pose.  This matches
+the live runner, which already accepts any full Cartesian path that reaches
+the same target pose.  Use ``--no-accept-descent-nullspace`` to reject that
+case and require the descent endpoint to equal the initial IK solution.
+
+By default the MoveIt planning scene uses a **long, raised table guard**:
+the measured tabletop is extended sideways/forward and raised 20 mm.  That
+prevents the planner from getting to the bottle by skimming or rounding the
+measured table's near-right edge, and it keeps the approach independent of
+how long the real table happens to be.  The measured table is not changed in
+``bottle_scene.json``; only the planning collision object is enlarged.
+
 The right hand state comes from ``current_hands.json``.  The offline launch
 must publish it as real (closed) for this tool::
 
@@ -66,6 +81,15 @@ def rot_from_quat_xyzw(q) -> np.ndarray:
         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
     ])
+
+
+def quat_xyzw_from_matrix(R) -> list:
+    """Convert a rotation matrix to an (x, y, z, w) list."""
+    q = np.zeros(4)
+    import mujoco
+
+    mujoco.mju_mat2Quat(q, np.asarray(R, float).reshape(9))
+    return [float(q[1]), float(q[2]), float(q[3]), float(q[0])]
 
 
 def pose_errors(model, data, pose, base, quat, q, target, R):
@@ -234,6 +258,7 @@ def main(argv=None) -> int:
     from sensor_msgs.msg import JointState
     from moveit_msgs.msg import Constraints, JointConstraint, RobotState
     from moveit_msgs.srv import (
+        ApplyPlanningScene,
         GetCartesianPath,
         GetMotionPlan,
         GetPlanningScene,
@@ -260,15 +285,47 @@ def main(argv=None) -> int:
     parser.add_argument("--plan-time", type=float, default=30.0)
     parser.add_argument("--max-segment-excursion", type=float, default=0.45)
     parser.add_argument("--max-segment-duration", type=float, default=8.0)
+    parser.add_argument(
+        "--table-guard",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="plan against a longer, raised table guard (default; use "
+             "--no-table-guard for the measured table only)",
+    )
+    parser.add_argument(
+        "--accept-descent-nullspace",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="accept a different 7-DoF nullspace at the Cartesian descent "
+             "endpoint if its FK still matches the grasp pose; update q_g to "
+             "that endpoint (default; use --no-accept-descent-nullspace for "
+             "the old strict joint-space equality check)",
+    )
+    parser.add_argument(
+        "--table-top-margin", type=float, default=0.020,
+        help="raise the planning tabletop by this many metres (default 0.020)",
+    )
+    parser.add_argument(
+        "--long-table-y", type=float, default=1.0,
+        help="the guard table covers at least y in [-this, +this] (default 1.0 m)",
+    )
+    parser.add_argument(
+        "--long-table-x-max", type=float, default=1.2,
+        help="the guard table extends to at least this x (default 1.2 m)",
+    )
     args = parser.parse_args(argv)
+    if args.table_top_margin < 0.0:
+        raise SystemExit("--table-top-margin must be >= 0")
+    if args.long_table_y <= 0.0 or args.long_table_x_max <= 0.0:
+        raise SystemExit("--long-table-y/--long-table-x-max must be > 0")
 
     os_env = __import__("os").environ
     if os_env.get("ROS_DOMAIN_ID", "0") in ("", "0"):
         raise SystemExit("refusing to run on ROS_DOMAIN_ID=0; use the offline domain")
 
     source = json.loads(args.source_plan.read_text())
-    target = np.array(source["target"]["grasp_link_position_pelvis"], float)
-    R = rot_from_quat_xyzw(source["target"]["grasp_link_orientation_xyzw"])
+    source_target = np.array(source["target"]["grasp_link_position_pelvis"], float)
+    source_R = rot_from_quat_xyzw(source["target"]["grasp_link_orientation_xyzw"])
     q_g = np.array(source["target"]["q_g"], float)
     q_lift = np.array(source["target"]["q_lift"], float)
 
@@ -283,6 +340,9 @@ def main(argv=None) -> int:
     plan_client = node.create_client(GetMotionPlan, "/plan_kinematic_path")
     cart_client = node.create_client(GetCartesianPath, "/compute_cartesian_path")
     scene_client = node.create_client(GetPlanningScene, "/get_planning_scene")
+    apply_scene_client = node.create_client(
+        ApplyPlanningScene, "/apply_planning_scene"
+    )
     validity_client = node.create_client(GetStateValidity, "/check_state_validity")
 
     try:
@@ -291,6 +351,7 @@ def main(argv=None) -> int:
         wait_until(plan_client.service_is_ready, 60.0, "/plan_kinematic_path")
         wait_until(cart_client.service_is_ready, 60.0, "/compute_cartesian_path")
         wait_until(scene_client.service_is_ready, 60.0, "/get_planning_scene")
+        wait_until(apply_scene_client.service_is_ready, 60.0, "/apply_planning_scene")
         wait_until(validity_client.service_is_ready, 60.0, "/check_state_validity")
 
         # Confirm the scene is the maintained table + bottle, not an empty one.
@@ -310,6 +371,83 @@ def main(argv=None) -> int:
             raise SystemExit(f"planning scene lacks table/bottle: {sorted(scene_ids)}")
         for _ in range(10):
             rclpy.spin_once(node, timeout_sec=0.1)
+
+        table_guard = {"enabled": False}
+        if args.table_guard:
+            from moveit_msgs.msg import PlanningScene, PlanningSceneWorld
+            from moveit_plan_state import make_table_object
+
+            scene_for_guard = json.loads((FIXTURES / "bottle_scene.json").read_text())
+            t = scene_for_guard["table"]
+            x_min = float(t["x_min"])
+            x_max = max(float(t["x_max"]), float(args.long_table_x_max))
+            y_min = min(float(t.get("y_min", -0.35)), -float(args.long_table_y))
+            y_max = max(float(t.get("y_max", 0.35)), float(args.long_table_y))
+            guarded_table = make_table_object(
+                scene_for_guard,
+                x_min=x_min,
+                x_max=x_max,
+                y_min=y_min,
+                y_max=y_max,
+                top_margin_m=float(args.table_top_margin),
+            )
+            guarded_table.header.stamp = node.get_clock().now().to_msg()
+            apply_request = ApplyPlanningScene.Request()
+            apply_request.scene = PlanningScene(
+                is_diff=True,
+                world=PlanningSceneWorld(collision_objects=[guarded_table]),
+            )
+            apply_response = call(
+                apply_scene_client, apply_request, 10.0,
+                "apply_planning_scene (table guard)",
+            )
+            if not apply_response.success:
+                raise SystemExit("could not apply the long-table guard to MoveIt")
+            for _ in range(5):
+                rclpy.spin_once(node, timeout_sec=0.1)
+
+            # Read the table back and check that the planner actually got the
+            # longer, raised box; otherwise the planned path is not evidence.
+            verify_request = GetPlanningScene.Request()
+            verify_request.components.components = (
+                PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+                | PlanningSceneComponents.WORLD_OBJECT_NAMES
+            )
+            verify_response = call(
+                scene_client, verify_request, 5.0,
+                "get_planning_scene (table guard verification)",
+            )
+            table_objects = [
+                obj for obj in verify_response.scene.world.collision_objects
+                if obj.id == "table"
+            ]
+            if len(table_objects) != 1 or not table_objects[0].primitives:
+                raise SystemExit("table guard was applied but the table is missing")
+            dims = table_objects[0].primitives[0].dimensions
+            expected = [x_max - x_min, y_max - y_min, 0.030]
+            if len(dims) != 3 or any(abs(a - b) > 1e-4 for a, b in zip(dims, expected)):
+                raise SystemExit(
+                    f"table guard dimensions mismatch: got {list(dims)}, "
+                    f"expected {expected}"
+                )
+            table_guard = {
+                "enabled": True,
+                "x_min": x_min,
+                "x_max": x_max,
+                "y_min": y_min,
+                "y_max": y_max,
+                "top_margin_m": float(args.table_top_margin),
+                "note": (
+                    "MoveIt was planned against this larger/raised table box "
+                    "so the approach could not use the measured table's edge "
+                    "or rely on sub-20-mm table clearance."
+                ),
+            }
+            print(
+                "table guard: "
+                f"x=[{x_min:.3f},{x_max:.3f}] y=[{y_min:.3f},{y_max:.3f}] "
+                f"top +{args.table_top_margin * 1000:.0f} mm"
+            )
 
         js = state_holder["js"]
         full_names = list(js.name)
@@ -338,18 +476,20 @@ def main(argv=None) -> int:
         current_arm = np.array([pose[n] for n in ARM], float)
         print(f"current right arm: {np.round(current_arm, 4).tolist()}")
 
-        # The scene target is fixed, but the waist (and therefore the arm base)
-        # can drift between runs.  Re-solve the grasp/lift IK from the old
-        # values as seeds; a small waist change then only nudges the branch
-        # instead of silently using a target that no longer lands.
+        # Always derive the target from the current measured scene.  The
+        # source plan supplies IK seeds and a diagnostic comparison, not the
+        # target: the bottle/table can move between runs, and the planned
+        # trajectory must follow the new geometry.  Re-solve the grasp/lift IK
+        # from the old values as seeds.
         model, data, scene, base, quat = mb.build_scene()
-        target_now, R_now = mb.grasp_pose(scene, base)
-        target_err = float(np.linalg.norm(target - target_now))
-        rot_err = float(np.linalg.norm(ik._axis_angle(R @ R_now.T)))
+        target, R = mb.grasp_pose(scene, base)
+        target_err = float(np.linalg.norm(source_target - target))
+        rot_err = float(np.linalg.norm(ik._axis_angle(source_R @ R.T)))
         print(f"source target vs current scene: pos {target_err * 1000:.2f} mm, "
               f"rot {math.degrees(rot_err):.3f} deg")
         if target_err > 1e-3 or rot_err > 2e-3:
-            raise SystemExit("source plan target no longer matches the scene")
+            print("source target is stale; planning to the target derived from "
+                  "the current scene")
 
         mb.reset(model, data, pose, base, quat)
         q_g, g_pos, g_rot = ik.solve(
@@ -454,12 +594,7 @@ def main(argv=None) -> int:
 
         # ---- Cartesian descent with the hand open
         print("planning open-hand Cartesian descent ...")
-        qx, qy, qz, qw = (
-            float(source["target"]["grasp_link_orientation_xyzw"][0]),
-            float(source["target"]["grasp_link_orientation_xyzw"][1]),
-            float(source["target"]["grasp_link_orientation_xyzw"][2]),
-            float(source["target"]["grasp_link_orientation_xyzw"][3]),
-        )
+        qx, qy, qz, qw = quat_xyzw_from_matrix(R)
         pose_goal = Pose(
             position=Point(x=float(target[0]), y=float(target[1]), z=float(target[2])),
             orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
@@ -494,8 +629,42 @@ def main(argv=None) -> int:
         print(f"  Cartesian: {len(points2)} points, {points2[-1][0]:.2f} s, "
               f"fraction {cresp.fraction:.3f}, start_dev {descent_start:.4f}, "
               f"end_dev {descent_end:.4f} rad")
-        if descent_start > 0.05 or descent_end > 0.05:
-            raise SystemExit("Cartesian start/end does not match q_pre/q_g")
+        if descent_start > 0.05:
+            raise SystemExit("Cartesian start does not match q_pre")
+        if descent_end > 0.05:
+            if not args.accept_descent_nullspace:
+                raise SystemExit(
+                    "Cartesian end does not match q_g (and "
+                    "--no-accept-descent-nullspace is active)"
+                )
+            endpoint = np.array(points2[-1][1], float)
+            end_pos_err, end_rot_err = pose_errors(
+                model, data, pose, base, quat, endpoint, target, R
+            )
+            print(
+                "  descent endpoint is another 7-DoF nullspace: "
+                f"FK pos {end_pos_err * 1000:.2f} mm, "
+                f"rot {math.degrees(end_rot_err):.2f} deg"
+            )
+            if end_pos_err > 1e-3 or end_rot_err > 5e-3:
+                raise SystemExit(
+                    "Cartesian descent endpoint does not reach the grasp pose "
+                    f"(pos {end_pos_err * 1000:.2f} mm, "
+                    f"rot {math.degrees(end_rot_err):.2f} deg)"
+                )
+            q_g = endpoint
+            g_pos, g_rot = end_pos_err, end_rot_err
+            q_lift, lift_pos, lift_rot = ik.solve(
+                model, data, target + np.array([0.0, 0.0, 0.08]), R, ARM,
+                q_g, side="right", max_iter=600
+            )
+            print(
+                "  re-solved q_lift from the actual q_g: "
+                f"pos {lift_pos * 1000:.2f} mm, "
+                f"rot {math.degrees(lift_rot):.2f} deg"
+            )
+            if lift_pos > 5e-4 or lift_rot > 2e-3:
+                raise SystemExit("lift IK did not converge from the actual q_g")
         descent_points = [
             {"t": float(t), "q": [float(v) for v in q]} for t, q in points2
         ]
@@ -534,15 +703,15 @@ def main(argv=None) -> int:
             "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "method": "MoveIt2 offline stack: OMPL to pre-grasp with right hand "
                       "closed + /check_state_validity with hand open + "
-                      "Cartesian descent with hand open",
+                      "Cartesian descent with hand open; long/raised table "
+                      "guard used when enabled",
             "domain": "isolated ROS_DOMAIN_ID (not 0)",
             "source_plan": str(args.source_plan),
             "target": {
-                "grasp_height_above_table": float(source["target"]["grasp_height_above_table"]),
-                "target_dy": float(source["target"]["target_dy"]),
+                "grasp_height_above_table": float(mb.GRASP_HEIGHT),
+                "target_dy": float(mb.TARGET_DY),
                 "grasp_link_position_pelvis": [float(v) for v in target],
-                "grasp_link_orientation_xyzw": [float(v) for v in
-                                                source["target"]["grasp_link_orientation_xyzw"]],
+                "grasp_link_orientation_xyzw": quat_xyzw_from_matrix(R),
                 "q_g": [float(v) for v in q_g],
                 "pre_grasp_height_above_grasp_m": float(args.pre_grasp_height),
                 "q_pre": [float(v) for v in q_pre],
@@ -558,10 +727,12 @@ def main(argv=None) -> int:
                 {"after": "descend_open", "side": "right", "action": "close"},
             ],
             "scene": {
+                "measured_at": scene.get("measured_at"),
                 "table": scene["table"],
                 "bottle": scene["bottle"],
                 "planning_scene_objects": sorted(scene_ids),
             },
+            "table_guard": table_guard,
             "joint_names": ARM,
             "stages": stages,
             "start_state": {
@@ -575,6 +746,7 @@ def main(argv=None) -> int:
                 "source_target_rot_err_rad": rot_err,
                 "q_g_fk_err_m": g_pos,
                 "q_g_fk_rot_err_rad": g_rot,
+                "descent_endpoint_nullspace_adjusted": bool(descent_end > 0.05),
                 "q_pre_fk_err_m": pre_pos_err,
                 "q_pre_fk_rot_err_rad": pre_rot_err,
                 "pre_grasp_closed_hand_valid": bool(closed_validity.valid),

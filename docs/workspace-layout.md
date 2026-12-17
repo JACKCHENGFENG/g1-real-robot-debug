@@ -21,7 +21,7 @@ Unitree 官方 URDF 仓库（`unitree_ros/`，1.7G）、随附 SDK 与仿真器
 
 ## 包的布局：扁平 src
 
-四个包都直接放在 `src/` 下，**包目录本身就是 Python 包**：
+五个包都直接放在 `src/` 下，**包目录本身就是 Python 包**：
 
 ```
 src/g1_camera/
@@ -39,6 +39,10 @@ src/g1_camera/
 ```
 
 这样 `PYTHONPATH=src` 就能 `import g1_camera`，不需要先编译。
+
+`g1_agent` 也沿用这个扁平根布局，但在包内按职责再分 `runtime/`、`tools/`、
+`skills/`、`safety/`、`world/`、`memory/` 子包；`setup.py` 逐个映射这些子包，
+避免出现“外层目录同名但没有 `__init__.py`”的命名空间包问题。
 
 **踩过的坑**：一开始用的是嵌套布局 `src/g1_camera/g1_camera/`，结果
 `import g1_camera` 命中的是外层目录（没有 `__init__.py` 的命名空间包），
@@ -95,6 +99,7 @@ third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf
 | 新的 launch 组合方式 | `src/g1_bringup/launch/` |
 | MoveIt 配置（SRDF、限位、kinematics） | `src/g1_moveit/config/` |
 | RViz 布局 | `src/g1_moveit/rviz/` |
+| Agent 只读工具 / 技能 / 安全策略 | `src/g1_agent/tools/`、`skills/`、`safety/`（先读 `docs/agent-architecture.md`） |
 | 独立分析脚本 | `tools/`，不要放进包里 |
 | 环境包装脚本 | `scripts/` |
 
