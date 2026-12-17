@@ -893,6 +893,24 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 - 操作结论：以后只能从 rest 启动 fresh `/arm_sdk`；非休息位回位必须在
   同一个 engaged 栈中完成。
 
+**2026-12-17 14:11 硬门禁真机拒绝路径验证通过（测试容差 0.02 rad）**
+
+- 当前旧栈停掉后右臂仍为 0.93356 rad（相对 rest 约 0.050 rad）。
+- 用新代码启动真机栈，`handover_rest_tolerance:=0.02`（默认 0.10），确认
+  `/arm_sdk` 唯一发布者为 `g1_trajectory`。发送右肘 +0.05 rad 小目标：
+  - 节点在进入 commander/发任何 `/arm_sdk` 帧前拒绝，日志：
+    `REJECTED goal: refusing fresh /arm_sdk handover: measured
+    right_elbow_joint=+0.934 rad is 0.050 rad from the built-in rest pose
+    +0.984 rad (tolerance 0.020 rad).`
+  - action 返回 `error_code=-1`；右臂前后都是 **0.93354 rad**，无 weight ramp，
+    无重量/轨迹帧。
+  - 测试后已停栈、恢复 `g1_arm_example`（开）、视频开，`/arm_sdk` 回到内置
+    发布者；右臂仍约 0.93354 rad。
+- 这次只验证了**拒绝路径**，且用 0.02 测试容差；默认 0.10 的动态拒绝/接受
+  路径尚未真机复测（0.29 rad 起点已由单测和离线检查确认会被拒）。
+- 证据：`tools/fixtures/guard_test_2026-12-17_goal.log`、
+  `tools/fixtures/guard_test_2026-12-17_stack.log`。
+
 ---
 
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）

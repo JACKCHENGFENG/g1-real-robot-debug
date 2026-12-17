@@ -10,16 +10,15 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-3. 当前（2026-12-17 14:05）：机器人今天已重启；临时切到我们的真机栈后，
-   非休息位 fresh 交接真机测试暴露新问题（I-23）：在右肘 0.694 rad 从
-   weight=0 重新起栈，第一个“2 s 原地保持”目标仍被内置控制器向 rest 拉，
-   MotionGuard 以右肘 0.250 rad 停止。新的 cancel hold 生效：栈仍运行、
-   `/arm_sdk` 唯一发布者为 `g1_trajectory`、`auto_release_after=0`、手臂保持
-   0.9335 rad，没有释放回休息位；`g1_arm_example` 已关。**已加硬门禁**：
-   fresh weight<1 交接时，任一 arm_sdk 关节偏离 rest 超过 0.10 rad 就在
-   发任何帧前拒绝目标；同一 engaged 栈继续可用。单测 **352 passed**，包已
-   重建；门禁尚未真机验证。当前旧进程仍在 hold，无有效抓取计划；详见
-   I-20～I-23。
+3. 当前（2026-12-17 14:11）：机器人今天已重启；I-23 的非休息位 fresh 交接
+   真机测试失败已记录（右肘 0.694 rad 起栈时仍被内置控制器拉到 0.9335 rad，
+   MotionGuard 0.250 rad 停止）。已加硬门禁并**真机验证拒绝路径**：节点在
+   weight<1 且任一 arm_sdk 关节偏离 rest 超过容差时，发任何帧前拒绝目标。
+   为安全测试使用 `handover_rest_tolerance=0.02`，右肘 +0.05 rad 小目标
+   返回 `error_code=-1`，手臂不动；默认 0.10 的拒绝/接受路径尚未在真机复测。
+   测试栈已停、`g1_arm_example` 已恢复、视频开、`/arm_sdk` 为内置发布者；
+   右臂仍在约 0.9335 rad（距 rest 约 0.050 rad）。单测 **352 passed**，包已
+   重建；当前没有有效抓取计划；详见 I-20～I-23。
 4. Agent 层（2026-12-16 新增）：`src/g1_agent` 当前是只读的，没有动作工具；
    不要把 `/arm_sdk`、轨迹 topic 或手爪服务接成 Agent 工具。结构见
    [docs/agent-architecture.md](docs/agent-architecture.md)。
@@ -141,7 +140,8 @@ fresh `/arm_sdk` 交接**：即使固定保持目标，内置控制器仍会在 
 不要为了回位/重试而停掉非休息位上的栈。现在节点加了硬门禁：fresh
 weight<1 交接时，若任一 arm_sdk 关节偏离 rest 超过
 `handover_rest_tolerance`（默认 0.10 rad），目标在发任何帧前直接拒绝。
-只能从 rest 启栈，或在同一个 engaged 栈里继续动作；门禁尚未真机验证。
+只能从 rest 启栈，或在同一个 engaged 栈里继续动作。2026-12-17 已用
+0.02 rad 测试容差真机验证门禁拒绝路径；默认 0.10 的动态场景尚未真机复测。
 
 **10. 静态场景不是实时环境；桌面/瓶子移动后必须实时更新和闭环。**
 2026-12-15 20:32 的右臂抓取测试用预计算的关节轨迹执行，用户确认瓶子确实
@@ -218,7 +218,17 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
 python3 tools/mujoco_play_staged.py --long-table
 ```
 
-## 当前状态（2026-12-17 14:05 更新）
+## 当前状态（2026-12-17 14:11 更新）
+
+- **2026-12-17 14:11：硬门禁拒绝路径真机验证通过（测试容差 0.02 rad，I-23）**：
+  停旧栈后右臂仍在 0.93356 rad；新栈以 `handover_rest_tolerance:=0.02` 启动，
+  发送右肘 +0.05 rad 小目标。节点在发任何 `/arm_sdk` 帧前拒绝，action
+  `error_code=-1`；日志为
+  `REJECTED goal: refusing fresh /arm_sdk handover: measured right_elbow_joint=+0.934 rad is 0.050 rad from ... (tolerance 0.020 rad)`。
+  右臂前后均 **0.93354 rad**，没有 weight ramp；随后测试栈已停，
+  `g1_arm_example` 已恢复，`/arm_sdk` 由内置发布者占用、视频开。默认 0.10
+  的动态拒绝/接受路径尚未真机复测（0.29 rad 起点已被离线和单测确认会被拒）。
+  证据在 `tools/fixtures/guard_test_2026-12-17_*`。
 
 - **2026-12-17 14:05：已加非休息位 fresh 交接硬门禁（I-23，尚未真机验证）**：
   `trajectory.py` 的 `G1TrajectoryNode._guard` 现在在 weight<1 的 fresh

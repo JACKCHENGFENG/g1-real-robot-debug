@@ -1,0 +1,12 @@
+waiting for /joint_states from g1_moveit.state_bridge (7 required joints) ...
+live: 29 joints, right_elbow_joint = +0.9335
+delta +0.0500 rad (+2.9 deg), velocity scale 0.1
+
+--- outbound: plan right_arm so right_elbow_joint -> +0.9835 ---
+  points=8  duration=0.68s  joints=7
+  start deviation from measured = 0.0 mrad
+  peak implied velocity         = 0.118 rad/s (right_elbow_joint)
+  all checks passed
+  executing ... (weight ramp + 0.7s path)
+  action result error_code=-1 (FAILED)
+[ros2run]: Process exited with failure 1
