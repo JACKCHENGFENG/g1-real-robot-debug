@@ -939,6 +939,21 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
   `..._goal.log`、`..._recovery.log`、`..._recovery_stack.log` 和
   `..._rejected_node.log`（从 `~/.ros/log` 取回的默认拒绝节点日志）。
 
+**2026-12-17 14:24 同一 engaged 栈内完整慢速回位通过**
+
+- 默认 0.10 容差启栈（起始右肘 0.9759 rad，距 rest 0.008 rad），全程不
+  停栈、不重新起栈，按 `same_stack_return_plan.json` 执行：
+  1. `down_to_test_pose`：右肘 0.9758 → **0.69365 rad**，3.0 s，峰值
+     0.141 rad/s；
+  2. `hold_2s`：在 0.69365 原地保持 2 s（上次 fresh 失败的首个保持点）；
+  3. `slow_home`：7.5 s 慢速回 **0.98375 rad**，峰值 0.058 rad/s。
+- 三段 action 均为 `error_code=0`；MotionGuard 全程无停止，跟踪峰值最大
+  **0.025 rad**（限值 0.18 rad），速度峰值 0.356 rad/s，力矩峰值
+  3.56 N·m；2 s 保持的跟踪峰值仅 0.013 rad。
+- 测试后停栈（右臂最终约 0.9811 rad），恢复 `g1_arm_example`；`/arm_sdk`
+  回到内置发布者。证据：`tools/fixtures/same_stack_return_plan.json`、
+  `tools/fixtures/same_stack_return_2026-12-17_{dry,exec,stack}.log`。
+
 ---
 
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）

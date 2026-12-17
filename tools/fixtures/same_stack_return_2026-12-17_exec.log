@@ -1,0 +1,24 @@
+plan: tools/fixtures/same_stack_return_plan.json
+selected: 3 step(s)
+  arm  down_to_test_pose: 31 points, 3.00s
+  arm  hold_2s: 2 points, 2.00s
+  arm  slow_home: 41 points, 7.50s
+scene gate: scene_age=61483.1s, plan_age=56.1s, table_margin=20mm
+WARNING: live scene checks disabled for explicit scene_occluded_return recovery
+waiting for the full live /joint_states (body + fingers) ...
+start state deviation vs plan: 0.4 mrad (right_knee_joint)
+MoveIt current-state validity: valid=True
+first step down_to_test_pose: start_dev 0.0 mrad, excursion 0.282 rad (right_elbow_joint), peak_v 0.141 rad/s
+arm down_to_test_pose: start_dev 0.0 mrad, excursion 0.282 rad (right_elbow_joint), peak_v 0.141 rad/s
+  executing ... (weight ramp + 3.00s path; motion guard active)
+  action result error_code=0
+  motion guard peaks: tracking 0.025 rad (right_shoulder_pitch_joint), speed 0.356 rad/s, max|tau| 3.56 N*m
+arm hold_2s: start_dev 13.2 mrad, excursion 0.013 rad (right_elbow_joint), peak_v 0.000 rad/s
+  executing ... (weight ramp + 2.00s path; motion guard active)
+  action result error_code=0
+  motion guard peaks: tracking 0.013 rad (right_elbow_joint), speed 0.038 rad/s, max|tau| 2.38 N*m
+arm slow_home: start_dev 13.1 mrad, excursion 0.277 rad (right_elbow_joint), peak_v 0.058 rad/s
+  executing ... (weight ramp + 7.50s path; motion guard active)
+  action result error_code=0
+  motion guard peaks: tracking 0.018 rad (right_shoulder_roll_joint), speed 0.227 rad/s, max|tau| 2.94 N*m
+staged execution complete.

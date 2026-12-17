@@ -1,0 +1,12 @@
+plan: tools/fixtures/same_stack_return_plan.json
+selected: 3 step(s)
+  arm  down_to_test_pose: 31 points, 3.00s
+  arm  hold_2s: 2 points, 2.00s
+  arm  slow_home: 41 points, 7.50s
+scene gate: scene_age=61457.0s, plan_age=30.0s, table_margin=20mm
+WARNING: live scene checks disabled for explicit scene_occluded_return recovery
+waiting for the full live /joint_states (body + fingers) ...
+start state deviation vs plan: 0.6 mrad (left_knee_joint)
+MoveIt current-state validity: valid=True
+first step down_to_test_pose: start_dev 0.0 mrad, excursion 0.282 rad (right_elbow_joint), peak_v 0.141 rad/s
+DRY RUN -- no trajectory or hand command was sent.

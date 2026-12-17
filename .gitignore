@@ -42,6 +42,7 @@ log/
 !tools/fixtures/guard_test_2026-12-17_*.log
 !tools/fixtures/default_accept_test_2026-12-17_*.log
 !tools/fixtures/default_reject_test_2026-12-17_*.log
+!tools/fixtures/same_stack_return_2026-12-17_*.log
 
 # Scratch replays/plans from superseded above-table experiments
 tools/fixtures/staged_replay_above_table/
