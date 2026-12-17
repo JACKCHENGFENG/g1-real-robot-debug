@@ -911,6 +911,18 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 - 证据：`tools/fixtures/guard_test_2026-12-17_goal.log`、
   `tools/fixtures/guard_test_2026-12-17_stack.log`。
 
+**2026-12-17 14:16 默认 0.10 容差的接受路径通过**
+
+- 当前右肘 0.93354 rad（距 rest 约 0.050 rad），用默认
+  `handover_rest_tolerance=0.10` 启新栈，关闭 `g1_arm_example`。
+- 发送右肘 +0.05 rad 慢速回位目标（0.9335 → 0.9835）：节点允许交接，
+  action `error_code=0`；右肘最终约 **0.97374 rad**（距 rest 约 0.010 rad，
+  在 0.05 rad settle 容差内）。这说明默认容差不会误拒接近 rest 的交接。
+- 随后已停栈、恢复 `g1_arm_example`（开）、视频开，`/arm_sdk` 回到内置
+  发布者；右臂约 0.97374 rad。默认 0.10 的**拒绝**路径尚未真机复测。
+- 证据：`tools/fixtures/default_accept_test_2026-12-17_goal.log`、
+  `tools/fixtures/default_accept_test_2026-12-17_stack.log`。
+
 ---
 
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）

@@ -10,15 +10,14 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-3. 当前（2026-12-17 14:11）：机器人今天已重启；I-23 的非休息位 fresh 交接
+3. 当前（2026-12-17 14:16）：机器人今天已重启；I-23 的非休息位 fresh 交接
    真机测试失败已记录（右肘 0.694 rad 起栈时仍被内置控制器拉到 0.9335 rad，
-   MotionGuard 0.250 rad 停止）。已加硬门禁并**真机验证拒绝路径**：节点在
-   weight<1 且任一 arm_sdk 关节偏离 rest 超过容差时，发任何帧前拒绝目标。
-   为安全测试使用 `handover_rest_tolerance=0.02`，右肘 +0.05 rad 小目标
-   返回 `error_code=-1`，手臂不动；默认 0.10 的拒绝/接受路径尚未在真机复测。
-   测试栈已停、`g1_arm_example` 已恢复、视频开、`/arm_sdk` 为内置发布者；
-   右臂仍在约 0.9335 rad（距 rest 约 0.050 rad）。单测 **352 passed**，包已
-   重建；当前没有有效抓取计划；详见 I-20～I-23。
+   MotionGuard 0.250 rad 停止）。已加硬门禁并真机验证：0.02 rad 测试容差下
+   拒绝路径通过；**默认 0.10 rad 接受路径**也通过（右肘 0.93354 → 0.97374，
+   action `error_code=0`）。默认 0.10 的拒绝路径尚未真机复测。测试栈已停、
+   `g1_arm_example` 已恢复、视频开、`/arm_sdk` 为内置发布者；右臂当前约
+   0.97374 rad（距 rest 约 0.010 rad）。单测 **352 passed**，包已重建；当前
+   没有有效抓取计划；详见 I-20～I-23。
 4. Agent 层（2026-12-16 新增）：`src/g1_agent` 当前是只读的，没有动作工具；
    不要把 `/arm_sdk`、轨迹 topic 或手爪服务接成 Agent 工具。结构见
    [docs/agent-architecture.md](docs/agent-architecture.md)。
@@ -141,7 +140,8 @@ fresh `/arm_sdk` 交接**：即使固定保持目标，内置控制器仍会在 
 weight<1 交接时，若任一 arm_sdk 关节偏离 rest 超过
 `handover_rest_tolerance`（默认 0.10 rad），目标在发任何帧前直接拒绝。
 只能从 rest 启栈，或在同一个 engaged 栈里继续动作。2026-12-17 已用
-0.02 rad 测试容差真机验证门禁拒绝路径；默认 0.10 的动态场景尚未真机复测。
+0.02 rad 测试容差真机验证门禁拒绝路径；默认 0.10 接受路径也已真机验证；
+默认 0.10 的拒绝路径尚未真机复测。
 
 **10. 静态场景不是实时环境；桌面/瓶子移动后必须实时更新和闭环。**
 2026-12-15 20:32 的右臂抓取测试用预计算的关节轨迹执行，用户确认瓶子确实
@@ -218,7 +218,16 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
 python3 tools/mujoco_play_staged.py --long-table
 ```
 
-## 当前状态（2026-12-17 14:11 更新）
+## 当前状态（2026-12-17 14:16 更新）
+
+- **2026-12-17 14:16：默认 0.10 容差的接受路径真机验证通过（I-23）**：
+  当前右臂在 0.93354 rad（距 rest 约 0.050 rad）。关闭 `g1_arm_example` 后
+  以默认 `handover_rest_tolerance=0.10` 启动新栈，发送右肘 +0.05 rad 慢速
+  回位目标（0.9335 → 0.9835）；节点允许交接，action `error_code=0`，右肘
+  最终约 **0.97374 rad**（距 rest 约 0.010 rad）。随后已停栈、恢复
+  `g1_arm_example`（开）、视频开，`/arm_sdk` 回到内置发布者。默认 0.10 的
+  **拒绝**路径仍需把手臂放到 >0.10 rad 的位置才能真机验证（需要受控恢复）。
+  证据：`tools/fixtures/default_accept_test_2026-12-17_*`。
 
 - **2026-12-17 14:11：硬门禁拒绝路径真机验证通过（测试容差 0.02 rad，I-23）**：
   停旧栈后右臂仍在 0.93356 rad；新栈以 `handover_rest_tolerance:=0.02` 启动，
