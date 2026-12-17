@@ -78,6 +78,12 @@ over **the upper body only**, and it has to ask. `motor_cmd[29].q` is a
 * publishing positions **without** ramping the weight does nothing — this is
   the single most common reason "the arms don't move".
 
+A fresh handover is also checked against the built-in rest pose. While the
+weight is below 1, a goal is refused before any frame is sent if any arm-sdk
+joint differs from rest by more than `handover_rest_tolerance` (default
+0.10 rad). Keep the same engaged stack for a return from a lifted pose; do not
+stop it and start a new stack there. See `docs/incidents.md` I-23.
+
 Gains follow the reference implementation: arms `kp=60, kd=1.5`, waist
 `kp=240, kd=6`. Only arm/waist slots are ever written; every other slot stays
 at `mode=0, kp=kd=0` so locomotion keeps full authority.

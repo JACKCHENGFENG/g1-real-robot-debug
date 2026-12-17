@@ -875,6 +875,24 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
   `tools/fixtures/handover_test_plan.json`、
   `tools/fixtures/handover_test_2026-12-17_{stack,dry,exec}.log`。
 
+**2026-12-17 14:05 已加硬门禁（尚未真机验证）**
+
+- 节点在 fresh weight<1 的交接目标进入 `ArmSdkCommander` 之前，检查
+  `arm_sdk` 全部关节（腰 + 左右臂）与内置 rest 姿态的偏差；任一关节超过
+  `handover_rest_tolerance`（默认 **0.10 rad**）就拒绝该目标：
+  - 不产生 weight ramp，不发送轨迹帧；
+  - action 返回 `INVALID_GOAL`，topic 路径记录 REJECTED（两者共用 `_guard`）；
+  - 同一已 engaged（weight=1）的栈后续目标不受影响，回位/重试仍可继续。
+- rest 参考值为 2026-12-17 重启后的实测位姿（`DEFAULT_HANDOVER_REST_Q`）；
+  `handover_rest_tolerance` 已暴露到节点参数和三个 launch 文件。
+  原 0.30 rad 非休息位测试会被拒绝；原 2.049 rad 场景同理。
+- 新增单测覆盖 rest 接受、手臂/腰偏离拒绝、容差边界等；全仓
+  **352 passed**，`g1_moveit` 已重建。
+- 真机侧：旧进程仍运行并 hold 在 0.93354 rad（加载的是门禁前的代码），
+  没有停栈或重启来验证新门禁；`g1_arm_example` 仍关闭。
+- 操作结论：以后只能从 rest 启动 fresh `/arm_sdk`；非休息位回位必须在
+  同一个 engaged 栈中完成。
+
 ---
 
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）

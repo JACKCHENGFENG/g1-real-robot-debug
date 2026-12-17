@@ -83,6 +83,8 @@ LAUNCH_ARGS = (
     ("rate_hz", "500.0", "publish rate on /arm_sdk"),
     ("max_velocity", "0.3", "per-joint slew limit, rad/s"),
     ("weight_rate", "0.25", "arm_sdk hand-over ramp, 1/s"),
+    ("handover_rest_tolerance", "0.10",
+     "max rad arm-sdk joint may differ from rest before a fresh handover is refused"),
     ("auto_release_after", "2.0", "release the arms after N s without a goal"),
     ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
@@ -174,6 +176,7 @@ def _launch_setup(context: LaunchContext) -> list:
         "--max-velocity", arg["max_velocity"],
         "--weight-rate", arg["weight_rate"],
         "--auto-release-after", arg["auto_release_after"],
+        "--handover-rest-tolerance", arg["handover_rest_tolerance"],
     ]
     if arg["gravity_ff"].lower() == "true":
         trajectory_cmd += ["--gravity-ff", "--gravity-scale", arg["gravity_scale"]]

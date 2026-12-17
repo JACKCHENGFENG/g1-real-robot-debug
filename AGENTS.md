@@ -10,14 +10,16 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-3. 当前（2026-12-17 13:55）：机器人今天已重启；临时切到我们的真机栈后，
+3. 当前（2026-12-17 14:05）：机器人今天已重启；临时切到我们的真机栈后，
    非休息位 fresh 交接真机测试暴露新问题（I-23）：在右肘 0.694 rad 从
    weight=0 重新起栈，第一个“2 s 原地保持”目标仍被内置控制器向 rest 拉，
    MotionGuard 以右肘 0.250 rad 停止。新的 cancel hold 生效：栈仍运行、
    `/arm_sdk` 唯一发布者为 `g1_trajectory`、`auto_release_after=0`、手臂保持
-   0.9335 rad，没有释放回休息位；`g1_arm_example` 已关。慢速 weight ramp
-   在非休息位 fresh 交接不安全，下一步待定（硬门禁或测试 weight=1 立即接管）。
-   单测 **348 passed**；当前没有有效抓取计划；详见 I-20～I-23。
+   0.9335 rad，没有释放回休息位；`g1_arm_example` 已关。**已加硬门禁**：
+   fresh weight<1 交接时，任一 arm_sdk 关节偏离 rest 超过 0.10 rad 就在
+   发任何帧前拒绝目标；同一 engaged 栈继续可用。单测 **352 passed**，包已
+   重建；门禁尚未真机验证。当前旧进程仍在 hold，无有效抓取计划；详见
+   I-20～I-23。
 4. Agent 层（2026-12-16 新增）：`src/g1_agent` 当前是只读的，没有动作工具；
    不要把 `/arm_sdk`、轨迹 topic 或手爪服务接成 Agent 工具。结构见
    [docs/agent-architecture.md](docs/agent-architecture.md)。
@@ -136,7 +138,10 @@ MoveIt 有效性，但不要拿它绕过“先重规划”的要求。多步序�
 **2026-12-17 真机复测（I-23）确认慢速 weight ramp 不能用于非休息位的
 fresh `/arm_sdk` 交接**：即使固定保持目标，内置控制器仍会在 ramp 初段把
 手臂向 rest 拉（0.250 rad 触发 MotionGuard）。必须保持同一个 engaged 栈；
-不要为了回位/重试而停掉非休息位上的栈。硬门禁/立即接管方案待定。
+不要为了回位/重试而停掉非休息位上的栈。现在节点加了硬门禁：fresh
+weight<1 交接时，若任一 arm_sdk 关节偏离 rest 超过
+`handover_rest_tolerance`（默认 0.10 rad），目标在发任何帧前直接拒绝。
+只能从 rest 启栈，或在同一个 engaged 栈里继续动作；门禁尚未真机验证。
 
 **10. 静态场景不是实时环境；桌面/瓶子移动后必须实时更新和闭环。**
 2026-12-15 20:32 的右臂抓取测试用预计算的关节轨迹执行，用户确认瓶子确实
@@ -213,7 +218,17 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
 python3 tools/mujoco_play_staged.py --long-table
 ```
 
-## 当前状态（2026-12-17 13:58 更新）
+## 当前状态（2026-12-17 14:05 更新）
+
+- **2026-12-17 14:05：已加非休息位 fresh 交接硬门禁（I-23，尚未真机验证）**：
+  `trajectory.py` 的 `G1TrajectoryNode._guard` 现在在 weight<1 的 fresh
+  交接目标提交前，用内置 rest 姿态检查全部 arm_sdk 关节；任一关节偏差超过
+  `handover_rest_tolerance`（默认 **0.10 rad**）就拒绝目标（action 返回
+  `INVALID_GOAL`，不产生 weight ramp / 轨迹帧）。同一已 engaged 栈在
+  weight=1 后不受影响；`g1_moveit.launch.py` / `g1.launch.py` /
+  `g1_real.launch.py` 暴露了容差参数。新增单测覆盖 rest 接受、手臂/腰偏离
+  拒绝、容差边界；全仓 **352 passed**，包已重建。旧真机进程仍保持
+  0.93354 rad（仍是旧代码），门禁尚未做真机复测。
 
 - **2026-12-17 13:55：非休息位 fresh `/arm_sdk` 交接真机测试失败（I-23）**：
   用户确认后在重启后的机器人上先做右肘 0.1 rad 自检（往返成功），再慢速

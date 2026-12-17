@@ -690,3 +690,53 @@ def test_guard_rejects_an_empty_joint_list():
     traj.joint_names = []
     with pytest.raises(ValueError):
         tj.validate_incoming_trajectory(traj, _measured_from(np.zeros(29)))
+
+
+# --------------------------------------------------------------------------
+# Fresh-handover hard gate (I-23)
+# --------------------------------------------------------------------------
+
+def _rest_measured():
+    measured = _null_measured()
+    for idx, value in tj.DEFAULT_HANDOVER_REST_Q.items():
+        measured[idx] = value
+    return measured
+
+
+def test_fresh_handover_gate_accepts_the_rest_pose():
+    assert tj.handover_rest_violation(
+        _rest_measured(), tj.arm_sdk_joints(29)
+    ) is None
+
+
+def test_fresh_handover_gate_rejects_a_lifted_arm():
+    measured = _rest_measured()
+    measured[25] += 0.29  # right elbow lifted, as in the 2026-12-17 I-23 test
+    violation = tj.handover_rest_violation(measured, tj.arm_sdk_joints(29))
+    assert violation is not None
+    assert violation[0] == 25
+    assert violation[1] == pytest.approx(0.29)
+
+
+def test_fresh_handover_gate_checks_both_arms_and_waist():
+    measured = _rest_measured()
+    measured[19] += 0.15  # left wrist roll
+    violation = tj.handover_rest_violation(measured, tj.arm_sdk_joints(29))
+    assert violation is not None and violation[0] == 19
+
+    measured = _rest_measured()
+    measured[14] -= 0.15  # waist pitch
+    violation = tj.handover_rest_violation(measured, tj.arm_sdk_joints(29))
+    assert violation is not None and violation[0] == 14
+
+
+def test_fresh_handover_gate_tolerance_is_configurable():
+    measured = _rest_measured()
+    measured[25] -= 0.09
+    assert tj.handover_rest_violation(
+        measured, tj.arm_sdk_joints(29), tolerance=0.10
+    ) is None
+    violation = tj.handover_rest_violation(
+        measured, tj.arm_sdk_joints(29), tolerance=0.08
+    )
+    assert violation is not None and violation[0] == 25

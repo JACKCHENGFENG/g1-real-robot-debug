@@ -82,6 +82,8 @@ LAUNCH_ARGS = (
     ("auto_release_after", "5.0", "release the arms after N s without a goal"),
     ("max_excursion", "0.6", "max rad any joint may travel from its current pose"),
     ("max_plan_velocity", "0.6", "max implied rad/s in an accepted trajectory"),
+    ("handover_rest_tolerance", "0.10",
+     "max rad arm-sdk joint may differ from rest before a fresh handover is refused"),
     ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
 )
@@ -161,6 +163,7 @@ def _launch_setup(context: LaunchContext) -> list:
                             "auto_release_after": arg["auto_release_after"],
                             "max_excursion": arg["max_excursion"],
                             "max_plan_velocity": arg["max_plan_velocity"],
+                            "handover_rest_tolerance": arg["handover_rest_tolerance"],
                             "gravity_ff": arg["gravity_ff"],
                             "gravity_scale": arg["gravity_scale"],
                         }.items(),

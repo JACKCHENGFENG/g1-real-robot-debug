@@ -34,7 +34,7 @@ import argparse
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -108,6 +108,22 @@ DEFAULT_MAX_PLAN_VELOCITY = 0.6  # rad/s implied between waypoints
 # handover droop (left closed hand into the hip).
 DEFAULT_GRAVITY_JOINTS: Tuple[int, ...] = tuple(range(15, 29))
 
+# Rest pose of the built-in standing controller for the arm-sdk joints,
+# measured on 2026-12-17 after a reboot.  A fresh /arm_sdk stack must start
+# from this pose: with weight 0 the built-in controller owns the arms, and
+# its target is this rest pose.  Starting a fresh ramp from a lifted arm lets
+# the built-in controller pull it back during the ramp even if our hold
+# target is fixed (docs/incidents.md I-23).  Keep the current stack engaged
+# for a return from a lifted pose; do not stop and start a new stack there.
+DEFAULT_HANDOVER_REST_Q: Dict[int, float] = {
+    12: 0.00039, 13: -0.0005, 14: -0.0339,
+    15: 0.29086, 16: 0.20498, 17: -0.02574, 18: 0.98599,
+    19: 0.06331, 20: 0.05152, 21: 0.00682,
+    22: 0.29013, 23: -0.20965, 24: 0.03082, 25: 0.98375,
+    26: -0.10617, 27: 0.04828, 28: -0.00131,
+}
+DEFAULT_HANDOVER_REST_TOLERANCE = 0.10  # rad, any arm-sdk joint
+
 
 
 # --------------------------------------------------------------------------
@@ -179,6 +195,36 @@ def build_hold_frame(
 def clamp_joint(idx: int, value: float) -> float:
     lo, hi = JOINT_LIMITS.get(idx, (-np.inf, np.inf))
     return float(min(max(value, lo), hi))
+
+
+def handover_rest_violation(
+    measured_q: Sequence[float],
+    joints: Sequence[int],
+    rest_q: Optional[Mapping[int, float]] = None,
+    tolerance: float = DEFAULT_HANDOVER_REST_TOLERANCE,
+) -> Optional[Tuple[int, float]]:
+    """Worst arm-sdk joint outside the built-in rest pose, if any.
+
+    This is the hard gate for a fresh handover (weight still below 1).  It
+    returns ``(joint_index, deviation_rad)`` for the worst violation, or
+    ``None`` when the arm-sdk joints are at rest.  Missing rest entries are
+    ignored so the same helper works for the 23-DoF arm-sdk subset.
+    """
+    rest = DEFAULT_HANDOVER_REST_Q if rest_q is None else rest_q
+    values = np.asarray(measured_q, dtype=float)
+    worst_idx: Optional[int] = None
+    worst = 0.0
+    for idx in joints:
+        idx = int(idx)
+        if idx not in rest or idx >= values.size:
+            continue
+        deviation = abs(float(values[idx]) - float(rest[idx]))
+        if deviation > worst:
+            worst = deviation
+            worst_idx = idx
+    if worst_idx is not None and worst > float(tolerance):
+        return worst_idx, worst
+    return None
 
 
 def apply_gravity_feedforward(
@@ -710,6 +756,9 @@ def make_node_class():
             self.declare_parameter("max_excursion", DEFAULT_MAX_EXCURSION)
             self.declare_parameter("start_tolerance", DEFAULT_START_TOLERANCE)
             self.declare_parameter("max_plan_velocity", DEFAULT_MAX_PLAN_VELOCITY)
+            self.declare_parameter(
+                "handover_rest_tolerance", DEFAULT_HANDOVER_REST_TOLERANCE
+            )
             self.declare_parameter("gravity_ff", False)
             self.declare_parameter("gravity_scale", 1.0)
             self.declare_parameter("gravity_model", "")
@@ -728,6 +777,14 @@ def make_node_class():
             self.max_excursion = float(self.get_parameter("max_excursion").value)
             self.start_tolerance = float(self.get_parameter("start_tolerance").value)
             self.max_plan_velocity = float(self.get_parameter("max_plan_velocity").value)
+            self.handover_rest_tolerance = float(
+                self.get_parameter("handover_rest_tolerance").value
+            )
+            if self.handover_rest_tolerance <= 0.0:
+                raise ValueError(
+                    "handover_rest_tolerance must be positive, got "
+                    f"{self.handover_rest_tolerance}"
+                )
             self.gravity_ff = bool(self.get_parameter("gravity_ff").value)
             self.gravity_scale = float(self.get_parameter("gravity_scale").value)
             self.gravity_model = str(self.get_parameter("gravity_model").value)
@@ -867,6 +924,30 @@ def make_node_class():
             measured = self._measured_dict()
             if measured is None:
                 raise ValueError("no measured state yet")
+            # I-23: a fresh /arm_sdk handover from a lifted pose lets the
+            # built-in controller drag the arm toward its rest target during
+            # the weight ramp.  Refuse that goal before a single frame is
+            # sent.  Once the stack is engaged (weight 1) returns and retries
+            # on the same stack remain allowed.
+            if self.commander.weight < 1.0 - 1e-9:
+                violation = handover_rest_violation(
+                    self._measured_q,
+                    self.commander.joints,
+                    tolerance=self.handover_rest_tolerance,
+                )
+                if violation is not None:
+                    idx, deviation = violation
+                    raise ValueError(
+                        "refusing fresh /arm_sdk handover: measured "
+                        f"{URDF_JOINT_NAMES[idx]}={self._measured_q[idx]:+.3f} rad "
+                        f"is {deviation:.3f} rad from the built-in rest pose "
+                        f"{DEFAULT_HANDOVER_REST_Q[idx]:+.3f} rad "
+                        f"(tolerance {self.handover_rest_tolerance:.3f} rad). "
+                        "This goal was refused before a new handover or "
+                        "trajectory could start. Keep the current engaged stack "
+                        "for return/retry, or bring the arms to rest before "
+                        "starting a new /arm_sdk stack."
+                    )
             info = validate_incoming_trajectory(
                 trajectory, measured,
                 max_excursion=self.max_excursion,
@@ -1123,6 +1204,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="max rad any joint may travel from its current pose")
     p.add_argument("--max-plan-velocity", type=float, default=DEFAULT_MAX_PLAN_VELOCITY,
                    help="max implied rad/s in an accepted trajectory")
+    p.add_argument("--handover-rest-tolerance", type=float,
+                   default=DEFAULT_HANDOVER_REST_TOLERANCE,
+                   help="max rad any arm-sdk joint may differ from the built-in "
+                        "rest pose before a fresh weight=0 handover is refused")
     p.add_argument("--gravity-ff", action="store_true",
                    help="add model gravity torque on both arms to motor_cmd[].tau; "
                         "does not change kp/kd")
@@ -1172,6 +1257,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         _make_param("auto_release_after", args.auto_release_after),
         _make_param("max_excursion", args.max_excursion),
         _make_param("max_plan_velocity", args.max_plan_velocity),
+        _make_param("handover_rest_tolerance", args.handover_rest_tolerance),
         _make_param("gravity_ff", args.gravity_ff),
         _make_param("gravity_scale", args.gravity_scale),
         _make_param("gravity_model", args.gravity_model),
