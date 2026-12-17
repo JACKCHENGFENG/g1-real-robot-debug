@@ -1,5 +1,5 @@
 {
- "saved_at": "2026-12-17T14:13:19+0900",
+ "saved_at": "2026-12-17T14:19:30+0900",
  "source": "/dex3/left/state, /dex3/right/state (DDS HandState.motor_state[i].q)",
  "fingers": [
   "thumb_0",
@@ -13,20 +13,20 @@
  "left": [
   -0.025689,
   0.951003,
-  1.58081,
-  -1.568496,
-  -1.718833,
-  -1.571962,
-  -1.765877
+  1.580814,
+  -1.568494,
+  -1.718837,
+  -1.571902,
+  -1.765889
  ],
  "right": [
-  -0.029645,
-  -0.984726,
-  -1.625697,
-  1.501696,
-  1.705806,
-  1.545047,
-  1.709277
+  -0.029643,
+  -0.984729,
+  -1.625691,
+  1.49855,
+  1.705778,
+  1.544478,
+  1.709274
  ],
  "note": "measured rest pose; the hands are not in /lowstate, so this file is the hand counterpart of current_pose.json"
 }

@@ -1,0 +1,6 @@
+[INFO] [1797484705.677857482] [g1_trajectory]: gravity feed-forward enabled on joints [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] at scale 1.0
+[INFO] [1797484705.819483128] [g1_trajectory]: serving action /g1_arm_controller/follow_joint_trajectory
+[INFO] [1797484705.820419392] [g1_trajectory]: /g1_arm_trajectory -> /arm_sdk at 500 Hz (29 DoF, 17 arm/waist joints)
+[ERROR] [1797484717.739244312] [g1_trajectory]: REJECTED goal: refusing fresh /arm_sdk handover: measured right_elbow_joint=+0.828 rad is 0.156 rad from the built-in rest pose +0.984 rad (tolerance 0.100 rad). This goal was refused before a new handover or trajectory could start. Keep the current engaged stack for return/retry, or bring the arms to rest before starting a new /arm_sdk stack.
+[INFO] [1797484728.839555516] [g1_trajectory]: publishing release ramp (0 frames sent so far)
+[INFO] [1797484728.840443148] [g1_trajectory]: arms released

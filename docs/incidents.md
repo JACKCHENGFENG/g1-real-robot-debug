@@ -923,6 +923,22 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 - 证据：`tools/fixtures/default_accept_test_2026-12-17_goal.log`、
   `tools/fixtures/default_accept_test_2026-12-17_stack.log`。
 
+**2026-12-17 14:20 默认 0.10 拒绝路径通过；0.20 容差受控恢复**
+
+- 用默认栈在 engaged 状态下把右肘移到 **0.8280 rad**（距 rest
+  0.15575 rad），停栈后仍保持该姿态。
+- 以默认 `handover_rest_tolerance=0.10` 重启，发送右肘 +0.05 rad 小目标：
+  节点在发任何帧前拒绝，action `error_code=-1`；右肘保持 0.82794 rad；
+  节点日志：
+  `refusing fresh /arm_sdk handover: measured right_elbow_joint=+0.828 rad
+  is 0.156 rad from the built-in rest pose +0.984 rad (tolerance 0.100 rad)`。
+- 为恢复：停栈，以测试容差 0.20 重启，慢速目标 +0.156 rad（0.8279 →
+  0.9839）；action `error_code=0`，右臂最终约 0.9758 rad，默认容差偏差 None。
+  测试栈已停、`g1_arm_example` 已恢复。
+- 证据：`tools/fixtures/default_reject_test_2026-12-17_setup.log`、
+  `..._goal.log`、`..._recovery.log`、`..._recovery_stack.log` 和
+  `..._rejected_node.log`（从 `~/.ros/log` 取回的默认拒绝节点日志）。
+
 ---
 
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）

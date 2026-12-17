@@ -1,0 +1,13 @@
+waiting for /joint_states from g1_moveit.state_bridge (7 required joints) ...
+live: 29 joints, right_elbow_joint = +0.8279
+delta +0.1560 rad (+8.9 deg), velocity scale 0.1
+
+--- outbound: plan right_arm so right_elbow_joint -> +0.9839 ---
+  points=15  duration=1.39s  joints=7
+  start deviation from measured = 0.0 mrad
+  peak implied velocity         = 0.150 rad/s (right_elbow_joint)
+  all checks passed
+  executing ... (weight ramp + 1.4s path)
+  action result error_code=0 (SUCCESS)
+
+done.
