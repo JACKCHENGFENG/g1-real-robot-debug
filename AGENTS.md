@@ -29,6 +29,8 @@
 4. [docs/moveit-plan.md](docs/moveit-plan.md) — 离线 MoveIt 场景规划 + MuJoCo 回放（domain 77）
 5. [docs/live-safety.md](docs/live-safety.md) — 执行期场景门禁、live RGB-D、watcher 和运动监测
 6. [docs/fast-grasp.md](docs/fast-grasp.md) — 重启后的快速测量/规划/确认/在线逐段执行
+7. [docs/arm-sdk-handover-safety.md](docs/arm-sdk-handover-safety.md) — Arm SDK
+   交接/回位事故经验、硬门禁、真机验证矩阵和操作规则
 
 ## 省时间（2026-12-14 用户要求"不要每次想这么久"）
 
