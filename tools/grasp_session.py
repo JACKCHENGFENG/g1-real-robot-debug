@@ -51,17 +51,39 @@ PLAN = FIXTURES / "moveit_plan_staged.json"
 PREVIEW = FIXTURES / "grasp_preview.json"
 SCRIPT = WS / "scripts" / "run_g1_moveit.sh"
 TOOLS = WS / "tools"
+ARM_HEALTH = TOOLS / "arm_health.py"
+FAILURE_RECOVERY = TOOLS / "failure_recovery.py"
 if str(WS / "src") not in sys.path:
     sys.path.insert(0, str(WS / "src"))
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 from g1_moveit import live_plan as lp  # noqa: E402
+from g1_moveit.grasp_offsets import (  # noqa: E402
+    resolve_descent_retract,
+    resolve_retractions,
+)
 from g1_moveit.hand_bridge import CLOSED  # noqa: E402
 from g1_moveit.runtime_guard import (  # noqa: E402
     GuardRejected,
     fetch_live_scene,
     validate_scene_for_plan,
+)
+from g1_core.artifacts import (  # noqa: E402
+    ArtifactError,
+    annotate_artifact,
+    git_revision,
+    validate_plan_document,
+    verify_artifact,
+    write_json_atomic,
+)
+from g1_core.runlog import RunRecorder  # noqa: E402
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE  # noqa: E402
+from g1_core.session import MotionSession  # noqa: E402
+from g1_core.deployment import (  # noqa: E402
+    DeploymentError,
+    check_service_metadata,
+    local_service_code,
 )
 
 DEFAULT_SCENE_URL = "http://192.168.123.164:8765/scene"
@@ -69,15 +91,30 @@ SINGLE_JOINT = "right_elbow_joint"
 SINGLE_JOINT_DELTA = -0.10
 KNOWN_RADIUS = 0.0332
 #: (pre-grasp height, planning attempts, allowed planning time).
-#: The 15 cm approach is the historical fast path.  For the wider/closer
-#: bottle area the table guard needs more search time and a higher pre-grasp;
-#: 18 cm has produced valid plans at 80 and 200 attempts.  The extra retries
-#: are deliberate because OMPL's sampled path is stochastic.
+#: The high staging approach uses a 20 cm approach guard and prefers a pre-grasp
+#: at least 20 cm above the grasp so the hand remains above the bottle while
+#: crossing the table edge.  The lower historical heights remain as fallbacks
+#: for tighter reach/IK cases; the strict approach guard still rejects any path
+#: that drops below 20 cm over the table.
 PLAN_CANDIDATES = (
+    (0.20, 200, 120.0),
+    (0.20, 80, 60.0),
+    (0.25, 200, 120.0),
+    (0.22, 200, 120.0),
+    (0.18, 200, 120.0),
     (0.15, 80, 60.0),
-    (0.18, 80, 60.0),
-    (0.18, 200, 120.0),
-    (0.18, 200, 120.0),
+)
+#: I-28/I-29: if no candidate plans against the nominal 200 mm approach
+#: guard (e.g. after the bottle/robot shifted and only an 18 cm pre-grasp is
+#: IK-reachable), retry with the same adaptive guard ladder the live runner
+#: already uses (180 mm, then 150 mm).  The live 5 mm table floor, 10 mm
+#: continuous clearance guard and 20 mm descent guard are unchanged, and the
+#: chosen guard is recorded in the plan's ``approach_table_guard``.
+PLAN_FALLBACK_CANDIDATES = (
+    (0.20, 200, 120.0, 0.18),
+    (0.18, 200, 120.0, 0.18),
+    (0.20, 200, 120.0, 0.15),
+    (0.18, 200, 120.0, 0.15),
 )
 
 
@@ -121,25 +158,46 @@ def _scene_root(scene_url: str) -> str:
     return root
 
 
-def _http_health(scene_url: str) -> bool:
+def _scene_health_payload(scene_url: str) -> dict | None:
     url = _scene_root(scene_url) + "/health"
     opener = build_opener(ProxyHandler({}))
     try:
         with opener.open(url, timeout=3.0) as response:
             data = json.loads(response.read().decode("utf-8"))
     except Exception:
-        return False
-    return bool(data.get("ok"))
+        return None
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None
+    return data
+
+
+def _http_health(scene_url: str) -> bool:
+    return _scene_health_payload(scene_url) is not None
 
 
 def _require_scene_service(scene_url: str) -> None:
-    if _http_health(scene_url):
-        return
-    raise SessionError(
-        "the robot-side live scene service is not reachable. Start it on the "
-        "robot (with video_hub_pc4 temporarily off): "
-        "/usr/bin/python3 /home/unitree/live_scene_server.py --host "
-        "192.168.123.164 --port 8765 --known-radius 0.0332"
+    health = _scene_health_payload(scene_url)
+    if health is None:
+        raise SessionError(
+            "the robot-side live scene service is not reachable. Start it on the "
+            "robot (with video_hub_pc4 temporarily off): "
+            "/usr/bin/python3 /home/unitree/live_scene_server.py --host "
+            "192.168.123.164 --port 8765 --known-radius 0.0332"
+        )
+    try:
+        result = check_service_metadata(
+            health, local_code=local_service_code(WS)
+        )
+    except DeploymentError as exc:
+        raise SessionError(
+            f"robot-side live scene service does not match this workspace: {exc}"
+        ) from exc
+    for warning in result.get("warnings", []):
+        print(f"WARNING: {warning}")
+    print(
+        "live scene service: "
+        f"protocol={result.get('protocol_version') or 'legacy'} "
+        f"code_hashes={'verified' if not result['legacy'] else 'not checked'}"
     )
 
 
@@ -248,7 +306,7 @@ def _check_closed_hand() -> None:
     hands = json.loads((FIXTURES / "current_hands.json").read_text(encoding="utf-8"))
     error = lp.max_abs_difference(hands["right"], CLOSED["right"])
     print(f"right hand vs measured closed rest: {error:.3f} rad max")
-    if error > 0.12:
+    if error > DEFAULT_SAFETY_PROFILE.live_hand_rest_tolerance_rad:
         raise SessionError(
             "the right hand is not in the closed rest pose "
             f"(max error {error:.3f} rad). Close it before preparing the "
@@ -259,8 +317,11 @@ def _check_closed_hand() -> None:
 def _scene_from_live(template: dict, live: dict, pose: list, waist, frames: int) -> dict:
     """Update the scene fixture from a fresh live measurement.
 
-    The free-fit bottle centre is kept for diagnostics; the planner target
-    uses the known-radius body fit returned by the current live service.
+    The live service reports an axis base at the table plane.  Its preferred
+    source is the opaque orange cap top (cross-checked against the
+    known-radius transparent-body fit); the free fit is diagnostic only.  A
+    point at the measured height is projected along the table normal to the
+    table plane so the planner does not add an extra body-height offset.
     """
     from g1_moveit.trajectory import URDF_JOINT_NAMES
 
@@ -291,10 +352,17 @@ def _scene_from_live(template: dict, live: dict, pose: list, waist, frames: int)
     bottle["axis_point"] = [bx, by, table_z + 0.075]
     bottle["body_radius_m"] = KNOWN_RADIUS
     bottle["cap_top_h_m"] = height
+    bottle["axis_source"] = bottle_live.get("axis_source")
+    if bottle_live.get("axis_base_xy_body") is not None:
+        bottle["axis_base_xy_body"] = list(bottle_live["axis_base_xy_body"])
+    if bottle_live.get("axis_base_xy_free") is not None:
+        bottle["axis_base_xy_free"] = list(bottle_live["axis_base_xy_free"])
     if "top_z_m" in bottle_live:
         bottle["top_z_m"] = float(bottle_live["top_z_m"])
     bottle["note"] = (
-        "known 66.4 mm diameter body fit from the live RGB-D service; "
+        "bottle axis base at the table plane from the live RGB-D service; "
+        "orange cap top is the preferred opaque axis anchor, with the known "
+        "66.4 mm diameter body fit as fallback/diagnostic; "
         f"measured total height {height * 1000:.1f} mm; transparent PET body "
         f"free-fit diagnostic centre {bottle_live.get('axis_base_xy_free')}; "
         "heights are above the table plane"
@@ -328,7 +396,8 @@ def _scene_from_live(template: dict, live: dict, pose: list, waist, frames: int)
     scene["measured_at"] = now.isoformat(timespec="seconds")
     scene["method"] = (
         "head D435i through the robot-side live_scene_server "
-        f"({frames}-frame median); known-radius body fit; live service reported "
+        f"({frames}-frame median); orange-cap axis with known-radius body "
+        "fallback; live service reported "
         f"{live.get('measured_at')}"
     )
     scene["pose_source"] = (
@@ -423,7 +492,35 @@ def _wait_offline_services(env, timeout: float = 60.0) -> None:
     raise SessionError("offline MoveIt services did not become ready")
 
 
-def _generate_plan():
+def _prepare_candidates(preferred_height: float | None = None):
+    """Candidate (height, attempts, plan_time, approach_guard) order.
+
+    By default keep the historical 20 cm-first order.  ``--pre-grasp-height``
+    moves that height to the front (and inserts it if it is not one of the
+    standard candidates); all other heights remain as fallbacks.
+    """
+    base = [(h, a, t, 0.20) for h, a, t in PLAN_CANDIDATES] + list(
+        PLAN_FALLBACK_CANDIDATES
+    )
+    if preferred_height is None:
+        return base
+    preferred = [
+        item for item in base if abs(item[0] - preferred_height) < 1e-9
+    ]
+    if not preferred:
+        preferred = [(float(preferred_height), 200, 120.0, 0.20)]
+    rest = [
+        item for item in base if abs(item[0] - preferred_height) >= 1e-9
+    ]
+    return preferred + rest
+
+
+def _generate_plan(
+    preferred_height: float | None = None,
+    target_retract_x: float = 0.0,
+    pre_grasp_retract_x: float | None = None,
+    descent_retract_x: float = 0.0,
+):
     env = _offline_env()
     log_path = Path("/tmp/g1_grasp_offline_plan.log")
     print("starting isolated offline MoveIt (domain 77, interface lo) ...")
@@ -441,15 +538,27 @@ def _generate_plan():
                     + log_path.read_text(errors="replace")[-4000:]
                 )
             _wait_offline_services(env)
-            for height, attempts, plan_time in PLAN_CANDIDATES:
+            candidates = _prepare_candidates(preferred_height)
+            for height, attempts, plan_time, approach_margin in candidates:
                 print(f"trying pre-grasp height {height * 100:.0f} cm "
-                      f"(attempts={attempts}, plan_time={plan_time:.0f}s) ...",
+                      f"(attempts={attempts}, plan_time={plan_time:.0f}s, "
+                      f"approach guard {approach_margin * 1000:.0f} mm) ...",
                       flush=True)
                 planner = _run(
                     [sys.executable, str(TOOLS / "moveit_plan_staged.py"),
                      "--pre-grasp-height", f"{height:.2f}",
+                     "--approach-table-top-margin", f"{approach_margin:.2f}",
                      "--attempts", str(attempts),
                      "--plan-time", str(plan_time)],
+                    + (
+                        ["--descent-retract-x", f"{descent_retract_x:.4f}"]
+                        if descent_retract_x > 0.0
+                        else [
+                            "--target-retract-x", f"{target_retract_x:.4f}",
+                            "--pre-grasp-retract-x",
+                            f"{(target_retract_x if pre_grasp_retract_x is None else pre_grasp_retract_x):.4f}",
+                        ]
+                    ),
                     timeout=300.0, env=env, check=False,
                 )
                 if planner.returncode == 0:
@@ -460,7 +569,7 @@ def _generate_plan():
                       "trying the next candidate")
             raise SessionError(
                 "offline planner failed for all retry candidates "
-                f"{[(h, a) for h, a, _ in PLAN_CANDIDATES]}"
+                f"{[(h, a, m) for h, a, _, m in candidates]}"
             )
         finally:
             _stop_process_group(launch)
@@ -492,10 +601,31 @@ def _print_plan(plan: dict, scene: dict) -> None:
     print(f"table guard: {plan.get('table_guard', {}).get('top_margin_m', 0.0) * 1000:.0f} mm raised, "
           f"x=[{plan.get('table_guard', {}).get('x_min')}, {plan.get('table_guard', {}).get('x_max')}], "
           f"y=[{plan.get('table_guard', {}).get('y_min')}, {plan.get('table_guard', {}).get('y_max')}]")
+    approach_guard = plan.get("approach_table_guard", {})
+    print(f"approach guard: {approach_guard.get('top_margin_m', 0.0) * 1000:.0f} mm raised "
+          "(closed-hand approach only); descent uses the "
+          f"{plan.get('table_guard', {}).get('top_margin_m', 0.0) * 1000:.0f} mm guard")
     print(f"target grasp link position: "
           f"{[round(float(v), 4) for v in target['grasp_link_position_pelvis']]}")
     print(f"pre-grasp height above grasp: "
           f"{target.get('pre_grasp_height_above_grasp_m', 0.0) * 100:.0f} cm")
+    target_retract = float(target.get("target_retract_x_m", 0.0) or 0.0)
+    pre_retract = float(
+        target.get("pre_grasp_retract_x_m", target_retract) or 0.0
+    )
+    descent_retract = float(target.get("descent_retract_x_m", 0.0) or 0.0)
+    if descent_retract > 0.0:
+        print(
+            "retract-then-forward descent: descend vertically at x-"
+            f"{descent_retract * 1000:.0f} mm, then move forward "
+            f"{descent_retract * 1000:.0f} mm to the un-retracted grasp target"
+        )
+    elif target_retract > 0.0 or pre_retract > 0.0:
+        print(
+            "retracted descent (towards robot): grasp target x-"
+            f"{target_retract * 1000:.0f} mm, pre-grasp x-"
+            f"{pre_retract * 1000:.0f} mm"
+        )
     print(f"q_pre: {[round(float(v), 3) for v in target['q_pre']]}")
     print(f"q_g:   {[round(float(v), 3) for v in target['q_g']]}")
     for stage in plan["stages"]:
@@ -513,7 +643,9 @@ def _print_plan(plan: dict, scene: dict) -> None:
     print(f"self-check: {SINGLE_JOINT} {SINGLE_JOINT_DELTA:+.2f} rad and back "
           "after the real stack starts")
     print("live execution: every arm segment is replanned from measured state "
-          "with <=0.45 rad and <=8 s; arm_sdk stays engaged across segments")
+          f"with <={DEFAULT_SAFETY_PROFILE.max_segment_excursion_rad:g} rad and "
+          f"<={DEFAULT_SAFETY_PROFILE.max_segment_duration_s:g} s; "
+          "arm_sdk stays engaged across segments")
 
 
 def _write_preview(plan: dict, scene: dict) -> None:
@@ -527,11 +659,33 @@ def _write_preview(plan: dict, scene: dict) -> None:
         "scene_measured_at": scene.get("measured_at"),
         "bottle_xy": scene["bottle"]["axis_base_xy"],
         "table_guard_top_margin_m": plan.get("table_guard", {}).get("top_margin_m"),
+        "approach_table_guard_top_margin_m": plan.get(
+            "approach_table_guard", {}
+        ).get("top_margin_m"),
         "pre_grasp_height_m": plan.get("target", {}).get(
             "pre_grasp_height_above_grasp_m"
         ),
+        "target_retract_x_m": plan.get("target", {}).get(
+            "target_retract_x_m", 0.0
+        ),
+        "pre_grasp_retract_x_m": plan.get("target", {}).get(
+            "pre_grasp_retract_x_m", 0.0
+        ),
+        "descent_retract_x_m": plan.get("target", {}).get(
+            "descent_retract_x_m", 0.0
+        ),
+        "plan_artifact_id": plan.get("artifact_id"),
+        "plan_schema_version": plan.get("schema_version"),
+        "scene_artifact_id": scene.get("artifact_id"),
+        "safety_profile": DEFAULT_SAFETY_PROFILE.descriptor(),
+        "provenance": {"code": git_revision(WS)},
     }
-    PREVIEW.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    doc = annotate_artifact(
+        doc,
+        kind="grasp_preview",
+        producer="tools/grasp_session.py",
+    )
+    write_json_atomic(PREVIEW, doc)
     print(f"preview recorded: {PREVIEW}")
 
 
@@ -550,18 +704,50 @@ def prepare(args) -> int:
     )
     template = json.loads(SCENE.read_text(encoding="utf-8"))
     scene = _scene_from_live(template, live, pose, waist, args.frames)
-    SCENE.write_text(json.dumps(scene, indent=1), encoding="utf-8")
     print(f"updated {SCENE} from the live measurement")
 
     scene["reach"] = _compute_reach()
-    SCENE.write_text(json.dumps(scene, indent=1), encoding="utf-8")
+    scene = annotate_artifact(
+        scene,
+        kind="scene",
+        producer="tools/grasp_session.py",
+        safety_profile=DEFAULT_SAFETY_PROFILE,
+        provenance={"code": git_revision(WS)},
+    )
+    write_json_atomic(SCENE, scene)
 
-    selected_height = _generate_plan()
+    preferred_height = getattr(args, "pre_grasp_height", None)
+    if preferred_height is not None:
+        preferred_height = float(preferred_height)
+        if not 0.10 <= preferred_height <= 0.30:
+            raise SessionError(
+                "--pre-grasp-height must be between 0.10 and 0.30 m, got "
+                f"{preferred_height:g}"
+            )
+    try:
+        target_retract_x, pre_grasp_retract_x = resolve_retractions(
+            float(getattr(args, "target_retract_x", 0.0) or 0.0),
+            getattr(args, "pre_grasp_retract_x", None),
+        )
+        descent_retract_x = resolve_descent_retract(
+            float(getattr(args, "descent_retract_x", 0.0) or 0.0),
+            getattr(args, "target_retract_x", 0.0) or 0.0,
+            getattr(args, "pre_grasp_retract_x", None),
+        )
+    except ValueError as exc:
+        raise SessionError(str(exc)) from exc
+    selected_height = _generate_plan(
+        preferred_height,
+        target_retract_x,
+        pre_grasp_retract_x,
+        descent_retract_x,
+    )
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
     try:
+        validate_plan_document(plan)
         validate_scene_for_plan(plan, scene, max_age_s=600.0)
         recipe = lp.extract_recipe(plan)
-    except (GuardRejected, lp.RecipeError) as exc:
+    except (ArtifactError, GuardRejected, lp.RecipeError) as exc:
         raise SessionError(f"new plan did not pass validation: {exc}") from exc
     if args.sim_verify:
         _sim_verify()
@@ -580,14 +766,24 @@ def _verify_preview(plan: dict, scene: dict, args) -> None:
     if not PREVIEW.is_file():
         raise SessionError("no prepared preview; run 'prepare' first")
     preview = json.loads(PREVIEW.read_text(encoding="utf-8"))
+    try:
+        verify_artifact(preview, expected_kind="grasp_preview")
+    except ArtifactError as exc:
+        raise SessionError(f"prepared preview failed verification: {exc}") from exc
     if preview.get("plan_sha256") != _sha256(PLAN):
         raise SessionError("plan changed since prepare; re-run prepare")
     if preview.get("scene_sha256") != _sha256(SCENE):
         raise SessionError("scene fixture changed since prepare; re-run prepare")
+    if (
+        preview.get("plan_artifact_id") is not None
+        and preview.get("plan_artifact_id") != plan.get("artifact_id")
+    ):
+        raise SessionError("plan artifact id changed since prepare; re-run prepare")
     try:
+        validate_plan_document(plan)
         validate_scene_for_plan(plan, scene, max_age_s=args.confirm_window_s)
         lp.extract_recipe(plan)
-    except (GuardRejected, lp.RecipeError) as exc:
+    except (ArtifactError, GuardRejected, lp.RecipeError) as exc:
         raise SessionError(f"prepared plan no longer passes the gates: {exc}") from exc
 
 
@@ -604,6 +800,412 @@ def _cleanup_camera(args) -> None:
     print(f"services after cleanup: {status}")
 
 
+def _json_from_output(stdout: str):
+    """Parse either a single JSON document or the last JSON object line."""
+    text = (stdout or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def _check_arm_health_before_start(rest_tolerance: float | None = None) -> dict:
+    """Refuse to take /arm_sdk over when an arm is disabled or over-temperature.
+
+    This is the 2026-12-18 I-26 gate: after the right arm overheated and the
+    motors went to mode=0, restarting the stack or enabling g1_arm_example
+    would send commands to an arm that is not following them.  The check is
+    read-only and runs before any service switch or stack start.
+
+    ``rest_tolerance`` mirrors ``--handover-rest-tolerance`` so the pre-start
+    rest gate and the trajectory node's fresh-handover gate agree.  Without
+    it a run allowed with e.g. 0.12 rad for a known small wrist-roll offset
+    would still be rejected here by arm_health's default 0.10 rad.
+
+    arm_health keeps its own 0.10 rad cap for at_rest / hold-timeout
+    semantics; we therefore consume its measured deviation and compare it
+    with the explicitly confirmed handover tolerance here instead of
+    weakening arm_health.
+    """
+    cmd = [sys.executable, str(ARM_HEALTH), "--json"]
+    print(f"+ {' '.join(cmd)}", flush=True)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=WS, text=True, capture_output=True, timeout=20.0
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SessionError(
+            "arm health check timed out before stack start; nothing was enabled"
+        ) from exc
+    if proc.stderr.strip():
+        print(proc.stderr.rstrip(), file=sys.stderr)
+    document = _json_from_output(proc.stdout)
+    if isinstance(document, dict):
+        faults = document.get("faults") or []
+        fault_text = "; ".join(
+            str(item.get("message") if isinstance(item, dict) else item)
+            for item in faults
+        )
+        max_temps = []
+        for side in ("left", "right"):
+            entry = document.get(side) or {}
+            if entry.get("max_temperature_c") is not None:
+                max_temps.append(
+                    f"{side} max {float(entry['max_temperature_c']):.0f} C"
+                )
+        print(
+            "arm health before start: "
+            f"healthy={bool(document.get('healthy'))}"
+            + (f", {', '.join(max_temps)}" if max_temps else "")
+            + (f"; faults: {fault_text}" if fault_text else "")
+        )
+    elif proc.stdout.strip():
+        # Not JSON (e.g. a runner error): keep the raw text for diagnosis.
+        print(proc.stdout.rstrip())
+    if proc.returncode != 0 or not isinstance(document, dict) or not document.get("healthy"):
+        reason = (
+            document.get("reason") or document.get("message")
+            or document.get("error")
+            if isinstance(document, dict) else None
+        )
+        raise SessionError(
+            "arm health check failed before stack start "
+            f"(exit {proc.returncode}"
+            + (f": {reason}" if reason else "")
+            + "); cool/inspect and re-check with ./scripts/arm_health.sh; "
+            "nothing was enabled"
+        )
+    deviation = document.get("right_rest_deviation_rad")
+    joint = document.get("right_rest_deviation_joint") or "right arm"
+    at_rest = bool(document.get("right_at_rest", False))
+    if rest_tolerance is not None and deviation is not None:
+        at_rest = float(deviation) <= float(rest_tolerance) + 1e-9
+        if at_rest and not document.get("right_at_rest", False):
+            print(
+                "WARNING: fresh-handover rest tolerance "
+                f"{float(rest_tolerance):.3f} rad allows right arm deviation "
+                f"{float(deviation):.4f} rad at {joint} "
+                "(default 0.100 rad; recorded in the run log)"
+            )
+    if not at_rest:
+        detail = (
+            f"{float(deviation) * 1000:.0f} mrad at {joint}"
+            if deviation is not None else "unknown deviation"
+        )
+        raise SessionError(
+            "right arm is healthy but not at handover rest "
+            f"({detail}); refusing to start a fresh stack in a non-rest pose "
+            "(I-23: the fresh handover weight ramp can pull the arm toward "
+            "rest). Return the arm to rest first and re-run this check; "
+            "nothing was enabled"
+        )
+    return document
+
+
+def _run_failure_recovery(args) -> dict:
+    """Try to return the arm safely after a failed live run.
+
+    ``tools/failure_recovery.py`` is deliberately conservative: it only uses
+    the already-engaged stack, never commands an unhealthy arm, and leaves the
+    stack holding if the return plan fails.
+    """
+    cmd = [sys.executable, str(FAILURE_RECOVERY), "--json"]
+    if getattr(args, "return_attempts", None) is not None:
+        cmd += ["--return-attempts", str(int(args.return_attempts))]
+    if getattr(args, "return_retry_delay", None) is not None:
+        cmd += [
+            "--return-retry-delay", f"{float(args.return_retry_delay):g}"
+        ]
+    # Give a cancelled action a moment to stop moving before the recovery
+    # program snapshots the pose for its return plan.
+    time.sleep(1.0)
+    print(f"+ {' '.join(cmd)}", flush=True)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=WS, text=True, capture_output=True,
+            timeout=float(args.recovery_timeout),
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            "WARNING: failure recovery timed out; the stack is left untouched "
+            "at its current pose for inspection.",
+            file=sys.stderr,
+        )
+        return {
+            "outcome": "error",
+            "message": f"failure recovery timed out after {args.recovery_timeout:.0f}s",
+        }
+    if proc.stderr.strip():
+        print(proc.stderr.rstrip(), file=sys.stderr)
+    document = _json_from_output(proc.stdout)
+    if not isinstance(document, dict):
+        if proc.stdout.strip():
+            print(proc.stdout.rstrip())
+        return {
+            "outcome": "error",
+            "message": (
+                "could not parse failure recovery output "
+                f"(exit {proc.returncode})"
+            ),
+        }
+    document.setdefault("returncode", proc.returncode)
+    # failure_recovery.py reports ``status``; the session cleanup policy uses
+    # ``outcome``.  Normalize to one name without losing the other.
+    if document.get("outcome") is None and document.get("status") is not None:
+        document["outcome"] = document["status"]
+    status = document.get("outcome")
+    print(
+        f"failure recovery: status={status} "
+        f"action={document.get('action')} "
+        f"power_off_required={bool(document.get('power_off_required'))}"
+    )
+    message = document.get("operator_message")
+    if message and str(message) not in (proc.stderr or ""):
+        print(str(message))
+    return document
+
+
+def _policy_flag_warnings(args, field: str, policy_value, label: str) -> None:
+    current = getattr(args, field, None)
+    if current is not None and abs(float(current) - float(policy_value)) > 1e-9:
+        print(
+            f"WARNING: explicit --{label} {current} overrides policy value "
+            f"{policy_value}",
+            file=sys.stderr,
+        )
+
+
+def _apply_policy_bundle_to_execute(args) -> dict | None:
+    """Load an opt-in PolicyBundle and fill unset execute/recovery flags.
+
+    Explicit CLI overrides always win; the bundle cannot loosen the frozen
+    SafetyProfile and is validated before any robot command.  Returns metadata
+    for the run record, or ``None`` when no bundle was supplied.
+    """
+    policy_path = getattr(args, "policy_bundle", None)
+    if not policy_path:
+        return None
+    try:
+        from g1_rsi import policy as pol
+    except ImportError as exc:
+        raise SessionError(f"PolicyBundle support unavailable: {exc}") from exc
+    path = Path(policy_path)
+    if not path.is_absolute():
+        path = WS / path
+    try:
+        document = pol.load_policy(path, workspace=WS)
+        report = pol.validate_policy(document)
+    except pol.PolicyError as exc:
+        raise SessionError(f"invalid policy bundle {policy_path}: {exc}") from exc
+    surface = document["mutable_surface"]
+    grasp = surface["grasp"]
+    perception = surface["perception"]
+    recovery = surface["recovery"]
+    for field, value, label in (
+        ("checkpoint_tolerance", grasp["checkpoint_tolerance_rad"], "checkpoint-tolerance"),
+        ("live_table_angle_tol_deg", grasp["live_table_angle_tol_deg"], "live-table-angle-tol-deg"),
+        ("live_scene_anchor_grace_s", perception["live_scene_anchor_grace_s"], "live-scene-anchor-grace-s"),
+        ("live_scene_anchor_retries", perception["live_scene_anchor_retries"], "live-scene-anchor-retries"),
+        ("live_scene_anchor_retry_delay_s", perception["live_scene_anchor_retry_delay_s"], "live-scene-anchor-retry-delay-s"),
+        ("open_settle_s", perception["open_settle_s"], "open-settle-s"),
+        ("return_attempts", recovery["return_attempts"], "return-attempts"),
+        ("return_retry_delay", recovery["return_retry_delay_s"], "return-retry-delay"),
+    ):
+        current = getattr(args, field, None)
+        if current is None:
+            setattr(args, field, value)
+        else:
+            _policy_flag_warnings(args, field, value, label)
+    for field, policy_value, label in (
+        ("direct_approach", grasp["direct_approach"], "direct-approach"),
+        ("live_target_correction", grasp["live_target_correction"], "live-target-correction"),
+    ):
+        if policy_value and not getattr(args, field, False):
+            setattr(args, field, True)
+        elif getattr(args, field, False) and not policy_value:
+            print(
+                f"WARNING: explicit --{label} overrides policy value false",
+                file=sys.stderr,
+            )
+    print(
+        f"policy bundle: {document.get('policy_id')} v"
+        f"{document.get('version')} sha256="
+        f"{str(report.get('policy_hash') or '')[:16]} "
+        "(validated; explicit CLI flags win)"
+    )
+    return {
+        "path": str(path.relative_to(WS)) if path.is_relative_to(WS) else str(path),
+        "policy_id": document.get("policy_id"),
+        "version": document.get("version"),
+        "policy_hash": report.get("policy_hash"),
+        "safety_profile_sha256": report.get("safety_profile_sha256"),
+    }
+
+
+def _live_extra_flags(args) -> list[str]:
+    flags: list[str] = []
+    retries = getattr(args, "live_scene_anchor_retries", None)
+    if retries is not None:
+        flags += ["--live-scene-anchor-retries", str(int(retries))]
+    delay = getattr(args, "live_scene_anchor_retry_delay_s", None)
+    if delay is not None:
+        flags += [
+            "--live-scene-anchor-retry-delay-s", f"{float(delay):g}"
+        ]
+    settle = getattr(args, "open_settle_s", None)
+    if settle is not None:
+        flags += ["--open-settle-s", f"{float(settle):g}"]
+    return flags
+
+
+def failure_cleanup_decision(
+    *,
+    success: bool,
+    stack_started: bool,
+    stack_running: bool,
+    recovery_outcome: str | None,
+    stop_on_failure: bool,
+    no_auto_return: bool,
+) -> tuple[str, str]:
+    """Decide what cleanup may do with the arm stack after a run.
+
+    Returns ``(action, reason)`` where action is one of:
+
+    ``stop``           stop the stack with the single-instance script;
+    ``verify_stopped`` recovery already stopped the stack (or found it
+                       stopped); verify ownership and mark cleanup done;
+    ``hold``           leave the engaged stack running and holding;
+    ``none``           this run never started the stack.
+
+    A failure with a healthy arm is first returned to handover rest by
+    ``tools/failure_recovery.py``; only an ``arm_at_rest``/``already_at_rest``
+    outcome permits the stop.  ``hold`` is the safe result when the return
+    path failed or an arm is unhealthy and the recovery could not stop it.
+    """
+    if not stack_started:
+        return "none", "stack start was never requested"
+    if success:
+        return "stop", "run succeeded"
+    if stack_running and not no_auto_return:
+        if recovery_outcome in ("arm_at_rest", "already_at_rest"):
+            return "stop", "failure recovery confirmed handover rest"
+        if recovery_outcome in ("stack_stopped", "nothing_to_do"):
+            return (
+                "verify_stopped",
+                "failure recovery stopped the arm stack or found it stopped",
+            )
+        return (
+            "hold",
+            "failure recovery did not confirm handover rest; keep the engaged "
+            "stack holding for inspection",
+        )
+    if not stack_running:
+        return "stop", "stack was not verified running"
+    if stop_on_failure:
+        return "stop", "operator requested --stop-stack-on-failure"
+    return (
+        "hold",
+        "execution failed; the engaged stack is preserved at the current pose",
+    )
+
+
+def post_close_return_cleanup(outcome: str | None) -> tuple[str, str]:
+    """Cleanup decision after an opt-in post-close same-stack return.
+
+    A successful close normally stops the stack at the grasp pose.  With
+    ``--return-after-close`` the arm is first returned to handover rest in the
+    same engaged stack; only a confirmed rest (or an already stopped stack)
+    permits cleanup to stop it.  If the return failed, keep the engaged stack
+    holding for inspection instead of dropping the arm.
+    """
+    if outcome in ("arm_at_rest", "already_at_rest"):
+        return "stop", "post-close return confirmed handover rest"
+    if outcome in ("stack_stopped", "nothing_to_do"):
+        return (
+            "verify_stopped",
+            "post-close return stopped the arm stack or found it stopped",
+        )
+    return (
+        "hold",
+        "post-close return did not confirm handover rest; keep the engaged "
+        "stack holding for inspection",
+    )
+
+
+def validate_temperature_window(warn_c: float, stop_c: float) -> None:
+    """Validate execute's legacy single-threshold soft stop window (I-34/I-36).
+
+    ``execute`` defaults to a 65 C warn / 80 C soft stop, below the official
+    G1 casing limit (85 C) used as ``failure_recovery``'s hard stop, so the
+    failure path first returns the arm to rest.  Winding overheat is 120 C in
+    the official SDK; this guard compares max(casing, winding), so the 85 C
+    hard stop remains conservative on the winding channel.
+    """
+    warn = float(warn_c)
+    stop = float(stop_c)
+    if not (math.isfinite(warn) and math.isfinite(stop)):
+        raise SessionError("arm temperature thresholds must be finite")
+    if warn <= 0.0 or warn >= stop:
+        raise SessionError(
+            f"invalid arm temperature window: warn={warn:g} C, "
+            f"stop={stop:g} C (need 0 < warn < stop)"
+        )
+    if stop > 80.0:
+        raise SessionError(
+            f"arm temperature stop {stop:g} C exceeds execute's 80 C cap; "
+            "failure_recovery treats >=85 C (official G1 casing limit) as "
+            "unhealthy and stops the stack"
+        )
+
+
+def validate_channel_temperature_window(
+    casing_warn_c: float,
+    casing_stop_c: float,
+    winding_warn_c: float,
+    winding_stop_c: float,
+) -> None:
+    """Validate execute's per-channel soft stop window (I-42).
+
+    The soft stops must stay strictly below failure_recovery's hard stops
+    (casing 85 C / winding 115 C) so a soft-stop failure path still sees a
+    healthy arm and can return it to rest first.
+    """
+    values = {
+        "casing_warn": float(casing_warn_c),
+        "casing_stop": float(casing_stop_c),
+        "winding_warn": float(winding_warn_c),
+        "winding_stop": float(winding_stop_c),
+    }
+    if not all(math.isfinite(value) for value in values.values()):
+        raise SessionError("arm temperature thresholds must be finite")
+    for label, warn_key, stop_key, hard in (
+        ("casing", "casing_warn", "casing_stop", 85.0),
+        ("winding", "winding_warn", "winding_stop", 115.0),
+    ):
+        warn = values[warn_key]
+        stop = values[stop_key]
+        if warn <= 0.0 or warn >= stop:
+            raise SessionError(
+                f"invalid {label} temperature window: warn={warn:g} C, "
+                f"stop={stop:g} C (need 0 < warn < stop)"
+            )
+        if stop >= hard:
+            raise SessionError(
+                f"{label} temperature soft stop {stop:g} C must stay below "
+                f"failure_recovery's {hard:g} C hard stop"
+            )
+
+
 def execute(args) -> int:
     if not args.yes:
         raise SessionError(
@@ -616,7 +1218,70 @@ def execute(args) -> int:
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     _verify_preview(plan, scene, args)
     _print_plan(plan, scene)
-
+    policy_meta = _apply_policy_bundle_to_execute(args)
+    legacy_temperature = (
+        args.arm_temperature_warn is not None
+        or args.arm_temperature_stop is not None
+    )
+    if legacy_temperature:
+        legacy_warn = (
+            65.0 if args.arm_temperature_warn is None
+            else float(args.arm_temperature_warn)
+        )
+        legacy_stop = (
+            80.0 if args.arm_temperature_stop is None
+            else float(args.arm_temperature_stop)
+        )
+        validate_temperature_window(legacy_warn, legacy_stop)
+        print(
+            f"arm temperature guard (legacy single-threshold): "
+            f"warn {legacy_warn:.0f} C / stop {legacy_stop:.0f} C"
+        )
+    else:
+        validate_channel_temperature_window(
+            args.arm_casing_temperature_warn,
+            args.arm_casing_temperature_stop,
+            args.arm_winding_temperature_warn,
+            args.arm_winding_temperature_stop,
+        )
+        print(
+            "arm temperature guard (per-channel): "
+            f"casing warn {args.arm_casing_temperature_warn:.0f} / "
+            f"stop {args.arm_casing_temperature_stop:.0f} C; "
+            f"winding warn {args.arm_winding_temperature_warn:.0f} / "
+            f"stop {args.arm_winding_temperature_stop:.0f} C "
+            "(hard stops casing 85 / winding 115 C)"
+        )
+    handover_tolerance = args.handover_rest_tolerance
+    if handover_tolerance is not None:
+        if (
+            not math.isfinite(float(handover_tolerance))
+            or float(handover_tolerance) <= 0.0
+            or float(handover_tolerance) > 0.20
+        ):
+            raise SessionError(
+                "handover-rest tolerance must be in (0, 0.20] rad"
+            )
+        print(
+            "WARNING: temporary fresh-handover rest tolerance "
+            f"{float(handover_tolerance):.3f} rad for this run "
+            "(default 0.100 rad); recorded in the run log"
+        )
+    live_table_angle_tol = args.live_table_angle_tol_deg
+    if live_table_angle_tol is not None:
+        if (
+            not math.isfinite(float(live_table_angle_tol))
+            or float(live_table_angle_tol) <= 0.0
+            or float(live_table_angle_tol) > 4.0
+        ):
+            raise SessionError(
+                "live table-angle tolerance override must be in (0, 4.0] deg"
+            )
+        print(
+            "WARNING: live table-angle tolerance override for this run: "
+            f"{float(live_table_angle_tol):.2f} deg (default 2.0 deg); "
+            "table offset, bottle centre and clearance gates unchanged"
+        )
     services = _service_status()
     if services.get("ai_sport") != 0:
         raise SessionError(
@@ -625,22 +1290,96 @@ def execute(args) -> int:
         )
     print(f"services before takeover: {services}")
 
-    stack_start_attempted = False
-    stack_running = False
+    run = None
+    try:
+        preview_doc = json.loads(PREVIEW.read_text(encoding="utf-8"))
+        run = RunRecorder.create(
+            WS / "log" / "runs",
+            kind="grasp_execute",
+            metadata={
+                "plan": str(PLAN),
+                "scene": str(SCENE),
+                "plan_artifact_id": plan.get("artifact_id"),
+                "scene_artifact_id": scene.get("artifact_id"),
+                "safety_profile": DEFAULT_SAFETY_PROFILE.descriptor(),
+                "preview_sha256": _sha256(PREVIEW),
+                "policy_bundle": policy_meta,
+            },
+        )
+        run.record_artifact("plan.json", plan)
+        run.record_artifact("scene.json", scene)
+        run.record_artifact("preview.json", preview_doc)
+        run.emit("execute_authorized", services=services)
+        if policy_meta is not None:
+            run.emit("policy_bundle_loaded", **policy_meta)
+    except Exception as exc:  # noqa: BLE001 - auditing must not block a safe stop
+        print(f"WARNING: could not create run record: {exc}", file=sys.stderr)
+        run = None
+
+    def record(event: str, **fields) -> None:
+        if run is not None:
+            try:
+                run.emit(event, **fields)
+            except Exception as exc:  # noqa: BLE001
+                print(f"WARNING: run record write failed: {exc}", file=sys.stderr)
+
+    live_session_report = (
+        run.run_dir / "live_session.json" if run is not None else None
+    )
+
+    def record_live_session() -> None:
+        if live_session_report is None or not live_session_report.is_file():
+            return
+        try:
+            document = json.loads(
+                live_session_report.read_text(encoding="utf-8")
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: could not read live session report: {exc}",
+                  file=sys.stderr)
+            return
+        record(
+            "live_session_recorded",
+            path=str(live_session_report),
+            artifact_id=document.get("artifact_id"),
+            phase=document.get("phase"),
+            actions=document.get("actions", []),
+        )
+
+    motion_session = MotionSession()
     success = False
     rc = 1
+    post_close_return_outcome = None
+    post_close_cleanup = None
     try:
+        arm_health = _check_arm_health_before_start(handover_tolerance)
+        record("arm_health_prestart", healthy=True, summary=arm_health)
         if services.get("g1_arm_example") == 0:
             _switch_service("g1_arm_example", "off")
         _wait_arm_sdk(0, timeout=12.0)
-        stack_start_attempted = True
+        motion_session.start_requested()
+        stack_start_args = [
+            SCRIPT, "start", "rviz:=false", "gravity_ff:=true",
+            f"auto_release_after:={args.auto_release_after}",
+        ]
+        if handover_tolerance is not None:
+            stack_start_args.append(
+                f"handover_rest_tolerance:={float(handover_tolerance):g}"
+            )
+        if args.gravity_waist:
+            stack_start_args.append("gravity_waist:=true")
+            print(
+                "gravity waist feed-forward enabled for this run "
+                "(joints 12-14; kp/kd unchanged)"
+            )
         _run(
-            [SCRIPT, "start", "rviz:=false", "gravity_ff:=true",
-             f"auto_release_after:={args.auto_release_after}"],
+            stack_start_args,
             timeout=90.0,
         )
         _wait_arm_sdk(1, ["g1_trajectory"], timeout=15.0)
-        stack_running = True
+        motion_session.start_verified()
+        record("stack_started")
+        motion_session.begin_execution()
 
         current = _load_pose()
         from g1_moveit.trajectory import URDF_JOINT_NAMES
@@ -659,40 +1398,180 @@ def execute(args) -> int:
                 "return success"
             )
         time.sleep(1.0)
+        record("selfcheck_passed", joint=SINGLE_JOINT,
+               delta_rad=SINGLE_JOINT_DELTA)
 
+        live_command = [
+            "ros2", "run", "g1_moveit", "run_live_grasp",
+            "--scene-url", args.scene_url,
+            "--scene-max-age-s", str(args.confirm_window_s),
+            "--selfcheck-confirmed", "--yes",
+        ]
+        if legacy_temperature:
+            live_command += [
+                "--arm-temperature-warn", str(legacy_warn),
+                "--arm-temperature-stop", str(legacy_stop),
+            ]
+        else:
+            live_command += [
+                "--arm-casing-temperature-warn",
+                str(args.arm_casing_temperature_warn),
+                "--arm-casing-temperature-stop",
+                str(args.arm_casing_temperature_stop),
+                "--arm-winding-temperature-warn",
+                str(args.arm_winding_temperature_warn),
+                "--arm-winding-temperature-stop",
+                str(args.arm_winding_temperature_stop),
+            ]
+        if getattr(args, "replan_every_approach_piece", False):
+            live_command.append("--replan-every-approach-piece")
+        if getattr(args, "direct_approach", False):
+            live_command.append("--direct-approach")
+        if getattr(args, "live_target_correction", False):
+            live_command.append("--live-target-correction")
+        if live_table_angle_tol is not None:
+            live_command += [
+                "--live-table-angle-tol-deg", str(float(live_table_angle_tol))
+            ]
+        anchor_grace_s = float(
+            getattr(args, "live_scene_anchor_grace_s", 0.0) or 0.0
+        )
+        if anchor_grace_s > 0.0:
+            live_command += [
+                "--live-scene-anchor-grace-s", str(anchor_grace_s)
+            ]
+        checkpoint_tol = getattr(args, "checkpoint_tolerance", None)
+        if checkpoint_tol is not None:
+            live_command += [
+                "--checkpoint-tolerance", str(float(checkpoint_tol))
+            ]
+        live_command += _live_extra_flags(args)
+        if live_session_report is not None:
+            live_command += ["--session-report", str(live_session_report)]
         live = _run(
-            ["ros2", "run", "g1_moveit", "run_live_grasp",
-             "--scene-url", args.scene_url,
-             "--scene-max-age-s", str(args.confirm_window_s),
-             "--selfcheck-confirmed", "--yes"],
+            live_command,
             timeout=args.live_timeout,
         )
         if live.returncode != 0 or "grasp sequence complete" not in live.stdout:
             raise SessionError("live grasp did not complete")
 
+        record_live_session()
+        motion_session.succeed()
         success = True
         rc = 0
+        record("grasp_complete")
         print("EXECUTE_OK")
         if args.post_run_hold_s > 0.0:
             print(f"holding the result for {args.post_run_hold_s:.1f}s before cleanup")
             time.sleep(args.post_run_hold_s)
+        if getattr(args, "return_after_close", False):
+            print(
+                "post-close return: returning right arm to handover rest in "
+                "the same engaged stack; any held object will be carried "
+                "along the reverse path"
+            )
+            recovery = _run_failure_recovery(args)
+            post_close_return_outcome = str(
+                recovery.get("outcome") or "unknown"
+            )
+            record(
+                "post_close_return",
+                outcome=post_close_return_outcome,
+                detail=recovery,
+            )
+            print(f"post-close return outcome: {post_close_return_outcome}")
+            post_close_cleanup = post_close_return_cleanup(
+                post_close_return_outcome
+            )
+            if post_close_cleanup[0] != "stop":
+                print(
+                    "WARNING: post-close return did not confirm handover rest; "
+                    "leaving the engaged stack holding for inspection",
+                    file=sys.stderr,
+                )
     except SessionError as exc:
+        record_live_session()
+        motion_session.fail(str(exc))
         print(f"EXECUTE_FAILED: {exc}", file=sys.stderr)
+        record("execute_failed", error=str(exc))
     finally:
-        if stack_start_attempted:
-            stop_stack = success or args.stop_stack_on_failure or not stack_running
-            if stop_stack:
+        recovery = None
+        if motion_session.stack_started:
+            if (
+                not success
+                and motion_session.stack_running
+                and not args.no_auto_return
+            ):
+                recovery = _run_failure_recovery(args)
+                outcome = str(recovery.get("outcome") or "unknown")
+                record("failure_recovery", outcome=outcome, detail=recovery)
+                print(f"failure recovery outcome: {outcome}")
+                if recovery.get("power_off_required"):
+                    print(
+                        "POWER OFF NOW: failure recovery reports an unhealthy "
+                        "or unverifiable arm / failed stop. Do not restart the "
+                        "stack; power the robot off and let it cool before any "
+                        "read-only inspection.",
+                        file=sys.stderr,
+                    )
+            elif (
+                not success
+                and motion_session.stack_running
+                and args.no_auto_return
+            ):
+                print(
+                    "WARNING: --no-auto-return is set; failure recovery is "
+                    "disabled and the legacy stop decision is used.",
+                    file=sys.stderr,
+                )
+            if success and post_close_cleanup is not None:
+                action, reason = post_close_cleanup
+            else:
+                action, reason = failure_cleanup_decision(
+                    success=success,
+                    stack_started=motion_session.stack_started,
+                    stack_running=motion_session.stack_running,
+                    recovery_outcome=(recovery or {}).get("outcome"),
+                    stop_on_failure=args.stop_stack_on_failure,
+                    no_auto_return=args.no_auto_return,
+                )
+            if action == "stop":
+                print(f"stack cleanup: {reason}")
+                motion_session.request_stop()
                 try:
                     _run([SCRIPT, "stop"], timeout=60.0)
                     _wait_no_stack(20.0)
                     _wait_arm_sdk(0, timeout=10.0)
+                    motion_session.stop_complete()
                 except Exception as exc:
                     print(f"WARNING: stack cleanup problem: {exc}", file=sys.stderr)
                     if success:
                         rc = 1
-            else:
+            elif action == "verify_stopped":
+                # Recovery already stopped the stack (or confirmed it was not
+                # running).  Verify the ownership state before marking the
+                # session complete.
+                try:
+                    _wait_no_stack(10.0)
+                    _wait_arm_sdk(0, timeout=5.0)
+                    motion_session.request_stop()
+                    motion_session.stop_complete()
+                    print(f"stack cleanup: {reason}")
+                except Exception as exc:
+                    print(
+                        f"WARNING: post-recovery stack verification: {exc}",
+                        file=sys.stderr,
+                    )
+            elif action == "hold":
                 print("WARNING: execution failed; arm stack left RUNNING and "
                       "engaged at the current pose for safety.", file=sys.stderr)
+                if recovery is not None:
+                    print(
+                        "WARNING: failure recovery did not confirm handover "
+                        "rest; follow the recovery messages above before "
+                        "touching the stack.",
+                        file=sys.stderr,
+                    )
                 print("Do not stop it until the arms are safely returned or the "
                       "operator accepts the release; inspect first, then use "
                       "./scripts/run_g1_moveit.sh stop deliberately.",
@@ -713,6 +1592,11 @@ def execute(args) -> int:
         if success:
             print("stack stopped; camera helper stopped; "
                   f"video_hub_pc4 -> {args.video_after}")
+    if run is not None:
+        try:
+            run.close(status="ok" if success else "failed", return_code=rc)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: run record close failed: {exc}", file=sys.stderr)
     if rc == 0:
         _run([WS / "scripts" / "ai_preflight.sh"], timeout=60.0, check=False)
     return rc
@@ -743,6 +1627,38 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--scene-timeout", type=float, default=20.0)
     prep.add_argument("--sim-verify", action="store_true",
                       help="also run the MuJoCo staged replay before reporting")
+    prep.add_argument(
+        "--pre-grasp-height",
+        type=float,
+        default=None,
+        help="prefer this pre-grasp height in metres (e.g. 0.25) before the "
+             "standard 20 cm-first candidate order; the normal fallbacks are "
+             "still tried if it cannot be planned (default: standard order)",
+    )
+    prep.add_argument(
+        "--target-retract-x",
+        type=float,
+        default=0.0,
+        help="retract the grasp target this many metres towards the robot "
+             "(pelvis -x) so the open hand descends behind the bottle cap "
+             "(default 0; max 0.08)",
+    )
+    prep.add_argument(
+        "--pre-grasp-retract-x",
+        type=float,
+        default=None,
+        help="retract the pre-grasp this many metres towards the robot "
+             "(default: same as --target-retract-x; larger values give a "
+             "diagonal descent with more cap clearance; max 0.10)",
+    )
+    prep.add_argument(
+        "--descent-retract-x",
+        type=float,
+        default=0.0,
+        help="retract-then-forward descent (I-48): descend vertically at "
+             "grasp_x - this many metres, then move forward to the normal "
+             "grasp target and close there; default 0; max 0.08",
+    )
 
     exe = sub.add_parser("execute")
     common(exe)
@@ -755,12 +1671,157 @@ def build_parser() -> argparse.ArgumentParser:
     )
     exe.add_argument(
         "--stop-stack-on-failure", action="store_true",
-        help="old behavior: stop the arm stack after any execution failure. "
-             "By default a failure leaves the stack running and holding the "
-             "current pose so the operator can inspect/return it deliberately.",
+        help="legacy behavior: stop the arm stack immediately after an "
+             "execution failure.  The default failure path first tries to "
+             "return the right arm to handover rest and only then stops; "
+             "this flag only applies with --no-auto-return.",
+    )
+    exe.add_argument(
+        "--no-auto-return", action="store_true",
+        help="do not run the automatic failure recovery (return-to-rest / "
+             "unhealthy-arm stop); use the pre-2026-12-18 cleanup behavior",
+    )
+    exe.add_argument(
+        "--recovery-timeout", type=float, default=270.0,
+        help="wall-clock limit for the failure recovery / return-to-rest "
+             "program (default 270 s; must exceed failure_recovery's own "
+             "worst-case budget of status+health+return+stop)",
+    )
+    exe.add_argument(
+        "--return-after-close",
+        action="store_true",
+        help="after a successful close, return the right arm to handover rest "
+             "in the same engaged stack before stopping it (opt-in; any held "
+             "object is carried along the reverse path).  Default is the "
+             "historical stop-at-grasp-pose cleanup.",
     )
     exe.add_argument("--post-run-hold-s", type=float, default=2.0)
     exe.add_argument("--live-timeout", type=float, default=600.0)
+    exe.add_argument(
+        "--replan-every-approach-piece",
+        action="store_true",
+        help="legacy strict live-grasp behavior: replan from measured state "
+             "before every <=0.45 rad approach piece instead of reusing the "
+             "remaining pieces of the current plan (default reuses them only "
+             "after refreshing the live scene and checking the measured start, "
+             "guard and current-state validity; any mismatch replans).",
+    )
+    exe.add_argument(
+        "--direct-approach", action="store_true",
+        help="plan the closed-hand approach straight to q_pre instead of the "
+             "saved intermediate checkpoints; all table guards, live scene "
+             "checks, segment limits and MotionGuard stay enforced.  Reduces "
+             "the number of planning holds/hand-offs on the way to q_pre.",
+    )
+    exe.add_argument(
+        "--live-target-correction",
+        action="store_true",
+        help="allow the live runner to shift the descent target by the bounded "
+             "live-vs-plan bottle/table offset. Default is off: without it, "
+             "descent fails closed when live-vs-plan drift exceeds 12 mm / "
+             "1.25 deg. Only enable when the live RGB-D scene is trusted; "
+             "correction is capped at 20 mm xy / 30 mm z / 2 deg.",
+    )
+    exe.add_argument(
+        "--live-table-angle-tol-deg", type=float, default=None,
+        help="per-run override for the live table-normal tolerance in degrees "
+             "(default: safety profile 2.0 deg; capped at 4.0 deg). Only the "
+             "angle gate is relaxed; table-offset, bottle-centre and clearance "
+             "guards are unchanged. Logged; intended for a verified static "
+             "table with robot torso/camera flex.",
+    )
+    exe.add_argument(
+        "--live-scene-anchor-grace-s", type=float, default=None,
+        help="bounded orange-cap occlusion/outlier fallback (default 0 = "
+             "disabled). "
+             "With >0, when the cap is hidden at q_pre/descent but the table "
+             "is still measured, the live runner may use the last valid "
+             "orange_cap bottle with the current live table for up to this "
+             "many seconds (capped at 30).  Target correction, table/clearance "
+             "gates and MotionGuard stay enforced; any table drift or stale "
+             "anchor still aborts.",
+    )
+    exe.add_argument(
+        "--checkpoint-tolerance", type=float, default=None,
+        help="override the live runner's approach checkpoint tolerance in rad "
+             "(default 0.05).  Also used to accept a small controller "
+             "GOAL_TOLERANCE_VIOLATED (-5) on an approach/q_pre piece when the "
+             "measured arm is within this tolerance; descent segments are "
+             "never accepted (A-5).  Keep small (<=0.10).",
+    )
+    exe.add_argument(
+        "--policy-bundle", default=None,
+        help="optional validated PolicyBundle (YAML/JSON) whose mutable fields "
+             "fill unset execute/recovery flags; explicit CLI flags win.  The "
+             "SafetyProfile, kp/kd, limits and approval gate remain frozen; "
+             "policy bounds are enforced before any robot command.",
+    )
+    exe.add_argument(
+        "--live-scene-anchor-retries", type=int, default=None,
+        help="override live runner orange-cap anchor retries (default 2)",
+    )
+    exe.add_argument(
+        "--live-scene-anchor-retry-delay-s", type=float, default=None,
+        help="override live runner anchor retry delay (default 0.4 s)",
+    )
+    exe.add_argument(
+        "--open-settle-s", type=float, default=None,
+        help="override post-open camera settle time (default 0.5 s)",
+    )
+    exe.add_argument(
+        "--return-attempts", type=int, default=None,
+        help="override failure_recovery same-stack return attempts (default 2)",
+    )
+    exe.add_argument(
+        "--return-retry-delay", type=float, default=None,
+        help="override failure_recovery return retry delay (default 0.5 s)",
+    )
+    exe.add_argument(
+        "--arm-temperature-warn", type=float, default=None,
+        help="legacy single-threshold mode: warning level in C (with "
+             "--arm-temperature-stop; default 65 C when that mode is used). "
+             "If omitted, the per-channel casing/winding defaults below apply.",
+    )
+    exe.add_argument(
+        "--arm-temperature-stop", type=float, default=None,
+        help="legacy single-threshold mode: soft stop in C (default 80 C when "
+             "that mode is used; capped at 80 C by execute).",
+    )
+    exe.add_argument(
+        "--arm-casing-temperature-warn", type=float, default=70.0,
+        help="per-channel mode: warn when casing (temperature[0]) >= this "
+             "value in C (default 70 C)",
+    )
+    exe.add_argument(
+        "--arm-casing-temperature-stop", type=float, default=78.0,
+        help="per-channel mode: soft stop when casing >= this value in C "
+             "(default 78 C; must stay below failure_recovery's 85 C hard stop)",
+    )
+    exe.add_argument(
+        "--arm-winding-temperature-warn", type=float, default=85.0,
+        help="per-channel mode: warn when winding (temperature[1]) >= this "
+             "value in C (default 85 C)",
+    )
+    exe.add_argument(
+        "--arm-winding-temperature-stop", type=float, default=95.0,
+        help="per-channel mode: soft stop when winding >= this value in C "
+             "(default 95 C; must stay below failure_recovery's 115 C hard stop)",
+    )
+    exe.add_argument(
+        "--handover-rest-tolerance", type=float, default=None,
+        help="temporary fresh /arm_sdk handover rest tolerance for this run "
+             "(default: stack safety profile 0.100 rad; only intended for a "
+             "small known non-rest joint, e.g. left_wrist_roll, and capped at "
+             "0.200 rad). The value is passed to run_g1_moveit.sh start and "
+             "recorded in the run log.",
+    )
+    exe.add_argument(
+        "--gravity-waist", action="store_true",
+        help="also feed the model gravity torque at the waist joints 12-14 "
+             "(same kp/kd, no gain change). Reduces torso/waist sag under "
+             "arm load, which otherwise shows up as live table-angle drift. "
+             "Passed to run_g1_moveit.sh start as gravity_waist:=true.",
+    )
 
     clean = sub.add_parser("cleanup")
     common(clean)

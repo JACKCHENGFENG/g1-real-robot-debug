@@ -36,6 +36,7 @@ IN_SOURCE_TREE = SRC.name == "src"  # "share" once installed by colcon
 if IN_SOURCE_TREE:
     sys.path.insert(0, str(SRC))
 from g1_moveit import model  # noqa: E402  (needs the path above)
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY  # noqa: E402
 
 
 def _workspace_root() -> Path:
@@ -75,14 +76,19 @@ LAUNCH_ARGS = (
     ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
-    ("max_velocity", "0.5", "per-joint slew limit for the arm executor, rad/s"),
-    ("weight_rate", "0.5", "arm_sdk hand-over ramp, 1/s"),
+    ("max_velocity", str(_SAFETY.command_velocity_rad_s),
+     "per-joint slew limit for the arm executor, rad/s"),
+    ("weight_rate", str(_SAFETY.weight_rate_per_s),
+     "arm_sdk hand-over ramp, 1/s"),
     ("auto_release_after", "5.0", "release the arms after N s without a goal (0 disables)"),
-    ("max_excursion", "0.6", "max rad any joint may travel from its current pose"),
-    ("max_plan_velocity", "0.6", "max implied rad/s in an accepted trajectory"),
-    ("handover_rest_tolerance", "0.10",
+    ("max_excursion", str(_SAFETY.max_excursion_rad),
+     "max rad any joint may travel from its current pose"),
+    ("max_plan_velocity", str(_SAFETY.max_plan_velocity_rad_s),
+     "max implied rad/s in an accepted trajectory"),
+    ("handover_rest_tolerance", str(_SAFETY.handover_rest_tolerance_rad),
      "max rad arm-sdk joint may differ from rest before a fresh handover is refused"),
     ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
+    ("gravity_waist", "false", "with gravity_ff, also feed gravity torque at waist joints 12-14"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
 )
 
@@ -158,6 +164,8 @@ def _launch_setup(context: LaunchContext) -> list:
     ]
     if arg["gravity_ff"].lower() == "true":
         trajectory_cmd += ["--gravity-ff", "--gravity-scale", arg["gravity_scale"]]
+        if arg["gravity_waist"].lower() == "true":
+            trajectory_cmd += ["--gravity-waist"]
     trajectory_executor = ExecuteProcess(
         cmd=trajectory_cmd
         + [

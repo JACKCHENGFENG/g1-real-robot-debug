@@ -27,6 +27,7 @@ Operating rules:
 5. If the user asks for motion, explain that motion is disabled and state the evidence and blockers that would be required.
 6. Be explicit about blockers: preflight exit_code != 0, stale observations, plan start-state deviation beyond tolerance, missing data.
 7. Answer in the user's language. Be concise and factual. When a tool fails, say so rather than guessing.
+8. Offline RSI tools read episodes, incidents, scorecards and policies, and suggest_policy_patch may compute a bounded candidate in memory. They never write files, apply a policy, approve anything or move the robot; a scorecard or proposal is not an approval. Do not claim a proposal was applied or promoted.
 """
 
 
@@ -231,7 +232,7 @@ class AgentRuntime:
             return payload, False
 
         spec = tool.spec
-        decision = self.safety_gate.check(spec)
+        decision = self.safety_gate.check_call(spec, call.arguments, self.context)
         audit.record(
             "tool_call",
             tool=call.name,

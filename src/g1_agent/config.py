@@ -115,6 +115,11 @@ class AgentConfig:
     max_steps: int = 8
     max_tool_output_chars: int = 16000
     world_stale_after_s: float = 300.0
+    world_source: str = "fixture"
+    live_scene_url: str | None = None
+    live_ros_timeout_s: float = 2.0
+    live_scene_timeout_s: float = 5.0
+    live_scene_frames: int = 2
     plan_start_tolerance_rad: float = 0.05
     motion_allowlist: tuple[str, ...] = ()
     approved_tools: tuple[str, ...] = ()
@@ -170,6 +175,26 @@ class AgentConfig:
         fixtures_dir = _resolve(
             ws, world.get("fixtures_dir", "tools/fixtures"), "world.fixtures_dir"
         )
+        world_source = str(world.get("source", "fixture")).strip()
+        if world_source not in ("fixture", "live"):
+            raise ValueError(
+                "world.source must be 'fixture' or 'live', "
+                f"got {world_source!r}"
+            )
+        live = _mapping(world, "live")
+        raw_scene_url = live.get("scene_url")
+        live_scene_url: str | None = None
+        if raw_scene_url is not None:
+            if not isinstance(raw_scene_url, str) or not raw_scene_url.strip():
+                raise ValueError(
+                    "world.live.scene_url must be a non-empty string or null"
+                )
+            live_scene_url = raw_scene_url.strip()
+        live_scene_frames = _positive_int(
+            live.get("scene_frames", 2), "world.live.scene_frames"
+        )
+        if live_scene_frames > 5:
+            raise ValueError("world.live.scene_frames must be between 1 and 5")
         log_dir = _resolve(
             ws, agent.get("log_dir", "log/g1_agent"), "agent.log_dir"
         )
@@ -192,6 +217,17 @@ class AgentConfig:
             world_stale_after_s=_positive_float(
                 world.get("stale_after_s", 300), "world.stale_after_s"
             ),
+            world_source=world_source,
+            live_scene_url=live_scene_url,
+            live_ros_timeout_s=_positive_float(
+                live.get("ros_timeout_s", 2.0),
+                "world.live.ros_timeout_s",
+            ),
+            live_scene_timeout_s=_positive_float(
+                live.get("scene_timeout_s", 5.0),
+                "world.live.scene_timeout_s",
+            ),
+            live_scene_frames=live_scene_frames,
             plan_start_tolerance_rad=_positive_float(
                 world.get("plan_start_tolerance_rad", 0.05),
                 "world.plan_start_tolerance_rad",

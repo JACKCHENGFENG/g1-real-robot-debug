@@ -121,6 +121,7 @@ def test_preflight_tool_runs_the_fixed_script(tmp_path):
 
 def _write_plan(fixtures: Path, positions: list[float] | None = None) -> Path:
     fixtures.mkdir(parents=True, exist_ok=True)
+    zero_q = [0.0] * len(ALL_JOINT_NAMES)
     plan = {
         "created_at": "2026-12-15T20:26:01+09:00",
         "method": "test plan",
@@ -133,9 +134,19 @@ def _write_plan(fixtures: Path, positions: list[float] | None = None) -> Path:
                 "name": "approach",
                 "kind": "joint_space",
                 "hand": "closed",
-                "points": [{"q": []}],
+                "points": [
+                    {"t": 0.0, "q": list(zero_q)},
+                    {"t": 1.0, "q": list(zero_q)},
+                ],
                 "segments": [
-                    {"name": "approach_1", "duration_s": 1.0, "points": [{}, {}]}
+                    {
+                        "name": "approach_1",
+                        "duration_s": 1.0,
+                        "points": [
+                            {"t": 0.0, "q": list(zero_q)},
+                            {"t": 1.0, "q": list(zero_q)},
+                        ],
+                    }
                 ],
                 "validation": {"max_excursion_rad": 0.4},
             }

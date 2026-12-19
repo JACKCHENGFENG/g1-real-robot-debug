@@ -1,0 +1,109 @@
+{
+ "schema_version": 1,
+ "scenario_id": "G08_recovery_retry_policy",
+ "kind": "recovery_retry",
+ "source": "I-45 / 20261219T080459Z-grasp_execute-743199-ab7399 (2026-12-19 17:04-17:07)",
+ "description": "I-45: first quick retrace failed with -5, arm healthy/non-rest; retry once in the same stack succeeds. Timeout is not auto-retried; two failures leave left_engaged with explicit attempt count.",
+ "input": {
+  "cases": [
+   {
+    "name": "retry_succeeds",
+    "health": [
+     "non_rest",
+     "non_rest",
+     "rest"
+    ],
+    "returns": [
+     {
+      "returncode": 1,
+      "duration_s": 19.5,
+      "stderr": "retrace_descend_open_1_1: action failed"
+     },
+     {
+      "returncode": 0,
+      "duration_s": 30.9,
+      "stdout": "returned on retry"
+     }
+    ],
+    "expect": {
+     "status": "arm_at_rest",
+     "attempts": 2,
+     "calls": [
+      "status",
+      "health",
+      "return",
+      "health",
+      "return",
+      "health"
+     ],
+     "warnings_contains": [
+      "return succeeded on attempt 2"
+     ]
+    }
+   },
+   {
+    "name": "timeout_no_retry",
+    "health": [
+     "non_rest",
+     "non_rest"
+    ],
+    "returns": [
+     {
+      "returncode": null,
+      "timed_out": true,
+      "error": "timeout after 150s",
+      "duration_s": 150.0
+     }
+    ],
+    "expect": {
+     "status": "left_engaged",
+     "attempts": 1,
+     "calls": [
+      "status",
+      "health",
+      "return",
+      "health"
+     ],
+     "warnings_contains": [
+      "not auto-retrying"
+     ]
+    }
+   },
+   {
+    "name": "retry_still_non_rest",
+    "health": [
+     "non_rest",
+     "non_rest",
+     "non_rest"
+    ],
+    "returns": [
+     {
+      "returncode": 1,
+      "duration_s": 19.5,
+      "stderr": "retrace failed"
+     },
+     {
+      "returncode": 1,
+      "duration_s": 5.0,
+      "stderr": "retry failed"
+     }
+    ],
+    "expect": {
+     "status": "left_engaged",
+     "attempts": 2,
+     "calls": [
+      "status",
+      "health",
+      "return",
+      "health",
+      "return",
+      "health"
+     ],
+     "warnings_contains": [
+      "return failed after 2 attempt(s)"
+     ]
+    }
+   }
+  ]
+ }
+}

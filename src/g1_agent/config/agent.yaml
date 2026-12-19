@@ -6,9 +6,18 @@ agent:
   log_dir: log/g1_agent
 
 world:
+  source: fixture
   fixtures_dir: tools/fixtures
   stale_after_s: 300
   plan_start_tolerance_rad: 0.05
+  live:
+    # Used only when source: live.  The scene service is the same read-only
+    # camera helper the grasp workflow uses; null falls back to the fixture
+    # scene while pose/hands are still sampled read-only from ROS.
+    scene_url: null
+    ros_timeout_s: 2.0
+    scene_timeout_s: 5.0
+    scene_frames: 2
 
 safety:
   mode: read_only

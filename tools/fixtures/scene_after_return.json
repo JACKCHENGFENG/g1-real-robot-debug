@@ -1,0 +1,54 @@
+{
+ "measured_at": "2026-12-17T21:03:42+09:00",
+ "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-17T20:03:42+08:00",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-17T21:03:42+09:00 from /lowstate (read-only), waist joints [0.0027, 0.0025, -0.0192]",
+ "frame": "pelvis (x forward, y left, z up)",
+ "table": {
+  "plane_normal": [
+   -0.07099370676557153,
+   -0.005471434840897904,
+   0.9974617571618802
+  ],
+  "plane_offset": -0.05822105441718326,
+  "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
+  "z_at_origin": -0.058369209645532744,
+  "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
+  "x_min": 0.34047779574113235,
+  "x_max": 0.7272075419531967,
+  "y_min": -0.3346935110337069,
+  "y_max": 0.3791457729575524
+ },
+ "bottle": {
+  "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
+  "axis_base_xy": [
+   0.3770423711075435,
+   -0.0743674696838174
+  ],
+  "axis_point": [
+   0.3770423711075435,
+   -0.0743674696838174,
+   0.043058609344693605
+  ],
+  "body_radius_m": 0.0332,
+  "body_top_h_m": 0.115,
+  "shoulder_top_h_m": 0.135,
+  "neck_radius_m": 0.0145,
+  "cap_top_h_m": 0.1804429105870444,
+  "top_z_m": 0.14870837676265125,
+  "mass_kg": null,
+  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 180.4 mm; transparent PET body free-fit diagnostic centre [0.3642174349404817, -0.06899269900484141]; heights are above the table plane",
+  "axis_source": "orange_cap",
+  "axis_base_xy_body": [
+   0.3745928297785306,
+   -0.07402582323256063
+  ],
+  "axis_base_xy_free": [
+   0.3642174349404817,
+   -0.06899269900484141
+  ],
+  "axis_direction": "along the table normal"
+ },
+ "reach": {
+  "note": "computed by tools/grasp_session.py after the measurement"
+ }
+}

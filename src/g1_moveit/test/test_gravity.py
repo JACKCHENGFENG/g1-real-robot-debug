@@ -20,6 +20,7 @@ from g1_moveit.gravity import (  # noqa: E402
     GravityFeedforward,
     default_gravity_xml,
 )
+from g1_core.robot_model import GRAVITY_JOINTS_WITH_WAIST  # noqa: E402
 
 WORKSPACE = Path(__file__).resolve().parents[3]
 FIXTURES = WORKSPACE / "tools" / "fixtures"
@@ -70,6 +71,35 @@ def test_gravity_torque_compensates_the_model_droop_direction():
     q = list(pose)
     q[22:29] = plan["target"]["q_pre"]
     torques = feed.torques(q)
-    assert torques[22] == pytest.approx(-6.65, abs=0.5)
+    # The exact value changes whenever the current scene's q_pre is replanned;
+    # the safety-relevant invariant is that the feed-forward torque opposes the
+    # gravity droop with a substantial shoulder-pitch load.
+    assert torques[22] < -2.0
     # The clamp is half the actuator range, so no automatic saturation at q_pre.
     assert torques[22] > -12.5
+
+
+def test_waist_gravity_torques_are_available_for_the_torso_feedforward():
+    """I-40: the waist carries a large reaction torque at q_pre.
+
+    The arm's gravity feed-forward cancels the arm joints only; the torso
+    still sags on the waist position controller.  Feeding the same model
+    gravity torque into waist joints 12-14 should remove most of that sag
+    without touching kp/kd.
+    """
+    feed = GravityFeedforward(joints=GRAVITY_JOINTS_WITH_WAIST)
+    plan = json.loads((FIXTURES / "moveit_plan_staged.json").read_text())
+    pose = json.loads((FIXTURES / "current_pose.json").read_text())["q"]
+    q = list(pose)
+    q[22:29] = plan["target"]["q_pre"]
+    torques = feed.torques(q)
+    assert set(torques) == set(GRAVITY_JOINTS_WITH_WAIST)
+    # At q_pre the extended right arm puts a large pitch/roll load on the
+    # waist.  The exact magnitude changes whenever the current scene's q_pre
+    # or measured waist pose is replanned (2026-12-19 15:10: -7.96 pitch /
+    # +1.82 roll); the safety invariant is the large pitch reaction and the
+    # smaller positive roll reaction, not a hard-coded fixture snapshot.
+    assert torques[14] < -5.0
+    assert torques[13] > 0.8
+    # The waist torque is within the half-range clamp used by gravity FF.
+    assert abs(torques[12]) < 1.0

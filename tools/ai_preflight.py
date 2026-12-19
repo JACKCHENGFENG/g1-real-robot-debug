@@ -34,7 +34,13 @@ WS = Path(__file__).resolve().parent.parent
 FIXTURES = WS / "tools" / "fixtures"
 if str(WS / "tools") not in sys.path:
     sys.path.insert(0, str(WS / "tools"))
-HAND_NAMES = ("thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1")
+if str(WS / "src") not in sys.path:
+    sys.path.insert(0, str(WS / "src"))
+from g1_core.artifacts import ArtifactError, validate_plan_document  # noqa: E402
+from g1_core.robot_model import FINGER_NAMES as HAND_NAMES  # noqa: E402
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE  # noqa: E402
+from g1_moveit import arm_health as arm_health_mod  # noqa: E402
+
 HAND_JOINT_NAMES = {
     side: tuple(f"{side}_hand_{f}_joint" for f in HAND_NAMES)
     for side in ("left", "right")
@@ -60,10 +66,14 @@ def _read_live(timeout: float):
 
     rclpy.init()
     node = Node("g1_ai_preflight")
-    data = {"body": None, "hands": {}}
+    data = {"body": None, "hands": {}, "arm_health": None}
 
     def on_lowstate(msg):
         data["body"] = [float(m.q) for m in msg.motor_state[:29]]
+        try:
+            data["arm_health"] = arm_health_mod.from_lowstate(msg)
+        except Exception as exc:  # noqa: BLE001 - preflight reports, never crashes
+            data["arm_health_error"] = str(exc)
 
     def make_hand_cb(side):
         def cb(msg):
@@ -170,6 +180,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     domain = os.environ.get("ROS_DOMAIN_ID", "0")
     print(f"ROS_DOMAIN_ID={domain} (preflight assumes the robot domain 0)")
+    print(
+        "safety profile: "
+        f"{DEFAULT_SAFETY_PROFILE.name} "
+        f"sha256={DEFAULT_SAFETY_PROFILE.sha256()[:16]}"
+    )
 
     blockers: list[str] = []
     warnings: list[str] = []
@@ -202,6 +217,50 @@ def main(argv=None) -> int:
         print("live body: MISSING")
     else:
         print(f"live body: {len(live['body'])} joints")
+        sample = live.get("arm_health")
+        if sample is None:
+            blockers.append(
+                "no arm health data parsed from /lowstate: "
+                f"{live.get('arm_health_error', 'unknown error')}"
+            )
+        else:
+            arm_status = arm_health_mod.arm_health_status(sample)
+            for side in ("left", "right"):
+                side_health = getattr(arm_status, side)
+                if side_health is None:
+                    continue
+                modes = sorted({motor.mode for motor in side_health.motors})
+                motorstates = sorted(
+                    {motor.motorstate for motor in side_health.motors}
+                )
+                print(
+                    f"arm health {side}: healthy={side_health.healthy} "
+                    f"max_temp={side_health.max_temperature_c:.0f} C "
+                    f"modes={modes} motorstates={motorstates} "
+                    f"rest_dev={side_health.rest_deviation_rad * 1000:.1f} mrad "
+                    f"at_rest={side_health.at_rest}"
+                )
+            for fault in arm_status.faults:
+                blockers.append(f"arm health: {fault.message}")
+            for warning in arm_status.warnings:
+                warnings.append(f"arm temperature: {warning}")
+            rest_dev = arm_status.right_rest_deviation_rad
+            if rest_dev is not None and rest_dev > arm_health_mod.DEFAULT_REST_TOLERANCE_RAD:
+                detail = (
+                    f"right arm is {rest_dev * 1000:.0f} mrad from handover rest "
+                    f"({arm_status.right_rest_deviation_joint})"
+                )
+                if stack_running:
+                    warnings.append(
+                        detail + "; keep the engaged stack holding and monitor "
+                        "temperature/mode (hard rules 12/13)"
+                    )
+                else:
+                    blockers.append(
+                        detail + " while no arm stack is running; do not start a "
+                        "fresh stack from this non-rest pose (I-26 pattern). "
+                        "Inspect the arm and recover to rest first."
+                    )
     print(f"live hands: {sorted(live['hands']) or 'missing'}")
     if len(live["hands"]) != 2:
         warnings.append("could not read both hand states")
@@ -223,7 +282,7 @@ def main(argv=None) -> int:
             blockers.append(joint)
         else:
             print(f"current_pose.json deviation: {deviation * 1000:.1f} mrad ({joint})")
-            if deviation > 0.02:
+            if deviation > DEFAULT_SAFETY_PROFILE.preflight_pose_tolerance_rad:
                 warnings.append(
                     "current_pose.json is stale; refresh with tools/save_pose.py before planning"
                 )
@@ -233,13 +292,32 @@ def main(argv=None) -> int:
             delta = max(abs(float(a) - float(b))
                         for a, b in zip(live["hands"][side], saved_hands[side]))
             print(f"current_hands.json {side} deviation: {delta * 1000:.1f} mrad")
-            if delta > 0.02:
+            if delta > DEFAULT_SAFETY_PROFILE.preflight_pose_tolerance_rad:
                 warnings.append(
                     "current_hands.json is stale; refresh with tools/save_hand_state.py"
                 )
 
         if args.plan.is_file():
             plan = json.loads(args.plan.read_text())
+            try:
+                plan_summary = validate_plan_document(plan)
+            except ArtifactError as exc:
+                blockers.append(f"{args.plan} failed artifact validation: {exc}")
+                plan_summary = None
+            if plan_summary is not None:
+                print(
+                    f"plan artifact: kind={plan_summary.get('kind')} "
+                    f"schema={plan_summary.get('schema_version')} "
+                    f"id={(plan_summary.get('artifact_id') or 'legacy')[:16]}"
+                )
+                if not plan_summary.get("has_artifact_id"):
+                    warnings.append(
+                        f"{args.plan} predates artifact ids; regenerate before executing"
+                    )
+                elif not plan_summary.get("has_safety_profile"):
+                    warnings.append(
+                        f"{args.plan} has no safety_profile; regenerate before executing"
+                    )
             start = plan.get("start_state") or {}
             names = list(start.get("joint_names", []))
             positions = list(start.get("positions", []))

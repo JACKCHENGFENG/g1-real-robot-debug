@@ -1,0 +1,150 @@
+{
+ "phase": "succeeded",
+ "stack_started": false,
+ "stack_running": true,
+ "attached": true,
+ "success": true,
+ "failed_reason": null,
+ "active_action": null,
+ "actions": [
+  {
+   "sequence": 1,
+   "kind": "arm",
+   "label": "approach checkpoint 1/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105218.132097822,
+   "finished_at": 105221.766271663
+  },
+  {
+   "sequence": 2,
+   "kind": "arm",
+   "label": "approach checkpoint 1/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105222.79912935,
+   "finished_at": 105223.635612836
+  },
+  {
+   "sequence": 3,
+   "kind": "arm",
+   "label": "approach checkpoint 2/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105226.857191627,
+   "finished_at": 105230.528637952
+  },
+  {
+   "sequence": 4,
+   "kind": "arm",
+   "label": "approach checkpoint 3/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105240.427588216,
+   "finished_at": 105244.072108404
+  },
+  {
+   "sequence": 5,
+   "kind": "arm",
+   "label": "approach checkpoint 3/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105245.104220206,
+   "finished_at": 105249.897884255
+  },
+  {
+   "sequence": 6,
+   "kind": "arm",
+   "label": "approach checkpoint 3/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105250.989012245,
+   "finished_at": 105252.236658085
+  },
+  {
+   "sequence": 7,
+   "kind": "arm",
+   "label": "approach checkpoint 4/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105255.36491617,
+   "finished_at": 105259.060602151
+  },
+  {
+   "sequence": 8,
+   "kind": "arm",
+   "label": "approach checkpoint 4/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105260.056516863,
+   "finished_at": 105261.066650465
+  },
+  {
+   "sequence": 9,
+   "kind": "arm",
+   "label": "approach checkpoint 5/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105263.749783201,
+   "finished_at": 105267.469337662
+  },
+  {
+   "sequence": 10,
+   "kind": "arm",
+   "label": "approach checkpoint 5/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105268.493612337,
+   "finished_at": 105269.488252534
+  },
+  {
+   "sequence": 11,
+   "kind": "arm",
+   "label": "q_pre",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105272.243847994,
+   "finished_at": 105274.442294331
+  },
+  {
+   "sequence": 12,
+   "kind": "hand",
+   "label": "right hand open",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105274.457010893,
+   "finished_at": 105276.437043009
+  },
+  {
+   "sequence": 13,
+   "kind": "arm",
+   "label": "descent",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105277.971629654,
+   "finished_at": 105281.666715495
+  },
+  {
+   "sequence": 14,
+   "kind": "arm",
+   "label": "descent",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105282.667762433,
+   "finished_at": 105285.063778684
+  },
+  {
+   "sequence": 15,
+   "kind": "hand",
+   "label": "right hand close",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 105285.063900866,
+   "finished_at": 105288.159482011
+  }
+ ],
+ "schema_version": 1,
+ "kind": "motion_session",
+ "producer": "g1_moveit.live_grasp",
+ "artifact_id": "e1a4a32389daf03fb0839105f0e85d178b53ff0c92d07caf69bf3ae2170b2d62"
+}

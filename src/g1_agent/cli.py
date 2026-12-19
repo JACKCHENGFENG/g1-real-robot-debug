@@ -1,10 +1,12 @@
 """Command line entry point for the G1 robot-agent layer.
 
-These commands are read-only in this package version:
+These commands are read-only in this package version, except ``approve``
+which only writes a human-issued approval token (it never talks to the robot):
 
     g1_agent tools
     g1_agent health
     g1_agent inspect-plan
+    g1_agent approve --plan plan.json --tool run_plan --arguments '{}'
     g1_agent ask "检查机器人现在能不能规划抓取"
 
 ``ask`` calls an OpenAI-compatible model over the environment variables named
@@ -20,6 +22,13 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+
+from g1_core.approval import ApprovalError, ApprovalToken
+from g1_core.artifacts import (
+    ArtifactError,
+    validate_plan_document,
+    write_json_atomic,
+)
 
 from . import __version__
 from .app import build_registry, build_runtime, build_tool_context
@@ -37,6 +46,16 @@ def _positive_int(value: str) -> int:
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be an integer") from exc
     if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return number
+
+
+def _positive_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number") from exc
+    if not 0.0 < number < 1e9:
         raise argparse.ArgumentTypeError("must be greater than zero")
     return number
 
@@ -174,6 +193,72 @@ def _ask(args, config: AgentConfig) -> int:
     return 0
 
 
+def _resolve_plan_path(config: AgentConfig, value: str) -> Path:
+    path = Path(value).expanduser()
+    if path.is_absolute():
+        return path
+    candidates = (
+        config.workspace / path,
+        config.fixtures_dir / path,
+        Path.cwd() / path,
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
+
+
+def _approve(args, config: AgentConfig) -> int:
+    path = _resolve_plan_path(config, args.plan)
+    try:
+        plan = json.loads(path.read_text(encoding="utf-8"))
+        validate_plan_document(plan)
+    except (OSError, ValueError, ArtifactError) as exc:
+        print(f"plan error: {exc}", file=sys.stderr)
+        return 1
+    artifact_id = plan.get("artifact_id")
+    if not isinstance(artifact_id, str) or not artifact_id:
+        print(
+            "plan has no artifact_id; regenerate it with the current planner "
+            "before approving a motion",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        arguments = json.loads(args.arguments)
+    except json.JSONDecodeError as exc:
+        print(f"--arguments is not valid JSON: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(arguments, dict):
+        print("--arguments must be a JSON object", file=sys.stderr)
+        return 2
+    try:
+        token = ApprovalToken.issue(
+            tool=args.tool,
+            arguments=arguments,
+            artifact_id=artifact_id,
+            ttl_s=args.ttl,
+        )
+    except ApprovalError as exc:
+        print(f"approval error: {exc}", file=sys.stderr)
+        return 2
+    payload = token.to_dict()
+    if args.out:
+        try:
+            write_json_atomic(args.out, payload)
+        except (OSError, ArtifactError) as exc:
+            print(f"cannot write approval token: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"approval token written: {args.out} "
+            f"(tool={token.tool}, artifact={token.artifact_id[:12]}..., "
+            f"expires={token.expires_at.isoformat()})"
+        )
+    else:
+        _json(payload)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="g1_agent", description=__doc__,
@@ -208,6 +293,28 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("task")
     ask_parser.add_argument("--max-steps", type=_positive_int, default=None)
     ask_parser.add_argument("--json", action="store_true")
+
+    approve_parser = subparsers.add_parser(
+        "approve",
+        help="issue a human approval token bound to one plan and argument set",
+    )
+    approve_parser.add_argument(
+        "--plan", required=True,
+        help="saved plan path (absolute, or relative to the workspace/fixtures)",
+    )
+    approve_parser.add_argument("--tool", required=True, help="exact tool name")
+    approve_parser.add_argument(
+        "--arguments", default="{}",
+        help="JSON object of exact tool arguments (default: {})",
+    )
+    approve_parser.add_argument(
+        "--ttl", type=_positive_float, default=300.0,
+        help="validity in seconds (default: 300)",
+    )
+    approve_parser.add_argument(
+        "--out", type=Path, default=None,
+        help="write token JSON here instead of stdout",
+    )
     return parser
 
 
@@ -219,8 +326,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"config error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
+    if args.command == "approve":
+        return _approve(args, config)
+
     registry = build_registry(config)
-    context = build_tool_context(config)
+    try:
+        context = build_tool_context(config)
+    except Exception as exc:  # noqa: BLE001 -- fail closed on a bad approval file
+        print(f"agent context error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
     if args.command == "tools":
         return _print_tools(registry, args.json)
     if args.command == "health":

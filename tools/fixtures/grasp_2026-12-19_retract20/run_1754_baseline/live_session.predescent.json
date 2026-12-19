@@ -1,0 +1,188 @@
+{
+ "captured_at": 1797670583.59506,
+ "arm_q": [
+  -1.064798355102539,
+  -0.5619275569915771,
+  1.0435503721237183,
+  0.3149574100971222,
+  1.5974851846694946,
+  0.3520486056804657,
+  -0.879270613193512
+ ],
+ "q_pre": [
+  -1.5476786194962995,
+  -0.6485092505563197,
+  0.8786362641390546,
+  0.4505178855885915,
+  1.97222205,
+  0.7677113930151284,
+  -1.0513957251199517
+ ],
+ "q_g": [
+  -0.919598884102152,
+  -0.3486687083534599,
+  1.1872338342964766,
+  0.7149780198325718,
+  1.430247109516243,
+  0.06570450512789829,
+  -0.6130957790363462
+ ],
+ "waist_q": [
+  0.002022176282480359,
+  0.0016407609218731523,
+  -0.0286504365503788
+ ],
+ "plan_waist_q": [
+  0.001379365217871964,
+  0.0019218225497752428,
+  -0.02872430719435215
+ ],
+ "last_planning_guard_m": 0.01,
+ "live_scene": {
+  "measured_at": "2026-12-19T17:51:11+09:00",
+  "table": {
+   "plane_normal": [
+    -0.1016271515318469,
+    -0.001189117847538057,
+    0.994821847402975
+   ],
+   "plane_offset": -0.06236637339839295,
+   "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
+   "z_at_origin": -0.06487643457210358,
+   "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
+   "x_min": 0.33212314500887113,
+   "x_max": 0.7148534334883558,
+   "y_min": -0.36737120854444616,
+   "y_max": 0.3546704870050432
+  },
+  "bottle": {
+   "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
+   "axis_base_xy": [
+    0.41199553778264425,
+    -0.00879482412507935
+   ],
+   "axis_point": [
+    0.4169884540735831,
+    -0.011380764489066874,
+    0.03675981652938464
+   ],
+   "body_radius_m": 0.0332,
+   "body_top_h_m": 0.115,
+   "shoulder_top_h_m": 0.135,
+   "neck_radius_m": 0.0145,
+   "cap_top_h_m": 0.1790055936238913,
+   "top_z_m": 0.140678854924899,
+   "mass_kg": null,
+   "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 179.0 mm; transparent PET body free-fit diagnostic centre [0.4105829902521118, -0.012755965254770546]; heights are above the table plane",
+   "axis_source": "orange_cap",
+   "axis_base_xy_body": [
+    0.4118707891358848,
+    -0.013680624605097261
+   ],
+   "axis_base_xy_free": [
+    0.4105829902521118,
+    -0.012755965254770546
+   ],
+   "axis_direction": "along the table normal"
+  },
+  "planning_scene_objects": [
+   "bottle",
+   "table"
+  ]
+ },
+ "live_raw": {
+  "ok": true,
+  "measured_at": "2026-12-19T16:56:23+08:00",
+  "waist": [
+   0.002049,
+   0.001648,
+   -0.028655
+  ],
+  "frames": 5,
+  "points": 9158,
+  "table": {
+   "plane_normal": [
+    -0.1016271515318469,
+    -0.001189117847538057,
+    0.994821847402975
+   ],
+   "plane_offset": -0.06236637339839295,
+   "z_at_origin": -0.06269099694704439,
+   "x_min": 0.3270122721080473,
+   "x_max": 0.7154859843011004,
+   "y_min": -0.3611739931767941,
+   "y_max": 0.35450209543567224
+  },
+  "bottle": {
+   "axis_base_xy": [
+    0.41199553778264425,
+    -0.00879482412507935
+   ],
+   "axis_base_xy_free": [
+    0.3997286096113645,
+    -0.00979034045276778
+   ],
+   "axis_base_xy_body": [
+    0.40451992953040555,
+    -0.013147719277570639
+   ],
+   "axis_source": "orange_cap",
+   "body_radius_m": 0.0332,
+   "cap_top_h_m": 0.1796052349286102,
+   "top_z_m": 0.15693543752925682,
+   "radius_m": 0.028536883786307615
+  },
+  "service": "g1-live-scene",
+  "protocol_version": 2,
+  "service_version": "2",
+  "service_started_at": "2026-12-19T16:50:00+08:00",
+  "code": {
+   "live_scene_server.py": "eda8d422f7c2a7c59c88004d54195eb56bbd14b28c6dd2d1913c92a62a549abf",
+   "measure_scene.py": "48b2c1133fb507108977bc418784a3210e508976bdf7424d03a9cd7eae7da583"
+  }
+ },
+ "live_metrics": {
+  "table_angle_deg": 2.215650638971046,
+  "table_offset_mm": 2.374057928153185,
+  "bottle_xy_mm": 5.622837420237439
+ },
+ "arm_health": "right max 70 C / left max 45 C; right rest deviation 1703.7 mrad; limit casing stop 78 C / winding stop 95 C (warn 70/85 C) / hold 60 s",
+ "descent_target": {
+  "plan_position": [
+   0.4105879501118418,
+   -0.05733808272921235,
+   0.06155018225084507
+  ],
+  "position": [
+   0.40559503382090295,
+   -0.054752142365224826,
+   0.07917672662057151
+  ],
+  "orientation": [
+   0.0,
+   0.8660254037844387,
+   0.0,
+   0.5
+  ],
+  "correction": {
+   "position": [
+    0.40559503382090295,
+    -0.054752142365224826,
+    0.07917672662057151
+   ],
+   "delta_xy_m": [
+    -0.0049929162909388425,
+    0.0025859403639875225
+   ],
+   "delta_z_m": 0.017626544369726445,
+   "xy_correction_m": 0.005622837420237438,
+   "table_angle_deg": 2.215650638971046,
+   "table_height_delta_m": 0.017626544369726452,
+   "target_height_above_table_m": 0.09979036572146043
+  }
+ },
+ "schema_version": 1,
+ "kind": "live_diagnostics",
+ "producer": "g1_moveit.live_grasp",
+ "artifact_id": "1ef97ccdae6795e67fe6d175fc746d6e933daa6bab6f946922c15609292e27a6"
+}

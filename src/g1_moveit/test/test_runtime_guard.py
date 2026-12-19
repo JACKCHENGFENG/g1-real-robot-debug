@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -11,9 +12,13 @@ import pytest
 
 from g1_moveit import staged_executor as se
 from g1_moveit.runtime_guard import (
+    MIN_APPROACH_GUARD_MARGIN_M,
     GuardRejected,
     LiveSceneWatcher,
     MotionGuard,
+    approach_guard_candidates,
+    is_anchor_occlusion_error,
+    is_bottle_outlier_error,
     live_scene_hint,
     table_guard_candidates,
     validate_live_scene,
@@ -123,6 +128,26 @@ def test_table_guard_candidates_are_a_descending_safety_ladder():
 def test_table_guard_candidates_reject_non_positive_margins():
     with pytest.raises(ValueError):
         table_guard_candidates(0.020, 0.0, 0.010)
+
+
+def test_approach_guard_ladder_never_drops_below_the_hard_floor():
+    assert approach_guard_candidates(0.20, 0.18, 0.15) == (0.20, 0.18, 0.15)
+    # Duplicate / out-of-order settings collapse into one descending ladder.
+    assert approach_guard_candidates(0.20, 0.15, 0.15) == (0.20, 0.15)
+    assert approach_guard_candidates(0.20, 0.25, 0.15) == (0.20, 0.15)
+    # A stricter (higher) nominal guard is preserved.
+    assert approach_guard_candidates(0.25, 0.18, 0.15) == (0.25, 0.18, 0.15)
+    # A plan guard below the floor is raised to the floor, never lowered.
+    assert approach_guard_candidates(0.10, 0.18, 0.15) == (0.15,)
+
+
+def test_approach_guard_ladder_rejects_below_floor_or_bad_values():
+    with pytest.raises(ValueError, match="hard floor"):
+        approach_guard_candidates(0.20, 0.18, MIN_APPROACH_GUARD_MARGIN_M - 0.01)
+    with pytest.raises(ValueError, match="finite and positive"):
+        approach_guard_candidates(0.20, 0.0, 0.15)
+    with pytest.raises(ValueError, match="finite and positive"):
+        approach_guard_candidates(0.20, 0.18, float("nan"))
 
 
 def test_motion_guard_tracking_error_must_persist():
@@ -278,6 +303,34 @@ def test_live_scene_accepts_small_camera_noise_and_rejects_motion():
         validate_live_scene(scene, {"ok": False})
 
 
+def test_live_scene_rejects_body_fit_when_plan_used_orange_cap():
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    live = _live_from_scene(scene)
+    live["bottle"]["axis_source"] = "body_known_radius"
+    with pytest.raises(GuardRejected, match="anchor fell back"):
+        validate_live_scene(scene, live)
+
+
+def test_live_scene_rejects_bogus_orange_cap_height():
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    live = _live_from_scene(scene)
+    live["bottle"]["axis_source"] = "orange_cap"
+    live["bottle"]["cap_top_h_m"] = 0.272
+    with pytest.raises(GuardRejected, match="orange-cap height differs"):
+        validate_live_scene(scene, live)
+
+
+def test_live_scene_accepts_orange_cap_anchor_and_matching_height():
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    live = _live_from_scene(scene)
+    live["bottle"]["axis_source"] = "orange_cap"
+    metrics = validate_live_scene(scene, live)
+    assert metrics["bottle_xy_mm"] == pytest.approx(0.0)
+
+
 def test_live_scene_hint_uses_bottle_centre_and_radius():
     scene = _scene()
     hint = live_scene_hint(scene)
@@ -304,3 +357,240 @@ def test_live_scene_watcher_sets_a_fault_from_a_bad_measurement():
     assert watcher.fault is not None
     assert watcher.fault.kind == "live_scene"
     assert "bottle centre differs" in watcher.fault.message
+
+
+def test_live_scene_watcher_angle_override_allows_a_known_normal_drift():
+    """I-41: a per-run table-angle override also applies during motion."""
+    scene = _scene()
+    live = _live_from_scene(scene)
+    theta = math.radians(2.5)
+    live["table"]["plane_normal"] = [math.sin(theta), 0.0, math.cos(theta)]
+    kwargs = dict(
+        url="http://example.invalid/scene",
+        plan_scene=scene,
+        waist=(0.0, 0.0, 0.0),
+        fetch=lambda *args, **kwargs: live,
+    )
+    default = LiveSceneWatcher(**kwargs)
+    fault = default.poll_once()
+    assert fault is not None and "table normal" in fault.message
+    relaxed = LiveSceneWatcher(
+        **kwargs, table_angle_tol_rad=math.radians(3.0),
+    )
+    assert relaxed.poll_once() is None
+
+
+def test_anchor_occlusion_errors_are_identified_narrowly():
+    anchor = GuardRejected(
+        "live bottle anchor fell back to body_known_radius (orange cap not "
+        "detected); body-fit centre is not trusted"
+    )
+    assert is_anchor_occlusion_error(anchor) is True
+    assert is_anchor_occlusion_error("orange cap not detected") is True
+    assert is_anchor_occlusion_error(
+        "live orange-cap height differs by 47.6 mm (limit 30.0)"
+    ) is True
+    table = GuardRejected("live table height differs by 25.6 mm (limit 10.0)")
+    assert is_anchor_occlusion_error(table) is False
+    bottle = GuardRejected("live bottle centre differs by 20.7 mm (limit 20.0)")
+    assert is_anchor_occlusion_error(bottle) is False
+    assert is_bottle_outlier_error(bottle) is True
+    assert is_bottle_outlier_error(table) is False
+    assert is_bottle_outlier_error(anchor) is False
+
+
+def test_live_scene_watcher_retries_a_transient_anchor_occlusion():
+    """I-44: a single orange-cap miss may be transient (open hand/settle)."""
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    occluded = _live_from_scene(scene)
+    occluded["bottle"]["axis_source"] = "body_known_radius"
+    good = _live_from_scene(scene)
+    good["bottle"]["axis_source"] = "orange_cap"
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        return occluded if len(calls) == 1 else good
+
+    watcher = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=1,
+        anchor_retry_delay_s=0.0,
+        fetch=fetch,
+    )
+    assert watcher.poll_once() is None
+    assert len(calls) == 2
+
+
+def test_live_scene_watcher_never_retries_table_or_bottle_drift():
+    scene = _scene()
+    moved = _live_from_scene(scene)
+    moved["table"]["plane_offset"] += 0.05
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        return moved
+
+    watcher = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=2,
+        anchor_retry_delay_s=0.0,
+        fetch=fetch,
+    )
+    fault = watcher.poll_once()
+    assert fault is not None
+    assert "table height differs" in fault.message
+    assert len(calls) == 1
+
+
+def test_live_scene_watcher_uses_bounded_last_valid_anchor_with_current_table():
+    """I-45: at q_pre the cap can be hidden; keep the current table checks."""
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    last_valid_bottle = {
+        "axis_base_xy": [0.402, -0.011],
+        "cap_top_h_m": 0.181,
+        "axis_source": "orange_cap",
+    }
+    occluded = _live_from_scene(scene)
+    occluded["bottle"]["axis_source"] = "body_known_radius"
+    occluded["bottle"]["axis_base_xy"] = [0.420, -0.025]
+    watcher = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic(),
+        anchor_grace_s=5.0,
+        fetch=lambda *args, **kwargs: occluded,
+    )
+    assert watcher.poll_once() is None
+    assert watcher.anchor_fallback_used is True
+    metrics = watcher.metrics
+    assert metrics is not None
+    assert metrics["bottle_xy_mm"] == pytest.approx(2.2, abs=0.2)
+
+    # A table move in the current measurement is still fatal: the fallback
+    # only replaces the bottle anchor, never the table.
+    drifted = _live_from_scene(scene)
+    drifted["table"]["plane_offset"] += 0.05
+    drifted["bottle"]["axis_source"] = "body_known_radius"
+    watcher2 = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic(),
+        anchor_grace_s=5.0,
+        fetch=lambda *args, **kwargs: drifted,
+    )
+    fault = watcher2.poll_once()
+    assert fault is not None
+    assert "table height differs" in fault.message
+
+    # Expired last-valid anchor is refused.
+    watcher3 = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic() - 10.0,
+        anchor_grace_s=5.0,
+        fetch=lambda *args, **kwargs: occluded,
+    )
+    fault3 = watcher3.poll_once()
+    assert fault3 is not None
+    assert "orange cap not detected" in fault3.message
+
+
+def test_live_scene_watcher_descending_outlier_fallback_is_bounded_and_opt_in():
+    """I-46: during descent a spurious 30 mm cap jump may fall back, but only
+    when the caller opts in (descent-only) and the grace is valid."""
+    scene = _scene()
+    scene["bottle"]["axis_source"] = "orange_cap"
+    last_valid_bottle = {
+        "axis_base_xy": [0.402, -0.011],
+        "cap_top_h_m": 0.181,
+        "axis_source": "orange_cap",
+    }
+    outlier = _live_from_scene(scene)
+    outlier["bottle"]["axis_source"] = "orange_cap"
+    outlier["bottle"]["axis_base_xy"] = [0.432, -0.021]  # ~33.5 mm jump
+
+    # Approach/startup default: a real bottle-centre drift must still fail.
+    watcher_off = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic(),
+        anchor_grace_s=5.0,
+        allow_bottle_outlier_fallback=False,
+        fetch=lambda *args, **kwargs: outlier,
+    )
+    fault_off = watcher_off.poll_once()
+    assert fault_off is not None
+    assert "bottle centre differs" in fault_off.message
+    assert watcher_off.anchor_fallback_used is False
+
+    # Descent opt-in: use the last valid orange_cap + current table.
+    watcher_on = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic(),
+        anchor_grace_s=5.0,
+        allow_bottle_outlier_fallback=True,
+        fetch=lambda *args, **kwargs: outlier,
+    )
+    assert watcher_on.poll_once() is None
+    assert watcher_on.anchor_fallback_used is True
+    metrics = watcher_on.metrics
+    assert metrics is not None
+    assert metrics["bottle_xy_mm"] == pytest.approx(2.2, abs=0.2)
+
+    # The fallback never relaxes the table gate.
+    drifted = copy.deepcopy(outlier)
+    drifted["table"]["plane_offset"] += 0.05
+    watcher_drift = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic(),
+        anchor_grace_s=5.0,
+        allow_bottle_outlier_fallback=True,
+        fetch=lambda *args, **kwargs: drifted,
+    )
+    fault_drift = watcher_drift.poll_once()
+    assert fault_drift is not None
+    assert "table height differs" in fault_drift.message
+
+    # Expired grace falls back to the strict outlier fault.
+    watcher_stale = LiveSceneWatcher(
+        "http://example.invalid/scene",
+        scene,
+        (0.0, 0.0, 0.0),
+        anchor_retries=0,
+        anchor_fallback_bottle=last_valid_bottle,
+        anchor_fallback_captured_at=time.monotonic() - 10.0,
+        anchor_grace_s=5.0,
+        allow_bottle_outlier_fallback=True,
+        fetch=lambda *args, **kwargs: outlier,
+    )
+    fault_stale = watcher_stale.poll_once()
+    assert fault_stale is not None
+    assert "bottle centre differs" in fault_stale.message

@@ -21,6 +21,7 @@ detector.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import threading
@@ -33,45 +34,35 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener
 
-#: Effort limits from config/joint_limits.yaml for the 14 arm joints.  The
-#: actual torque estimate includes gravity and PD, so MotionGuard applies a
-#: configurable fraction (default 60 %) rather than the full motor limit.
-ARM_EFFORT_LIMIT_NM: Dict[str, float] = {
-    "left_shoulder_pitch_joint": 25.0,
-    "left_shoulder_roll_joint": 25.0,
-    "left_shoulder_yaw_joint": 25.0,
-    "left_elbow_joint": 25.0,
-    "left_wrist_roll_joint": 25.0,
-    "left_wrist_pitch_joint": 5.0,
-    "left_wrist_yaw_joint": 5.0,
-    "right_shoulder_pitch_joint": 25.0,
-    "right_shoulder_roll_joint": 25.0,
-    "right_shoulder_yaw_joint": 25.0,
-    "right_elbow_joint": 25.0,
-    "right_wrist_roll_joint": 25.0,
-    "right_wrist_pitch_joint": 5.0,
-    "right_wrist_yaw_joint": 5.0,
-}
+from g1_core.deployment import (
+    DeploymentError,
+    check_service_metadata,
+    local_service_code,
+)
+from g1_core.robot_model import ARM_EFFORT_LIMIT_NM
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY
 
-DEFAULT_SCENE_MAX_AGE_S = 180.0
-DEFAULT_TABLE_MARGIN_M = 0.005
-DEFAULT_PLAN_TABLE_FALLBACK_MARGIN_M = 0.010
-DEFAULT_TORQUE_LIMIT_SCALE = 0.60
-DEFAULT_MAX_TRACKING_ERROR_RAD = 0.20
-DEFAULT_TRACKING_ERROR_HOLD_S = 0.30
-DEFAULT_MAX_MEASURED_SPEED_RAD_S = 0.80
-DEFAULT_STARTUP_GRACE_S = 3.0
-DEFAULT_LOWSTATE_TIMEOUT_S = 1.0
-DEFAULT_FEEDBACK_TIMEOUT_S = 1.0
+#: Effort limits are model data; the fraction and all guard thresholds come
+#: from the single versioned SafetyProfile.  The names remain for callers.
+DEFAULT_SCENE_MAX_AGE_S = _SAFETY.scene_max_age_s
+DEFAULT_TABLE_MARGIN_M = _SAFETY.live_table_margin_m
+DEFAULT_PLAN_TABLE_FALLBACK_MARGIN_M = _SAFETY.plan_table_fallback_margin_m
+DEFAULT_TORQUE_LIMIT_SCALE = _SAFETY.torque_limit_scale
+DEFAULT_MAX_TRACKING_ERROR_RAD = _SAFETY.max_tracking_error_rad
+DEFAULT_TRACKING_ERROR_HOLD_S = _SAFETY.tracking_error_hold_s
+DEFAULT_MAX_MEASURED_SPEED_RAD_S = _SAFETY.max_measured_speed_rad_s
+DEFAULT_STARTUP_GRACE_S = _SAFETY.startup_grace_s
+DEFAULT_LOWSTATE_TIMEOUT_S = _SAFETY.lowstate_timeout_s
+DEFAULT_FEEDBACK_TIMEOUT_S = _SAFETY.feedback_timeout_s
 
 #: Tolerances for the live RGB-D measurement during motion.  They are wider
 #: than the offline gate because the camera sees one object at a time and the
 #: arm/lighting cause a few millimetres of noise.  Exceeding them aborts the
 #: run rather than trying to servo from a noisy measurement.
-DEFAULT_LIVE_TABLE_OFFSET_TOL_M = 0.010
-DEFAULT_LIVE_TABLE_ANGLE_TOL_RAD = math.radians(2.0)
-DEFAULT_LIVE_BOTTLE_XY_TOL_M = 0.020
-DEFAULT_LIVE_SCENE_TIMEOUT_S = 5.0
+DEFAULT_LIVE_TABLE_OFFSET_TOL_M = _SAFETY.live_table_offset_tolerance_m
+DEFAULT_LIVE_TABLE_ANGLE_TOL_RAD = _SAFETY.live_table_angle_tolerance_rad
+DEFAULT_LIVE_BOTTLE_XY_TOL_M = _SAFETY.live_bottle_xy_tolerance_m
+DEFAULT_LIVE_SCENE_TIMEOUT_S = _SAFETY.live_scene_timeout_s
 
 #: Tolerances for "the plan's embedded scene is the current fixture".  These
 #: are intentionally tight: the fixture should be copied verbatim into the
@@ -100,6 +91,49 @@ def table_guard_candidates(
     plan = max(plan, live)
     fallback = min(max(fallback, live), plan)
     return tuple(dict.fromkeys((plan, fallback, live)))
+
+
+#: The closed-hand approach is planned under a raised table guard so the arm
+#: stays well above the tabletop while crossing the table edge.  The saved
+#: 20 cm guard left the internal checkpoint at only ~200 mm clearance, so a
+#: 7.7 mrad waist drift (1.8 mm at the hand) made that fixed checkpoint an
+#: invalid planning target (2026-12-18, I-26).  Live re-planning may lower the
+#: *planning* guard along this ladder, but never below 15 cm: the live table
+#: safety floor (5 mm), the continuous clearance guard (10 mm) and the
+#: descent guard (20 mm) are unchanged.  The bottle remains a live collision
+#: object and the handoff target is still a 20 cm pre-grasp.
+DEFAULT_APPROACH_GUARD_FALLBACK_M = 0.18
+MIN_APPROACH_GUARD_MARGIN_M = 0.15
+
+
+def approach_guard_candidates(
+    plan_margin_m: float,
+    fallback_margin_m: float = DEFAULT_APPROACH_GUARD_FALLBACK_M,
+    floor_margin_m: float = MIN_APPROACH_GUARD_MARGIN_M,
+) -> tuple[float, ...]:
+    """Descending raised-table guard margins for live approach re-planning.
+
+    The plan's nominal guard is preferred.  If a fixed checkpoint or a path
+    becomes invalid under it after a small live waist drift, the runner may
+    retry at the fallback and then at the hard floor.  The floor is enforced
+    here, not just in the CLI, so a profile or caller cannot silently lower
+    the approach clearance below 15 cm.
+    """
+    plan = float(plan_margin_m)
+    fallback = float(fallback_margin_m)
+    floor = float(floor_margin_m)
+    if any(not math.isfinite(v) or v <= 0.0 for v in (plan, fallback, floor)):
+        raise ValueError("approach guard margins must be finite and positive")
+    if floor < MIN_APPROACH_GUARD_MARGIN_M - 1e-12:
+        raise ValueError(
+            "approach guard floor cannot be below the hard floor "
+            f"{MIN_APPROACH_GUARD_MARGIN_M * 1000:.0f} mm"
+        )
+    # Raising the guard is always allowed (it is stricter); lowering it below
+    # the hard floor is not.
+    plan = max(plan, floor)
+    fallback = min(max(fallback, floor), plan)
+    return tuple(dict.fromkeys((plan, fallback, floor)))
 
 
 class GuardRejected(RuntimeError):
@@ -301,6 +335,28 @@ def _live_scene_errors(
             f"live bottle centre differs by {centre_error * 1000:.1f} mm "
             f"(limit {bottle_xy_tol_m * 1000:.1f})"
         )
+    # I-30: at frames=2 the orange cap was often not detected and the live
+    # service silently fell back to the known-radius body fit (biased ~12 mm
+    # at rest, much worse when the arm entered the camera view, with a bogus
+    # 0.27 m cap height).  When the plan used the opaque orange cap, do not
+    # accept a body-fit bottle centre as if it were the same anchor.
+    plan_anchor = pb.get("axis_source") if isinstance(pb, Mapping) else None
+    live_anchor = lb.get("axis_source") if isinstance(lb, Mapping) else None
+    if plan_anchor == "orange_cap" and live_anchor not in (None, "orange_cap"):
+        errors.append(
+            f"live bottle anchor fell back to {live_anchor or 'missing'} "
+            "(orange cap not detected); body-fit centre is not trusted"
+        )
+    if live_anchor == "orange_cap":
+        plan_h = pb.get("cap_top_h_m") if isinstance(pb, Mapping) else None
+        live_h = lb.get("cap_top_h_m") if isinstance(lb, Mapping) else None
+        if plan_h is not None and live_h is not None:
+            height_error = abs(float(live_h) - float(plan_h))
+            if height_error > 0.030:
+                errors.append(
+                    f"live orange-cap height differs by "
+                    f"{height_error * 1000:.1f} mm (limit 30.0)"
+                )
     return errors, {
         "table_angle_deg": math.degrees(angle),
         "table_offset_mm": offset_error * 1000.0,
@@ -326,6 +382,53 @@ def validate_live_scene(
     if errors:
         raise GuardRejected("; ".join(errors))
     return metrics
+
+
+_ANCHOR_OCCLUSION_MARKERS = (
+    "orange cap not detected",
+    "body_known_radius",
+    "body-fit centre is not trusted",
+    "anchor fell back",
+    # During descent the opening hand/arm can partially occlude the cap so the
+    # detector still reports an orange cap but with a badly biased height
+    # (2026-12-19 16:41: 47.6 mm vs 30 mm limit).  This is the same occlusion
+    # class and is eligible for the bounded last-valid fallback; all table and
+    # height gates are re-checked on the synthetic scene.
+    "orange-cap height differs",
+    "orange cap height differs",
+)
+
+_BOTTLE_OUTLIER_MARKERS = (
+    "bottle centre differs",
+    "bottle center differs",
+)
+
+
+def is_anchor_occlusion_error(error: BaseException | str) -> bool:
+    """Return True for the known orange-cap occlusion/anchor-fallback errors.
+
+    Only these errors are eligible for a short measurement retry (I-44): the
+    arm/hand can transiently hide the orange cap while the hand is opening or
+    moving at q_pre.  Table drift, bottle-centre drift and every other
+    ``GuardRejected`` condition are never retried here; their gates stay
+    exactly as strict as before.
+    """
+    text = str(error).lower()
+    return any(marker in text for marker in _ANCHOR_OCCLUSION_MARKERS)
+
+
+def is_bottle_outlier_error(error: BaseException | str) -> bool:
+    """Return True when the live orange-cap centre jumps beyond its gate.
+
+    At q_pre/descent the opening hand can make the detector report a spurious
+    orange cap 30+ mm from the bottle (2026-12-19 17:06: 30.1 mm jump while
+    descending).  This predicate is intentionally separate from
+    :func:`is_anchor_occlusion_error`: callers may only treat it as an
+    outlier during descent and only with the bounded last-valid fallback.
+    The approach/startup paths must keep failing closed on a real jump.
+    """
+    text = str(error).lower()
+    return any(marker in text for marker in _BOTTLE_OUTLIER_MARKERS)
 
 
 def fetch_live_scene(
@@ -368,6 +471,19 @@ def fetch_live_scene(
         raise GuardRejected(f"live scene service returned invalid JSON: {exc}") from exc
     if not isinstance(data, Mapping) or not data.get("ok"):
         raise GuardRejected(f"live scene service error: {data!r}")
+    try:
+        from . import model
+
+        local_code = local_service_code(model.workspace_root())
+    except Exception:
+        # An installed control package may not carry the source tools tree.
+        # The protocol check still applies; only the source-hash comparison
+        # needs the checkout.
+        local_code = None
+    try:
+        check_service_metadata(data, local_code=local_code)
+    except DeploymentError as exc:
+        raise GuardRejected(f"live scene service version check failed: {exc}") from exc
     return data
 
 
@@ -399,6 +515,13 @@ class LiveSceneWatcher:
         hint_xy=None,
         hint_radius_m: Optional[float] = None,
         interval_s: float = 0.2,
+        table_angle_tol_rad: Optional[float] = None,
+        anchor_retries: int = 0,
+        anchor_retry_delay_s: float = 0.4,
+        anchor_fallback_bottle: Optional[Mapping] = None,
+        anchor_fallback_captured_at: Optional[float] = None,
+        anchor_grace_s: float = 0.0,
+        allow_bottle_outlier_fallback: bool = False,
         fetch=fetch_live_scene,
     ) -> None:
         self.url = url
@@ -409,6 +532,35 @@ class LiveSceneWatcher:
         self.hint_xy = hint_xy
         self.hint_radius_m = hint_radius_m
         self.interval_s = float(interval_s)
+        self.table_angle_tol_rad = (
+            None if table_angle_tol_rad is None else float(table_angle_tol_rad)
+        )
+        if isinstance(anchor_retries, bool) or int(anchor_retries) < 0:
+            raise ValueError("anchor_retries must be a non-negative integer")
+        if not math.isfinite(float(anchor_retry_delay_s)) or float(anchor_retry_delay_s) < 0.0:
+            raise ValueError("anchor_retry_delay_s must be finite and >= 0")
+        self.anchor_retries = int(anchor_retries)
+        self.anchor_retry_delay_s = float(anchor_retry_delay_s)
+        if (
+            not math.isfinite(float(anchor_grace_s))
+            or float(anchor_grace_s) < 0.0
+        ):
+            raise ValueError("anchor_grace_s must be finite and >= 0")
+        self.anchor_fallback_bottle = (
+            copy.deepcopy(dict(anchor_fallback_bottle))
+            if isinstance(anchor_fallback_bottle, Mapping)
+            else None
+        )
+        self.anchor_fallback_captured_at = (
+            None
+            if anchor_fallback_captured_at is None
+            else float(anchor_fallback_captured_at)
+        )
+        self.anchor_grace_s = float(anchor_grace_s)
+        self.allow_bottle_outlier_fallback = bool(
+            allow_bottle_outlier_fallback
+        )
+        self._anchor_fallback_used = False
         self._fetch = fetch
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -426,19 +578,86 @@ class LiveSceneWatcher:
         with self._lock:
             return dict(self._metrics) if self._metrics is not None else None
 
+    @property
+    def anchor_fallback_used(self) -> bool:
+        with self._lock:
+            return self._anchor_fallback_used
+
+    def _validate(self, live: Mapping) -> Dict[str, float]:
+        if self.table_angle_tol_rad is None:
+            return validate_live_scene(self.plan_scene, live)
+        return validate_live_scene(
+            self.plan_scene,
+            live,
+            table_angle_tol_rad=self.table_angle_tol_rad,
+        )
+
+    def _fallback_from_last_valid(
+        self, live: Optional[Mapping]
+    ) -> Optional[Mapping]:
+        """Use the last valid orange-cap bottle with the *current* live table.
+
+        Only used when ``anchor_grace_s > 0`` and for an anchor/occlusion
+        error, or for a bottle-centre outlier when the caller explicitly
+        enabled descent-only outlier fallback.  The table in the returned
+        scene is the current measurement; the bottle is the last orange_cap
+        measurement (bounded by grace).
+        """
+        if (
+            self.anchor_grace_s <= 0.0
+            or self.anchor_fallback_bottle is None
+            or self.anchor_fallback_captured_at is None
+            or not isinstance(live, Mapping)
+            or not isinstance(live.get("table"), Mapping)
+        ):
+            return None
+        age = time.monotonic() - self.anchor_fallback_captured_at
+        if age < -5.0 or age > self.anchor_grace_s:
+            return None
+        synthetic = copy.deepcopy(dict(live))
+        synthetic["ok"] = True
+        synthetic["bottle"] = copy.deepcopy(self.anchor_fallback_bottle)
+        return synthetic
+
     def poll_once(self) -> Optional[GuardFault]:
-        try:
-            live = self._fetch(
-                self.url, self.waist, frames=self.frames,
-                timeout_s=self.timeout_s,
-                hint_xy=self.hint_xy, hint_radius_m=self.hint_radius_m,
-            )
-            metrics = validate_live_scene(self.plan_scene, live)
-        except GuardRejected as exc:
-            with self._lock:
-                if self._fault is None:
-                    self._fault = GuardFault("live_scene", str(exc))
-                return self._fault
+        attempts = 1 + self.anchor_retries
+        for attempt in range(attempts):
+            live = None
+            try:
+                live = self._fetch(
+                    self.url, self.waist, frames=self.frames,
+                    timeout_s=self.timeout_s,
+                    hint_xy=self.hint_xy, hint_radius_m=self.hint_radius_m,
+                )
+                metrics = self._validate(live)
+                break
+            except GuardRejected as exc:
+                anchor_like = is_anchor_occlusion_error(exc) or (
+                    self.allow_bottle_outlier_fallback
+                    and is_bottle_outlier_error(exc)
+                )
+                if anchor_like:
+                    synthetic = self._fallback_from_last_valid(live)
+                    if synthetic is not None:
+                        try:
+                            metrics = self._validate(synthetic)
+                        except GuardRejected:
+                            synthetic = None
+                        if synthetic is not None:
+                            live = synthetic
+                            with self._lock:
+                                self._anchor_fallback_used = True
+                            break
+                if (
+                    attempt + 1 < attempts
+                    and anchor_like
+                ):
+                    time.sleep(self.anchor_retry_delay_s)
+                    continue
+                with self._lock:
+                    if self._fault is None:
+                        self._fault = GuardFault("live_scene", str(exc))
+                    return self._fault
         with self._lock:
             self._metrics = metrics
         return None

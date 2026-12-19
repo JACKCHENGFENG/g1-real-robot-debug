@@ -87,3 +87,38 @@ def test_robot_health_composes_the_three_read_only_tools(tmp_path):
     assert "data" not in report["world"]["observations"]["pose"]
     assert report["plan_start_state"]["worst_joint"] == "right_elbow_joint"
     assert len(report["limitations"]) == 3
+
+
+def test_robot_health_describes_live_world_mode_without_pretending_motion(tmp_path):
+    registry = ToolRegistry()
+    registry.register(
+        _fix_tool(
+            "run_preflight",
+            lambda _args, _ctx: {"exit_code": 0, "stdout": "", "stderr": ""},
+        )
+    )
+    registry.register(
+        _fix_tool(
+            "get_world_state",
+            lambda _args, _ctx: {
+                "mode": "live_read_only",
+                "live": False,
+                "stale_observations": ["scene"],
+                "observations": {},
+            },
+        )
+    )
+    registry.register(
+        _fix_tool(
+            "check_plan_start_state",
+            lambda _args, _ctx: {"within_tolerance": False},
+        )
+    )
+    register_skills(registry, mode="read_only")
+    result = registry.invoke(
+        "robot_health", {}, ToolContext(workspace=tmp_path)
+    )
+    assert result.ok
+    assert result.data["world"]["mode"] == "live_read_only"
+    assert "one-shot read-only" in result.data["limitations"][0]
+    assert "motion-enabling closed loop" in result.data["limitations"][0]

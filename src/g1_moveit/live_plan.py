@@ -18,34 +18,20 @@ from typing import Dict, List, Mapping, Sequence
 
 import numpy as np
 
+from g1_core.robot_model import (
+    FINGER_NAMES,
+    LEFT_HAND_JOINTS,
+    RIGHT_ARM_JOINTS as RIGHT_ARM_INDICES,
+    RIGHT_HAND_JOINTS,
+    URDF_JOINT_NAMES,
+)
+
 from .hand_bridge import CLOSED
-from .trajectory import URDF_JOINT_NAMES
 
 APPROACH_STAGE = "approach_closed"
 DESCENT_STAGE = "descend_open"
 
-RIGHT_ARM_JOINTS = (
-    "right_shoulder_pitch_joint",
-    "right_shoulder_roll_joint",
-    "right_shoulder_yaw_joint",
-    "right_elbow_joint",
-    "right_wrist_roll_joint",
-    "right_wrist_pitch_joint",
-    "right_wrist_yaw_joint",
-)
-
-#: Dex3-1 joint order used by hand_bridge and the 43-joint start_state.
-FINGER_NAMES = (
-    "thumb_0",
-    "thumb_1",
-    "thumb_2",
-    "middle_0",
-    "middle_1",
-    "index_0",
-    "index_1",
-)
-LEFT_HAND_JOINTS = tuple(f"left_hand_{name}_joint" for name in FINGER_NAMES)
-RIGHT_HAND_JOINTS = tuple(f"right_hand_{name}_joint" for name in FINGER_NAMES)
+RIGHT_ARM_JOINTS = tuple(URDF_JOINT_NAMES[i] for i in RIGHT_ARM_INDICES)
 
 
 class RecipeError(ValueError):
@@ -135,9 +121,14 @@ def split_stage(
     while start < n - 1:
         end = start + 1
         while end < n:
-            if times[end] - times[start] > max_duration + 1e-9:
+            # Keep the splitter at least as strict as the executor admission
+            # checks (validate_arm_segment uses plain ``>``).  The old +1e-9
+            # slack let a piece whose excursion was 0.4500000004 rad through
+            # here and then fail validate_arm_segment's 0.450 rad limit on the
+            # robot (2026-12-18, approach checkpoint 2/6).
+            if times[end] - times[start] > max_duration:
                 break
-            if np.max(np.abs(qs[start:end + 1] - qs[start])) > max_excursion + 1e-9:
+            if np.max(np.abs(qs[start:end + 1] - qs[start])) > max_excursion:
                 break
             end += 1
         stop = end - 1
@@ -232,6 +223,14 @@ def extract_recipe(plan: Mapping) -> Dict:
         raise RecipeError("plan has no target")
     q_pre = _vector(target.get("q_pre"), len(RIGHT_ARM_JOINTS), "target.q_pre")
     q_g = _vector(target.get("q_g"), len(RIGHT_ARM_JOINTS), "target.q_g")
+    descent_retract_x_m = float(target.get("descent_retract_x_m", 0.0) or 0.0)
+    if not math.isfinite(descent_retract_x_m) or not (
+        0.0 <= descent_retract_x_m <= 0.08
+    ):
+        raise RecipeError(
+            "target.descent_retract_x_m must be in [0, 0.08] m, got "
+            f"{descent_retract_x_m:g}"
+        )
     grasp_position = _vector(
         target.get("grasp_link_position_pelvis"), 3,
         "target.grasp_link_position_pelvis",
@@ -321,6 +320,7 @@ def extract_recipe(plan: Mapping) -> Dict:
         "approach_checkpoints": approach_checkpoints,
         "q_pre": q_pre,
         "q_g": q_g,
+        "descent_retract_x_m": descent_retract_x_m,
         "grasp_position": grasp_position,
         "grasp_orientation_xyzw": grasp_orientation,
         "approach_hand_q": approach_hand_q,
@@ -381,3 +381,98 @@ def merged_scene(scene: Mapping, live: Mapping) -> Dict:
     out["table"]["plane_offset"] = offset
     out["bottle"]["axis_base_xy"] = axis_xy
     return out
+
+
+def _table_plane_z(table: Mapping, x: float, y: float) -> float:
+    """Height of the measured table plane ``n . p = offset`` at ``(x, y)``."""
+    normal = _vector(table.get("plane_normal"), 3, "table plane_normal")
+    offset = float(table["plane_offset"])
+    if abs(normal[2]) < 0.5:
+        raise RecipeError("table plane normal is not pointing up")
+    return (offset - normal[0] * x - normal[1] * y) / normal[2]
+
+
+def _normal_angle(a: Sequence[float], b: Sequence[float]) -> float:
+    na = np.asarray(_vector(a, 3, "table normal"), float)
+    nb = np.asarray(_vector(b, 3, "table normal"), float)
+    na /= max(float(np.linalg.norm(na)), 1e-12)
+    nb /= max(float(np.linalg.norm(nb)), 1e-12)
+    return math.acos(max(-1.0, min(1.0, float(na @ nb))))
+
+
+def corrected_descent_target(
+    plan_scene: Mapping,
+    live_scene: Mapping,
+    grasp_position: Sequence[float],
+    *,
+    max_xy_m: float = 0.020,
+    max_z_m: float = 0.030,
+    max_angle_rad: float = math.radians(2.0),
+) -> Dict:
+    """Shift the planned grasp target by the measured live scene offset.
+
+    I-28 showed that the plan target is expressed in the pelvis frame at
+    prepare time, while the live scene measured just before descent can show
+    the table tilted and the bottle shifted (pelvis/waist deflection or RGB-D
+    drift while the arm is in view).  Keeping the old target with the fresh
+    live collision objects made the open hand collide with the live bottle at
+    91.4% of the Cartesian path.
+
+    This helper keeps the planned grasp height above the table and the plan's
+    offset from the bottle, but applies the live bottle xy offset and the
+    live table height at that bottle.  The correction is bounded by the same
+    live-scene gate magnitudes; any excess raises :class:`RecipeError` so the
+    caller fails closed instead of silently chasing a bad measurement.
+    """
+    pos = _vector(grasp_position, 3, "planned grasp position")
+    try:
+        plan_bottle = _vector(
+            plan_scene["bottle"]["axis_base_xy"], 2, "plan bottle xy"
+        )
+        live_bottle = _vector(
+            live_scene["bottle"]["axis_base_xy"], 2, "live bottle xy"
+        )
+        plan_table = plan_scene["table"]
+        live_table = live_scene["table"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RecipeError(f"cannot correct descent target: {exc}") from exc
+
+    plan_table_z = _table_plane_z(plan_table, plan_bottle[0], plan_bottle[1])
+    live_table_z = _table_plane_z(live_table, live_bottle[0], live_bottle[1])
+    angle = _normal_angle(
+        plan_table["plane_normal"], live_table["plane_normal"]
+    )
+    height_above_table = pos[2] - plan_table_z
+    new_pos = [
+        float(live_bottle[0] + (pos[0] - plan_bottle[0])),
+        float(live_bottle[1] + (pos[1] - plan_bottle[1])),
+        float(live_table_z + height_above_table),
+    ]
+    dx = new_pos[0] - pos[0]
+    dy = new_pos[1] - pos[1]
+    dz = new_pos[2] - pos[2]
+    correction_xy = math.hypot(dx, dy)
+    if correction_xy > float(max_xy_m) + 1e-9:
+        raise RecipeError(
+            f"live bottle offset would shift grasp target by "
+            f"{correction_xy * 1000:.1f} mm > limit {max_xy_m * 1000:.1f} mm"
+        )
+    if abs(dz) > float(max_z_m) + 1e-9:
+        raise RecipeError(
+            f"live table height would shift grasp target by "
+            f"{dz * 1000:+.1f} mm > limit {max_z_m * 1000:.1f} mm"
+        )
+    if angle > float(max_angle_rad) + 1e-9:
+        raise RecipeError(
+            f"live table tilt {math.degrees(angle):.2f} deg > limit "
+            f"{math.degrees(max_angle_rad):.2f} deg"
+        )
+    return {
+        "position": new_pos,
+        "delta_xy_m": [dx, dy],
+        "delta_z_m": dz,
+        "xy_correction_m": correction_xy,
+        "table_angle_deg": math.degrees(angle),
+        "table_height_delta_m": live_table_z - plan_table_z,
+        "target_height_above_table_m": height_above_table,
+    }

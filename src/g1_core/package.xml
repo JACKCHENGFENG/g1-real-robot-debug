@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>g1_core</name>
+  <version>0.1.0</version>
+  <description>
+    Pure-Python domain model shared by the G1 runtime packages: the G1 motor
+    ordering, the versioned safety envelope, and artifact/run record formats.
+    No ROS, DDS, robot or camera dependencies.
+  </description>
+  <maintainer email="kailab0003@example.com">kailab0003</maintainer>
+  <license>Apache-2.0</license>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

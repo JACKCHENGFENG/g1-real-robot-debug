@@ -292,7 +292,23 @@ def main(argv=None) -> int:
     m = np.zeros(9)
     mujoco.mju_quat2Mat(m, rq)
     tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(m.reshape(3, 3)[2, 2])))))
-    print(f"  final: bottle rise {(b[2] - bottle_base[2]) * 1000:.1f} mm, tilt {tilt:.1f} deg")
+    final_rise_mm = float((b[2] - bottle_base[2]) * 1000)
+    print(f"  final: bottle rise {final_rise_mm:.1f} mm, tilt {tilt:.1f} deg")
+    # I-30: the old replay returned success even when the bottle was not
+    # supported by the guard table (bottle at the guard x_min): it simply
+    # free-fell for the whole rehearsal and reported a rise of -4.3e6 mm.
+    # Require a plausible lift so ``prepare --sim-verify`` cannot accept an
+    # unsupported/fallen bottle or an unstable replay.
+    if not (-20.0 <= final_rise_mm <= 200.0) or tilt > 45.0:
+        print(
+            "  ERROR: implausible replay result: bottle is unsupported/fallen "
+            f"(rise {final_rise_mm:.1f} mm, tilt {tilt:.1f} deg); refusing to "
+            "treat this replay as validation",
+            file=sys.stderr,
+        )
+        if gif_renderer is not None:
+            gif_renderer.close()
+        return 2
     if args.render_dir:
         print(f"  renders: {args.render_dir}")
     if args.gif and gif_frames:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 
+from g1_core.approval import ApprovalToken
 from g1_agent.runtime.agent import AgentRuntime
 from g1_agent.runtime.planner import AssistantTurn, ToolCall
 from g1_agent.safety import SafetyGate, SafetyPolicy
@@ -43,12 +45,15 @@ def _tool(name, handler, risk=ToolRisk.READ_ONLY, schema=None):
     return Tool(spec=spec, handler=handler)
 
 
-def _runtime(tmp_path, model, registry, *, policy=None, max_steps=4, max_chars=16000):
+def _runtime(
+    tmp_path, model, registry, *, policy=None, max_steps=4, max_chars=16000,
+    context_metadata=None,
+):
     return AgentRuntime(
         registry=registry,
         safety_gate=SafetyGate(policy or SafetyPolicy()),
         model=model,
-        context=ToolContext(workspace=tmp_path),
+        context=ToolContext(workspace=tmp_path, metadata=context_metadata or {}),
         audit_dir=tmp_path / "audit",
         max_steps=max_steps,
         max_tool_output_chars=max_chars,
@@ -144,6 +149,49 @@ def test_motion_tool_is_denied_in_read_only_mode(tmp_path):
     assert tool_message["role"] == "tool"
     assert "safety_gate" in tool_message["content"]
     assert "safety_denied" in _events(result)
+
+
+def test_motion_tool_requires_bound_approval_and_consumes_it_once(tmp_path):
+    calls = []
+
+    def move(arguments, _context):
+        calls.append(arguments)
+        return {"moved": True}
+
+    registry = ToolRegistry()
+    registry.register(_tool("move", move, risk=ToolRisk.MOTION))
+    token = ApprovalToken.issue(
+        tool="move", arguments={}, artifact_id="plan-123",
+        ttl_s=60, now=datetime.now(timezone.utc),
+    )
+    policy = SafetyPolicy(
+        mode="motion", motion_allowlist=("move",), approved_tools=("move",)
+    )
+    model = ScriptedModel(
+        [
+            AssistantTurn(
+                tool_calls=[ToolCall(id="call_1", name="move", arguments={})]
+            ),
+            AssistantTurn(
+                tool_calls=[ToolCall(id="call_2", name="move", arguments={})]
+            ),
+            AssistantTurn(content="done"),
+        ]
+    )
+    result = _runtime(
+        tmp_path, model, registry, policy=policy,
+        context_metadata={
+            "plan_artifact_id": "plan-123",
+            "approval": token.to_dict(),
+        },
+    ).run("move")
+
+    assert calls == [{}]
+    assert result.denied_tool_calls == 1
+    assert result.tool_calls == 2
+    messages = model.calls[-1]["messages"]
+    tool_results = [message for message in messages if message["role"] == "tool"]
+    assert "already used" in tool_results[-1]["content"]
 
 
 def test_invalid_arguments_are_reported_without_calling_handler(tmp_path):

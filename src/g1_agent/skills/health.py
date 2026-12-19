@@ -61,10 +61,18 @@ def build_robot_health_skill(registry: ToolRegistry, *, mode: str = "read_only")
         preflight = registry.invoke("run_preflight", {}, context)
         world = registry.invoke("get_world_state", {}, context)
         plan = registry.invoke("check_plan_start_state", {}, context)
+        world_payload = _world_summary(world)
         if plan.ok:
             plan_payload: dict[str, Any] = plan.data
         else:
             plan_payload = {"ok": False, "error": plan.error}
+        if world_payload.get("mode") == "live_read_only":
+            world_note = (
+                "Live world observations are one-shot read-only samples; "
+                "this is not a motion-enabling closed loop."
+            )
+        else:
+            world_note = "World observations are fixture snapshots with live=false."
         return {
             "mode": mode,
             "read_only": mode == "read_only",
@@ -74,10 +82,10 @@ def build_robot_health_skill(registry: ToolRegistry, *, mode: str = "read_only")
                 if spec.risk is not ToolRisk.READ_ONLY
             ],
             "preflight": _preflight_payload(preflight),
-            "world": _world_summary(world),
+            "world": world_payload,
             "plan_start_state": plan_payload,
             "limitations": [
-                "World observations are fixture snapshots with live=false.",
+                world_note,
                 "No motion capability is registered in this package version.",
                 "This report does not replace live preflight or MoveIt state validation.",
             ],
@@ -87,7 +95,7 @@ def build_robot_health_skill(registry: ToolRegistry, *, mode: str = "read_only")
         spec=ToolSpec(
             name="robot_health",
             description=(
-                "Run a composite read-only health report: preflight, fixture-backed "
+                "Run a composite read-only health report: preflight, timestamped "
                 "world freshness, and saved-plan start-state comparison."
             ),
             input_schema=object_schema(),

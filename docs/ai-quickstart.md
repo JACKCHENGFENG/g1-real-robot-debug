@@ -13,15 +13,60 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-截至 **2026-12-16 20:07**：机器人重启后，新流程已重新测量并生成当前场景的
-计划（瓶心约 `(0.359311, 0.016621)`，18 cm pre-grasp，接近 162 点/6 段，
-下探 49 点/2 段）；**新计划还没有真机执行**，等待用户确认。新入口是
-`./scripts/g1_grasp_session.sh prepare|execute|cleanup` 和 `run_live_grasp`；
-`execute --yes` 会先做右肘 0.1 rad 自检，再保持 `/arm_sdk` 进行每段在线
-重规划。当前 `g1_arm_example` 仍开、`/arm_sdk` 为内置发布者、真机栈未启动、
-视频已恢复、机器人侧 live scene 服务已停。当前测试 **340 passed**。
-2026-12-16 14:52 的 I-15 监视器 bug 修复仍待真机复测；细节见
-[docs/fast-grasp.md](fast-grasp.md) 与 [docs/live-safety.md](live-safety.md)。
+> **最新（2026-12-19 19:35，I-47/I-48）**：17:54 无回撤 25 cm 在下探第 2 段
+> `settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加 20 mm
+> 目标回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了瓶子
+> （用户确认未抓住；瓶子被推后 ~20 mm，live target correction 跟随 -19.8 mm，
+> 手在瓶后 ~26 mm 合手）。已实现 `prepare --descent-retract-x`（回撤竖直下降
+> → 前移到原抓取目标 → 合手）和 `execute --return-after-close`（opt-in，
+> 同栈先回 rest 再停栈）；离线 C40 的 MuJoCo 抬升 72.3 mm，**未真机复测**。
+> 机器人已断电重启，控制 PC 当前 `enp7s0f1` NO-CARRIER。下一次开机后重新
+> `prepare --sim-verify --pre-grasp-height 0.25 --descent-retract-x 0.04`，
+> 展示新数字并等明确确认后才 execute。详见 I-47/I-48。
+
+> **最新（2026-12-19 12:25，I-38）**：按宇树官方 G1 SDK
+> （casing >85°C / winding >120°C；IM6014 页驱动板 >90°C / 绕组 >130°C）
+> 复核热阈值：`arm_health` / `failure_recovery` 硬停改为 **85°C**、警告
+> **70°C**；`execute` 默认软停 **80°C**、警告 **65°C**（旧 65/55、58/50）。
+> 官方值是保护停机阈值，不是工作点；本系统取两路温度最大值，85°C 硬停
+> 对 winding 仍保守 35°C。**618 passed**，`g1_moveit` 已重建。机器人
+> 12:21 已关机；用户此前同意继续冷却并把桌+瓶整体再靠近 20–30 mm。
+> **开机后先只读检查、重新测量、`prepare --sim-verify`、力矩/热预检，
+> 展示数字并等明确确认后才 execute；不要复用 12:07 计划。** 详见 I-38。
+
+截至 **2026-12-19 11:34**：I-27 修复首次真机复测（I-28）只完成到接近段
+（guard 回退、健康/rest 门禁、自检通过），下探 Cartesian 91.43% 失败
+（离线复现为开手 × live 瓶碰撞体；plan target 与 live 场景不一致），
+自动回位因手臂遮挡相机、live scene HTTP 400 失败，肩 pitch 到 68°C；
+停栈后继续升到 86°C，用户断电重启后右臂回到 rest。之后已做离线修复
+（I-29，未真机复验）：遮挡自动回位回退缓存场景、下探默认严格漂移门禁 +
+可选 `--live-target-correction`、接近 piece 复用降热、prepare guard 回退、
+诊断 sidecar。**11:06 重测发现瓶/桌相对 10:17 移动 45.5 mm**，已生成新的
+**18 cm pre-grasp** 计划；**11:12 按默认严格门禁执行一次（I-30）**：cp2
+前因 live 瓶心偏 37.7 mm > 20 mm（`axis_source=body_known_radius`，
+orange cap 未检出）安全中止，**自动回位真机成功**（18.85 s，回 rest
+17.7 mrad），栈停、无过温、未抓取。之后 **I-31** 修复 live 瓶测量：
+`--scene-frames` 默认 2→**5**（frames=2 丢失 orange_cap、退化 body fit，
+cap 高 0.272 假值），并拒绝非 orange_cap 锚点/高度差 >30 mm；另修桌
+guard 前沿（补到瓶足印 +20 mm）与 MuJoCo 回放合理性检查。**11:23 重测/
+重规划**：瓶心 (0.33148,-0.00318)、18 cm 计划、接近 7 段/20.11 s、
+下探 2 段/5.83 s、MuJoCo lift 76.6 mm、回放正常（615 passed）。**但瓶子
+现在紧靠桌前沿**，用户已向桌内挪 **72 mm**；**11:27 重新 prepare**：
+瓶心 (0.40380,-0.00709)、**20 cm** pre-grasp、接近 6 段/16.63 s、下探
+2 段/4.82 s、MuJoCo lift 75.8 mm、回放正常、plan `3d2d2d5298b10880…`；
+preflight start_state 偏差 10.2 mrad、唯一 BLOCKER 为内置
+`g1_arm_example`。**11:30 首次执行（I-33）**因 frames=5 阻塞 HTTP 令
+`/lowstate` stale 1.22 s，在任何接近动作前中止（自检通过、live 启动
+orange_cap/dxy 1.3 mm、`actions=[]`）；失败回收确认右臂已在 rest。已修
+`refresh_scene` 阻塞后等待新鲜 `/lowstate`（**616 passed**，已重建）。
+**11:33 重新 prepare**：瓶心 (0.40290,-0.00702)、20 cm、接近 6 段/
+16.64 s、下探 2 段/4.83 s、MuJoCo lift 73.8 mm、回放正常、plan
+`eced759e3e00866a…`、start_state 11.4 mrad；**电量 52%**（47.7 V）。
+**等待用户明确确认后才可重试**。当前机器人 services 全 on、栈停、右臂
+rest（36.4 mrad）、双臂健康（46/51°C）、`current_pose`/`current_hands`
+已刷新。目标修正暂不可信。细节见
+[docs/fast-grasp.md](fast-grasp.md)、[docs/live-safety.md](live-safety.md)
+和 I-28–I-31。
 
 ## 1. 新 AI 会话的最短启动提示词
 
@@ -44,7 +89,10 @@ docs/incidents.md、docs/moveit-plan.md、docs/live-safety.md，然后运行
 ./scripts/ai_preflight.sh
 
 # 2) 单元测试（必须带这个环境变量）
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q
+
+# 2b) 只读臂健康（mode/温度/motorstate/rest 偏差；不发送任何命令）
+./scripts/arm_health.sh
 
 # 3) 离线规划与仿真回放（不接真机；终端 A / B 分别运行）
 #    A:
@@ -77,14 +125,16 @@ python3 tools/save_hand_state.py
 ./scripts/g1_grasp_session.sh prepare --sim-verify
 # 把打印的计划数字给用户看；得到明确确认后才运行：
 ./scripts/g1_grasp_session.sh execute --yes
-# 若中止：关闭相机服务并恢复视频
+# 若中止：execute 会自动回 handover rest 或停栈；相机/视频清理见 cleanup
 ./scripts/g1_grasp_session.sh cleanup
 ```
 
 `prepare` 不发送手臂/手爪命令。`execute` 会校验计划/场景哈希，只关闭
 `g1_arm_example`，启动一次真机栈，验证只有一个 `g1_trajectory` 发布 `/arm_sdk`，
 做右肘 0.1 rad 去程/回程自检，再运行 `run_live_grasp`（保持 arm_sdk、每个臂段
-前实时重规划）。成功结束会停栈并释放，默认不做抬升。规划器在当前场景对 15 cm
+前实时重规划）。启动前会先检查臂健康；失败时自动回 handover rest 后再停栈，
+不健康则停栈并提示断电；成功结束会停栈并释放，默认不做抬升。手工失败收尾可用
+`./scripts/recover_after_failure.sh [--dry-run]`。规划器在当前场景对 15 cm
 pre-grasp 会因中间插值碰桌而拒绝，18 cm + 200 attempts 才成功；`prepare` 已带
 候选高度/重试。
 

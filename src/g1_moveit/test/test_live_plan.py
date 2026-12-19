@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ import pytest
 
 from g1_moveit import live_plan as lp
 from g1_moveit.hand_bridge import CLOSED
+from g1_moveit.plan_validation import SegmentLimits, validate_arm_segment
 
 ARM = list(lp.RIGHT_ARM_JOINTS)
 
@@ -83,6 +85,18 @@ def test_extract_uses_ik_pre_grasp_as_final_checkpoint():
     assert recipe["grasp_position"] == [0.4, -0.05, 0.07]
 
 
+def test_extract_returns_retract_then_forward_descent_offset():
+    plan = _plan()
+    plan["target"]["descent_retract_x_m"] = 0.04
+    recipe = lp.extract_recipe(plan)
+    assert recipe["descent_retract_x_m"] == pytest.approx(0.04)
+    # Old plans without the field keep the previous single-phase descent.
+    assert lp.extract_recipe(_plan())["descent_retract_x_m"] == 0.0
+    plan["target"]["descent_retract_x_m"] = 0.2
+    with pytest.raises(lp.RecipeError, match="descent_retract_x_m"):
+        lp.extract_recipe(plan)
+
+
 def test_extract_rejects_unexpected_stage():
     plan = _plan()
     plan["stages"].append({"name": "lift", "segments": []})
@@ -142,6 +156,70 @@ def test_split_stage_rejects_one_big_step():
     with pytest.raises(lp.RecipeError, match="one waypoint step"):
         lp.split_stage("test", points, ["a"], max_excursion=0.45,
                        max_duration=8.0)
+
+
+def _trajectory_message(points, joint_names):
+    return SimpleNamespace(
+        joint_names=list(joint_names),
+        points=[
+            SimpleNamespace(
+                positions=[float(v) for v in point["q"]],
+                time_from_start=SimpleNamespace(
+                    sec=int(point["t"]),
+                    nanosec=int(round((point["t"] - int(point["t"])) * 1e9)),
+                ),
+            )
+            for point in points
+        ],
+    )
+
+
+def test_split_stage_pieces_pass_the_strict_executor_limit():
+    """A near-limit waypoint must not slip through the splitter and fail later."""
+    limit = 0.45
+    joint = ARM[0]
+    # 0.4500000004 rad is inside the old +1e-9 splitter slack, but
+    # validate_arm_segment rejects anything strictly over 0.45 rad.
+    points = [
+        {"t": 0.0, "q": [0.0]},
+        {"t": 1.0, "q": [0.2]},
+        {"t": 2.0, "q": [limit + 4e-10]},
+        {"t": 3.0, "q": [0.4]},
+    ]
+    pieces = lp.split_stage(
+        "test", points, [joint], max_excursion=limit, max_duration=8.0
+    )
+    assert max(piece["validation"]["max_excursion_rad"] for piece in pieces) <= limit
+    limits = SegmentLimits(
+        max_velocity_rad_s=0.6,
+        max_duration_s=8.0,
+        start_tolerance_rad=0.05,
+        max_excursion_rad=limit,
+    )
+    for piece in pieces:
+        msg = _trajectory_message(piece["points"], [joint])
+        # In the live runner the segment starts from the measured pose it was
+        # planned from; the piece's first waypoint is that measured pose.
+        measured = {joint: float(piece["points"][0]["q"][0])}
+        validate_arm_segment(
+            msg, measured, limits, label="piece",
+            excursion_reference="start",
+        )
+
+
+def test_split_stage_keeps_an_exact_limit_waypoint():
+    limit = 0.45
+    joint = ARM[0]
+    points = [
+        {"t": 0.0, "q": [0.0]},
+        {"t": 1.0, "q": [limit]},
+        {"t": 2.0, "q": [limit + 0.1]},
+    ]
+    pieces = lp.split_stage(
+        "test", points, [joint], max_excursion=limit, max_duration=8.0
+    )
+    assert [len(piece["points"]) for piece in pieces] == [2, 2]
+    assert pieces[0]["validation"]["max_excursion_rad"] == pytest.approx(limit)
 
 
 def test_real_staged_fixture_extracts():
@@ -213,3 +291,71 @@ def test_merged_scene_uses_live_table_and_bottle_xy():
     assert merged["bottle"]["cap_top_h_m"] == 0.18
     # the source plan scene must not be mutated
     assert scene["table"]["plane_offset"] == -0.05
+
+
+def _correction_scenes():
+    plan_scene = {
+        "table": {
+            "plane_normal": [0.0, 0.0, 1.0],
+            "plane_offset": -0.05,
+            "x_min": 0.2, "x_max": 1.2, "y_min": -1.0, "y_max": 1.0,
+        },
+        "bottle": {"axis_base_xy": [0.4, 0.0]},
+    }
+    return plan_scene
+
+
+def test_corrected_descent_target_follows_live_bottle_and_table_height():
+    plan_scene = _correction_scenes()
+    theta = math.radians(1.0)
+    live_scene = {
+        "table": {
+            "plane_normal": [math.sin(theta), 0.0, math.cos(theta)],
+            "plane_offset": -0.05,
+        },
+        "bottle": {"axis_base_xy": [0.412, 0.0]},
+    }
+    target = [0.36, -0.045, 0.05]
+    out = lp.corrected_descent_target(plan_scene, live_scene, target)
+    live_table_z = (-0.05 - math.sin(theta) * 0.412) / math.cos(theta)
+    assert out["position"][0] == pytest.approx(0.372)
+    assert out["position"][1] == pytest.approx(-0.045)
+    assert out["position"][2] == pytest.approx(live_table_z + 0.1)
+    assert out["xy_correction_m"] == pytest.approx(0.012)
+    assert out["table_angle_deg"] == pytest.approx(1.0)
+    assert out["target_height_above_table_m"] == pytest.approx(0.1)
+
+
+def test_corrected_descent_target_fails_closed_beyond_bounds():
+    plan_scene = _correction_scenes()
+    with pytest.raises(lp.RecipeError, match="live bottle offset"):
+        lp.corrected_descent_target(
+            plan_scene,
+            {
+                "table": {"plane_normal": [0, 0, 1], "plane_offset": -0.05},
+                "bottle": {"axis_base_xy": [0.421, 0.0]},
+            },
+            [0.36, -0.045, 0.05],
+        )
+    theta = math.radians(2.5)
+    with pytest.raises(lp.RecipeError, match="live table tilt"):
+        lp.corrected_descent_target(
+            plan_scene,
+            {
+                "table": {
+                    "plane_normal": [math.sin(theta), 0.0, math.cos(theta)],
+                    "plane_offset": -0.05,
+                },
+                "bottle": {"axis_base_xy": [0.4, 0.0]},
+            },
+            [0.36, -0.045, 0.05],
+        )
+    with pytest.raises(lp.RecipeError, match="live table height"):
+        lp.corrected_descent_target(
+            plan_scene,
+            {
+                "table": {"plane_normal": [0, 0, 1], "plane_offset": -0.015},
+                "bottle": {"axis_base_xy": [0.4, 0.0]},
+            },
+            [0.36, -0.045, 0.05],
+        )

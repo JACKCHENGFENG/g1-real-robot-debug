@@ -66,6 +66,18 @@ sys.path.insert(0, str(WS / "src"))
 
 import ik  # noqa: E402
 import mujoco_bottle as mb  # noqa: E402
+from g1_core.artifacts import (  # noqa: E402
+    annotate_artifact,
+    git_revision,
+    write_json_atomic,
+)
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE  # noqa: E402
+from g1_moveit.grasp_offsets import (  # noqa: E402
+    descent_retract_targets,
+    retracted_targets,
+    resolve_descent_retract,
+    resolve_retractions,
+)
 
 FIXTURES = WS / "tools" / "fixtures"
 DEFAULT_SOURCE = FIXTURES / "moveit_plan.json"
@@ -279,12 +291,41 @@ def main(argv=None) -> int:
     parser.add_argument("--pre-grasp-height", type=float, default=0.15,
                         help="metres above the grasp target (default 0.15; "
                              "10 cm lets the closed hand touch the bottle)")
+    parser.add_argument(
+        "--target-retract-x", type=float, default=0.0,
+        help="retract the grasp target this many metres towards the robot "
+             "(pelvis -x) so the open hand descends behind the bottle cap "
+             "(default 0 = previous behaviour; max 0.08)",
+    )
+    parser.add_argument(
+        "--pre-grasp-retract-x", type=float, default=None,
+        help="retract the pre-grasp this many metres towards the robot "
+             "(default: same as --target-retract-x, i.e. a vertical descent; "
+             "larger values give a diagonal descent with more cap clearance; "
+             "max 0.10 and must be >= --target-retract-x)",
+    )
+    parser.add_argument(
+        "--descent-retract-x", type=float, default=0.0,
+        help="retract-then-forward descent (I-48): descend vertically at "
+             "grasp_x - this many metres (pre-grasp and intermediate waypoint "
+             "both retracted), then move forward to the un-retracted grasp "
+             "target and close there.  Mutually exclusive with "
+             "--target-retract-x/--pre-grasp-retract-x; default 0; max 0.08",
+    )
     parser.add_argument("--velocity-scale", type=float, default=0.1)
     parser.add_argument("--accel-scale", type=float, default=0.1)
     parser.add_argument("--attempts", type=int, default=30)
     parser.add_argument("--plan-time", type=float, default=30.0)
-    parser.add_argument("--max-segment-excursion", type=float, default=0.45)
-    parser.add_argument("--max-segment-duration", type=float, default=8.0)
+    parser.add_argument(
+        "--ompl-retries", type=int, default=3,
+        help="retry the closed-hand OMPL approach this many times when "
+             "MoveIt rejects the returned path (error_code=-2, e.g. an "
+             "interpolated state clips the table guard); default 3",
+    )
+    parser.add_argument("--max-segment-excursion", type=float,
+                        default=DEFAULT_SAFETY_PROFILE.max_segment_excursion_rad)
+    parser.add_argument("--max-segment-duration", type=float,
+                        default=DEFAULT_SAFETY_PROFILE.max_segment_duration_s)
     parser.add_argument(
         "--table-guard",
         action=argparse.BooleanOptionalAction,
@@ -302,8 +343,15 @@ def main(argv=None) -> int:
              "the old strict joint-space equality check)",
     )
     parser.add_argument(
-        "--table-top-margin", type=float, default=0.020,
+        "--table-top-margin", type=float,
+        default=DEFAULT_SAFETY_PROFILE.plan_table_guard_margin_m,
         help="raise the planning tabletop by this many metres (default 0.020)",
+    )
+    parser.add_argument(
+        "--approach-table-top-margin", type=float, default=0.20,
+        help="tabletop guard margin used for the closed-hand approach only "
+             "(default 0.20 m); the descent later switches back to "
+             "--table-top-margin",
     )
     parser.add_argument(
         "--long-table-y", type=float, default=1.0,
@@ -314,8 +362,29 @@ def main(argv=None) -> int:
         help="the guard table extends to at least this x (default 1.2 m)",
     )
     args = parser.parse_args(argv)
+    try:
+        target_retract_x, pre_grasp_retract_x = resolve_retractions(
+            args.target_retract_x, args.pre_grasp_retract_x
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    try:
+        descent_retract_x = resolve_descent_retract(
+            args.descent_retract_x,
+            args.target_retract_x,
+            args.pre_grasp_retract_x,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if descent_retract_x > 0.0:
+        # I-48: the close point stays un-retracted; only the descent is
+        # retracted.  The pre-grasp sits directly above the retract waypoint.
+        target_retract_x = 0.0
+        pre_grasp_retract_x = descent_retract_x
     if args.table_top_margin < 0.0:
         raise SystemExit("--table-top-margin must be >= 0")
+    if args.ompl_retries < 1:
+        raise SystemExit("--ompl-retries must be >= 1")
     if args.long_table_y <= 0.0 or args.long_table_x_max <= 0.0:
         raise SystemExit("--long-table-y/--long-table-x-max must be > 0")
 
@@ -373,6 +442,7 @@ def main(argv=None) -> int:
             rclpy.spin_once(node, timeout_sec=0.1)
 
         table_guard = {"enabled": False}
+        approach_table_guard = {"enabled": False}
         if args.table_guard:
             from moveit_msgs.msg import PlanningScene, PlanningSceneWorld
             from moveit_plan_state import make_table_object
@@ -383,71 +453,113 @@ def main(argv=None) -> int:
             x_max = max(float(t["x_max"]), float(args.long_table_x_max))
             y_min = min(float(t.get("y_min", -0.35)), -float(args.long_table_y))
             y_max = max(float(t.get("y_max", 0.35)), float(args.long_table_y))
-            guarded_table = make_table_object(
-                scene_for_guard,
-                x_min=x_min,
-                x_max=x_max,
-                y_min=y_min,
-                y_max=y_max,
-                top_margin_m=float(args.table_top_margin),
-            )
-            guarded_table.header.stamp = node.get_clock().now().to_msg()
-            apply_request = ApplyPlanningScene.Request()
-            apply_request.scene = PlanningScene(
-                is_diff=True,
-                world=PlanningSceneWorld(collision_objects=[guarded_table]),
-            )
-            apply_response = call(
-                apply_scene_client, apply_request, 10.0,
-                "apply_planning_scene (table guard)",
-            )
-            if not apply_response.success:
-                raise SystemExit("could not apply the long-table guard to MoveIt")
-            for _ in range(5):
-                rclpy.spin_once(node, timeout_sec=0.1)
-
-            # Read the table back and check that the planner actually got the
-            # longer, raised box; otherwise the planned path is not evidence.
-            verify_request = GetPlanningScene.Request()
-            verify_request.components.components = (
-                PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
-                | PlanningSceneComponents.WORLD_OBJECT_NAMES
-            )
-            verify_response = call(
-                scene_client, verify_request, 5.0,
-                "get_planning_scene (table guard verification)",
-            )
-            table_objects = [
-                obj for obj in verify_response.scene.world.collision_objects
-                if obj.id == "table"
-            ]
-            if len(table_objects) != 1 or not table_objects[0].primitives:
-                raise SystemExit("table guard was applied but the table is missing")
-            dims = table_objects[0].primitives[0].dimensions
-            expected = [x_max - x_min, y_max - y_min, 0.030]
-            if len(dims) != 3 or any(abs(a - b) > 1e-4 for a, b in zip(dims, expected)):
-                raise SystemExit(
-                    f"table guard dimensions mismatch: got {list(dims)}, "
-                    f"expected {expected}"
+            # I-30: the measured table x_min is the minimum x of depth inliers,
+            # so a truncated/occluded near edge can silently under-approximate
+            # the table (2026-12-19: x_min measured 0.333 while the bottle at
+            # 0.333 was visibly supported in front of it; MuJoCo replay dropped
+            # the bottle off the guard edge for ~30 s).  The bottle stands on
+            # the table, so never let the guard start short of the bottle
+            # footprint plus a 20 mm margin; extending toward the robot is
+            # conservative (more collision volume, never less).
+            try:
+                b = scene_for_guard["bottle"]
+                bottle_x = float(b["axis_base_xy"][0])
+                bottle_r = float(b["body_radius_m"])
+                footprint_x_min = bottle_x - bottle_r - 0.020
+                if footprint_x_min < x_min:
+                    print(
+                        f"table guard x_min extended from {x_min:.3f} to "
+                        f"{footprint_x_min:.3f} m to cover the bottle footprint "
+                        f"(x={bottle_x:.3f}, r={bottle_r:.4f})"
+                    )
+                    x_min = footprint_x_min
+            except (KeyError, TypeError, ValueError, IndexError):
+                pass
+            def apply_table_guard(margin: float, label: str):
+                guarded_table = make_table_object(
+                    scene_for_guard,
+                    x_min=x_min,
+                    x_max=x_max,
+                    y_min=y_min,
+                    y_max=y_max,
+                    top_margin_m=float(margin),
                 )
-            table_guard = {
-                "enabled": True,
-                "x_min": x_min,
-                "x_max": x_max,
-                "y_min": y_min,
-                "y_max": y_max,
-                "top_margin_m": float(args.table_top_margin),
-                "note": (
-                    "MoveIt was planned against this larger/raised table box "
-                    "so the approach could not use the measured table's edge "
-                    "or rely on sub-20-mm table clearance."
-                ),
-            }
-            print(
-                "table guard: "
-                f"x=[{x_min:.3f},{x_max:.3f}] y=[{y_min:.3f},{y_max:.3f}] "
-                f"top +{args.table_top_margin * 1000:.0f} mm"
+                guarded_table.header.stamp = node.get_clock().now().to_msg()
+                apply_request = ApplyPlanningScene.Request()
+                apply_request.scene = PlanningScene(
+                    is_diff=True,
+                    world=PlanningSceneWorld(collision_objects=[guarded_table]),
+                )
+                apply_response = call(
+                    apply_scene_client, apply_request, 10.0,
+                    f"apply_planning_scene ({label})",
+                )
+                if not apply_response.success:
+                    raise SystemExit(f"could not apply the {label} to MoveIt")
+                for _ in range(5):
+                    rclpy.spin_once(node, timeout_sec=0.1)
+
+                # Read the table back and check that the planner actually got
+                # the longer, raised box; otherwise the planned path is not
+                # evidence.
+                verify_request = GetPlanningScene.Request()
+                verify_request.components.components = (
+                    PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+                    | PlanningSceneComponents.WORLD_OBJECT_NAMES
+                )
+                verify_response = call(
+                    scene_client, verify_request, 5.0,
+                    f"get_planning_scene ({label} verification)",
+                )
+                table_objects = [
+                    obj for obj in verify_response.scene.world.collision_objects
+                    if obj.id == "table"
+                ]
+                if len(table_objects) != 1 or not table_objects[0].primitives:
+                    raise SystemExit(
+                        f"{label} was applied but the table is missing"
+                    )
+                dims = table_objects[0].primitives[0].dimensions
+                expected = [x_max - x_min, y_max - y_min, 0.030]
+                if len(dims) != 3 or any(
+                    abs(a - b) > 1e-4 for a, b in zip(dims, expected)
+                ):
+                    raise SystemExit(
+                        f"table guard dimensions mismatch at {label}: got "
+                        f"{list(dims)}, expected {expected}"
+                    )
+                print(
+                    f"{label}: "
+                    f"x=[{x_min:.3f},{x_max:.3f}] y=[{y_min:.3f},{y_max:.3f}] "
+                    f"top +{margin * 1000:.0f} mm"
+                )
+                return {
+                    "enabled": True,
+                    "x_min": x_min,
+                    "x_max": x_max,
+                    "y_min": y_min,
+                    "y_max": y_max,
+                    "top_margin_m": float(margin),
+                    "note": (
+                        "MoveIt was planned against this larger/raised table "
+                        "box so the approach could not use the measured table's "
+                        "edge or rely on sub-20-mm table clearance."
+                    ),
+                }
+
+            # Keep the whole closed-hand approach above the high guard.  The
+            # descent is a different phase: it must be allowed to reach the
+            # low grasp pose, so it is switched to the normal 20 mm guard
+            # after the approach has been planned.
+            approach_margin = max(
+                float(args.approach_table_top_margin),
+                float(args.table_top_margin),
             )
+            approach_table_guard = apply_table_guard(
+                approach_margin, "approach table guard"
+            )
+            # Placeholder until the descent phase re-applies the normal guard.
+            table_guard = dict(approach_table_guard)
 
         js = state_holder["js"]
         full_names = list(js.name)
@@ -482,7 +594,29 @@ def main(argv=None) -> int:
         # trajectory must follow the new geometry.  Re-solve the grasp/lift IK
         # from the old values as seeds.
         model, data, scene, base, quat = mb.build_scene()
-        target, R = mb.grasp_pose(scene, base)
+        base_target, R = mb.grasp_pose(scene, base)
+        retract_waypoint = None
+        if descent_retract_x > 0.0:
+            target, pre_target, retract_waypoint = descent_retract_targets(
+                base_target, args.pre_grasp_height, descent_retract_x
+            )
+            print(
+                "retract-then-forward descent: pre-grasp x-"
+                f"{descent_retract_x * 1000:.0f} mm / vertical descent, then "
+                f"forward {descent_retract_x * 1000:.0f} mm to the grasp target"
+            )
+        else:
+            target, pre_target = retracted_targets(
+                base_target,
+                args.pre_grasp_height,
+                target_retract_x,
+                pre_grasp_retract_x,
+            )
+            if target_retract_x > 0.0 or pre_grasp_retract_x > 0.0:
+                print(
+                    f"retracted descent: grasp target x-{target_retract_x * 1000:.0f} mm, "
+                    f"pre-grasp x-{pre_grasp_retract_x * 1000:.0f} mm towards the robot"
+                )
         target_err = float(np.linalg.norm(source_target - target))
         rot_err = float(np.linalg.norm(ik._axis_angle(source_R @ R.T)))
         print(f"source target vs current scene: pos {target_err * 1000:.2f} mm, "
@@ -509,7 +643,6 @@ def main(argv=None) -> int:
         if lift_pos > 5e-4 or lift_rot > 2e-3:
             raise SystemExit("lift IK did not converge at the current waist")
 
-        pre_target = target + np.array([0.0, 0.0, args.pre_grasp_height])
         q_pre, pre_pos, pre_rot = ik.solve(
             model, data, pre_target, R, ARM, q_g, side="right", max_iter=600
         )
@@ -570,11 +703,24 @@ def main(argv=None) -> int:
             constraint.weight = 1.0
             goal.joint_constraints.append(constraint)
         mpr.goal_constraints = [goal]
-        response = call(plan_client, request, args.plan_time + 60.0,
-                        "plan_kinematic_path (closed-hand approach)")
-        code = response.motion_plan_response.error_code.val
+        response = None
+        code = None
+        for attempt in range(1, args.ompl_retries + 1):
+            response = call(plan_client, request, args.plan_time + 60.0,
+                            "plan_kinematic_path (closed-hand approach)")
+            code = response.motion_plan_response.error_code.val
+            if code == 1:
+                break
+            if attempt < args.ompl_retries:
+                print(
+                    f"  OMPL approach attempt {attempt}/{args.ompl_retries} "
+                    f"returned error_code={code}; retrying"
+                )
         if code != 1:
-            raise SystemExit(f"plan_kinematic_path failed: error_code={code}")
+            raise SystemExit(
+                f"plan_kinematic_path failed: error_code={code} "
+                f"after {args.ompl_retries} attempt(s)"
+            )
         tr = response.motion_plan_response.trajectory
         names = list(tr.joint_trajectory.joint_names)
         if set(names) != set(ARM):
@@ -592,6 +738,24 @@ def main(argv=None) -> int:
             {"t": float(t), "q": [float(v) for v in q]} for t, q in points
         ]
 
+        # The high approach guard would reject the low grasp pose.  Switch the
+        # planning scene to the normal descent guard only after the high
+        # closed-hand approach is complete.
+        descent_guard_validity = open_validity
+        if args.table_guard:
+            print("switching to the descent table guard ...")
+            table_guard = apply_table_guard(
+                float(args.table_top_margin), "descent table guard"
+            )
+            descent_guard_validity = state_validity(
+                state_pre_open, "pre-grasp (descent guard, hand open)"
+            )
+            if not descent_guard_validity.valid:
+                raise SystemExit(
+                    "pre-grasp is invalid with the hand open under the "
+                    "descent table guard; refusing"
+                )
+
         # ---- Cartesian descent with the hand open
         print("planning open-hand Cartesian descent ...")
         qx, qy, qz, qw = quat_xyzw_from_matrix(R)
@@ -599,12 +763,23 @@ def main(argv=None) -> int:
             position=Point(x=float(target[0]), y=float(target[1]), z=float(target[2])),
             orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
         )
+        waypoints = [pose_goal]
+        if retract_waypoint is not None:
+            pose_retract = Pose(
+                position=Point(
+                    x=float(retract_waypoint[0]),
+                    y=float(retract_waypoint[1]),
+                    z=float(retract_waypoint[2]),
+                ),
+                orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
+            )
+            waypoints = [pose_retract, pose_goal]
         creq = GetCartesianPath.Request()
         creq.header.frame_id = "pelvis"
         creq.start_state = state_pre_open
         creq.group_name = "right_arm"
         creq.link_name = "right_grasp_link"
-        creq.waypoints = [pose_goal]
+        creq.waypoints = waypoints
         creq.max_step = 0.005
         creq.jump_threshold = 0.0
         creq.avoid_collisions = True
@@ -703,13 +878,16 @@ def main(argv=None) -> int:
             "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "method": "MoveIt2 offline stack: OMPL to pre-grasp with right hand "
                       "closed + /check_state_validity with hand open + "
-                      "Cartesian descent with hand open; long/raised table "
-                      "guard used when enabled",
+                      "Cartesian descent with hand open; high elevated table "
+                      "guard for the approach and normal guard for the descent",
             "domain": "isolated ROS_DOMAIN_ID (not 0)",
             "source_plan": str(args.source_plan),
             "target": {
                 "grasp_height_above_table": float(mb.GRASP_HEIGHT),
                 "target_dy": float(mb.TARGET_DY),
+                "target_retract_x_m": float(target_retract_x),
+                "pre_grasp_retract_x_m": float(pre_grasp_retract_x),
+                "descent_retract_x_m": float(descent_retract_x),
                 "grasp_link_position_pelvis": [float(v) for v in target],
                 "grasp_link_orientation_xyzw": quat_xyzw_from_matrix(R),
                 "q_g": [float(v) for v in q_g],
@@ -733,6 +911,7 @@ def main(argv=None) -> int:
                 "planning_scene_objects": sorted(scene_ids),
             },
             "table_guard": table_guard,
+            "approach_table_guard": approach_table_guard,
             "joint_names": ARM,
             "stages": stages,
             "start_state": {
@@ -751,11 +930,18 @@ def main(argv=None) -> int:
                 "q_pre_fk_rot_err_rad": pre_rot_err,
                 "pre_grasp_closed_hand_valid": bool(closed_validity.valid),
                 "pre_grasp_open_hand_valid": bool(open_validity.valid),
+                "pre_grasp_open_hand_valid_descent_guard": bool(
+                    descent_guard_validity.valid
+                ),
                 "pre_grasp_closed_contacts": [
                     f"{c.contact_body_1} x {c.contact_body_2}" for c in closed_validity.contacts
                 ],
                 "pre_grasp_open_contacts": [
                     f"{c.contact_body_1} x {c.contact_body_2}" for c in open_validity.contacts
+                ],
+                "pre_grasp_open_contacts_descent_guard": [
+                    f"{c.contact_body_1} x {c.contact_body_2}"
+                    for c in descent_guard_validity.contacts
                 ],
                 "current_state_valid": bool(current_validity.valid),
                 "current_state_contacts": [
@@ -766,7 +952,14 @@ def main(argv=None) -> int:
                 "right_hand_fixture_error_rad": hand_error,
             },
         }
-        args.out.write_text(json.dumps(out, indent=1))
+        out = annotate_artifact(
+            out,
+            kind="staged_plan",
+            producer="tools/moveit_plan_staged.py",
+            safety_profile=DEFAULT_SAFETY_PROFILE,
+            provenance={"code": git_revision(WS)},
+        )
+        write_json_atomic(args.out, out)
         print(f"saved {args.out}")
     finally:
         node.destroy_node()

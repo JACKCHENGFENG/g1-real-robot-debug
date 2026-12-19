@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+
+from g1_core.world import WorldProvider
+
 from .config import AgentConfig
 from .runtime.agent import AgentRuntime
 from .runtime.planner import ChatModel
@@ -13,11 +19,30 @@ from .tools.plans import (
     build_read_plan_tool,
 )
 from .tools.preflight import build_preflight_tool
+from .tools.rsi import (
+    build_get_episode_tool,
+    build_get_policy_tool,
+    build_get_scorecard_tool,
+    build_list_episodes_tool,
+    build_search_incidents_tool,
+    build_suggest_policy_patch_tool,
+)
 from .tools.world import build_world_state_tool
+from .world.live import LiveWorldProvider
 from .world.state import WorldStore
 
 
-def build_world_store(config: AgentConfig) -> WorldStore:
+def build_world_store(config: AgentConfig) -> WorldProvider:
+    if config.world_source == "live":
+        return LiveWorldProvider(
+            config.workspace,
+            config.fixtures_dir,
+            scene_url=config.live_scene_url,
+            stale_after_s=config.world_stale_after_s,
+            ros_timeout_s=config.live_ros_timeout_s,
+            scene_frames=config.live_scene_frames,
+            scene_timeout_s=config.live_scene_timeout_s,
+        )
     return WorldStore(
         config.workspace,
         config.fixtures_dir,
@@ -26,14 +51,23 @@ def build_world_store(config: AgentConfig) -> WorldStore:
 
 
 def build_tool_context(config: AgentConfig) -> ToolContext:
-    return ToolContext(
-        workspace=config.workspace,
-        metadata={"config_path": str(config.config_path) if config.config_path else None},
-    )
+    metadata = {
+        "config_path": str(config.config_path) if config.config_path else None
+    }
+    approval_path = os.environ.get("G1_AGENT_APPROVAL")
+    if approval_path:
+        path = Path(approval_path).expanduser()
+        if not path.is_absolute():
+            path = config.workspace / path
+        metadata["approval"] = json.loads(path.read_text(encoding="utf-8"))
+    artifact_id = os.environ.get("G1_AGENT_PLAN_ARTIFACT_ID")
+    if artifact_id:
+        metadata["plan_artifact_id"] = artifact_id
+    return ToolContext(workspace=config.workspace, metadata=metadata)
 
 
 def build_registry(
-    config: AgentConfig, *, world: WorldStore | None = None
+    config: AgentConfig, *, world: WorldProvider | None = None
 ) -> ToolRegistry:
     world_store = world or build_world_store(config)
     registry = ToolRegistry()
@@ -47,6 +81,13 @@ def build_registry(
             tolerance_rad=config.plan_start_tolerance_rad,
         )
     )
+    # P1 offline RSI tools (all read-only; suggest_policy_patch is in-memory).
+    registry.register(build_list_episodes_tool(config.workspace))
+    registry.register(build_get_episode_tool(config.workspace))
+    registry.register(build_search_incidents_tool(config.workspace))
+    registry.register(build_get_scorecard_tool(config.workspace))
+    registry.register(build_get_policy_tool(config.workspace))
+    registry.register(build_suggest_policy_patch_tool(config.workspace))
     register_skills(registry, mode=config.mode)
     return registry
 

@@ -174,6 +174,36 @@ def test_gravity_feedforward_ignores_inactive_joints():
     assert frame.tau[22] == 0.0
 
 
+def test_gravity_feedforward_can_include_the_waist_when_allowed():
+    """I-40: optional waist gravity FF; same kp/kd, only tau is added."""
+    frame = tj.build_hold_frame({i: 0.0 for i in tj.arm_sdk_joints(29)}, weight=1.0)
+    before_kp = frame.kp.copy()
+    before_kd = frame.kd.copy()
+    applied = tj.apply_gravity_feedforward(
+        frame,
+        {12: 0.0, 13: 2.04, 14: -6.82, 22: -6.0},
+        scale=1.0,
+        allowed_joints=tj.arm_sdk_joints(29),
+    )
+    assert applied[13] == pytest.approx(2.04)
+    assert applied[14] == pytest.approx(-6.82)
+    assert applied[22] == pytest.approx(-6.0)
+    assert frame.tau[14] == pytest.approx(-6.82)
+    assert frame.tau[22] == pytest.approx(-6.0)
+    assert frame.kp[14] == pytest.approx(240.0)
+    assert frame.kd[14] == pytest.approx(6.0)
+    assert np.array_equal(frame.kp, before_kp)
+    assert np.array_equal(frame.kd, before_kd)
+
+
+def test_gravity_waist_is_an_explicit_parser_option():
+    default = tj.build_parser().parse_args([])
+    assert default.gravity_waist is False
+    enabled = tj.build_parser().parse_args(["--gravity-ff", "--gravity-waist"])
+    assert enabled.gravity_ff is True
+    assert enabled.gravity_waist is True
+
+
 # --------------------------------------------------------------------------
 # Trajectory interpolation
 # --------------------------------------------------------------------------

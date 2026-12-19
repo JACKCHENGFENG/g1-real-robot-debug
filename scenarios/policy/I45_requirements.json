@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "kind": "policy_replay_requirements",
+  "source": "I-45 / 20261219T080459Z-grasp_execute-743199-ab7399 (2026-12-19 17:04-17:07)",
+  "description": "Policy coverage requirements derived from what the I-45 run actually needed to progress from approach to descent. They are offline replay evidence, not a robot safety certification.",
+  "requirements": [
+    {
+      "id": "pre_grasp_25cm",
+      "path": "grasp.pre_grasp_height_m",
+      "op": ">=",
+      "value": 0.25,
+      "evidence": "I-45 plan used 25 cm pre-grasp; 25 cm was selected in I-44 for ~100 mm camera-to-cap line-of-sight clearance."
+    },
+    {
+      "id": "q_pre_goal_tolerance_51mrad",
+      "path": "grasp.checkpoint_tolerance_rad",
+      "op": ">=",
+      "value": 0.0512,
+      "evidence": "q_pre piece 5/5 ended with error_code=-5 at 51.2 mrad; 0.08 rad checkpoint tolerance let I-45 reach q_pre."
+    },
+    {
+      "id": "anchor_occlusion_grace_7.49s",
+      "path": "perception.live_scene_anchor_grace_s",
+      "op": ">=",
+      "value": 7.49,
+      "evidence": "Descent pre-plan orange-cap height error used a last-valid orange_cap from 7.49 s earlier under a 20 s grace."
+    },
+    {
+      "id": "descent_outlier_grace_8s",
+      "path": "perception.live_scene_anchor_grace_s",
+      "op": ">=",
+      "value": 8.0,
+      "evidence": "At descent piece 2 the live bottle centre jumped 30.1 mm; >0 grace enables the bounded descent-only outlier fallback (I-46), and 8 s covers the observed 7.49 s interval."
+    },
+    {
+      "id": "table_tilt_2.98deg",
+      "path": "grasp.live_table_angle_tol_deg",
+      "op": ">=",
+      "value": 2.98,
+      "evidence": "I-45 descent pre-plan measured table tilt 2.98 deg; 4 deg override was required to allow the bounded target correction."
+    },
+    {
+      "id": "target_correction",
+      "path": "grasp.live_target_correction",
+      "op": "==",
+      "value": true,
+      "evidence": "I-45 descent target correction xy=(-5.0,+5.5) mm, dz=+20.4 mm, tilt 2.86 deg was needed to reach the live bottle."
+    },
+    {
+      "id": "auto_return_retry_2",
+      "path": "recovery.return_attempts",
+      "op": ">=",
+      "value": 2,
+      "evidence": "I-45 first auto retrace failed -5 after 19.5 s while the arm was healthy/non-rest; I-45 added one same-stack retry."
+    }
+  ],
+  "unresolved_risks": [
+    {
+      "id": "thermal_peak_114c",
+      "note": "I-45 j22 winding reached 114 C while the arm waited at q_pre after the first return failure; the candidate policy has no thermal budget/pause-resume control yet."
+    },
+    {
+      "id": "auto_return_retry_real_unverified",
+      "note": "The new failure_recovery retry and descent outlier fallback were unit-tested but not real-robot retested."
+    },
+    {
+      "id": "perception_outlier_false_accept",
+      "note": "The bounded outlier fallback trusts the most recent valid orange_cap within grace; a real 30 mm bottle move during descent would be masked until the grace expires."
+    }
+  ],
+  "promotion_blockers": [
+    "thermal_peak_114c",
+    "auto_return_retry_real_unverified"
+  ]
+}

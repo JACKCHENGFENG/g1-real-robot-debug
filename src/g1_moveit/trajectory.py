@@ -38,92 +38,43 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-NUM_G1_MOTORS = 29
-MOTOR_ARRAY_SIZE = 35
-WEIGHT_INDEX = 29  # motor_cmd[29].q carries the arm_sdk hand-over weight
-
-# Arm joints driven through /arm_sdk, per DoF variant. Waist is included: the
-# arm SDK owns 12-14 as well, and MoveIt plans the waist as part of the chain.
-ARM_SDK_JOINTS_29: Tuple[int, ...] = tuple(range(12, 15)) + tuple(range(15, 29))
-ARM_SDK_JOINTS_23: Tuple[int, ...] = (
-    (12,) + tuple(range(15, 20)) + tuple(range(22, 27))
+from g1_core.robot_model import (
+    ARM_SDK_JOINTS_23,
+    ARM_SDK_JOINTS_29,
+    DEFAULT_GRAVITY_JOINTS,
+    GAIN_TABLE,
+    GRAVITY_JOINTS_WITH_WAIST,
+    HANDOVER_REST_Q,
+    JOINT_LIMITS,
+    MOTOR_ARRAY_SIZE,
+    NUM_G1_MOTORS,
+    URDF_JOINT_NAMES,
+    WEIGHT_INDEX,
+    arm_sdk_joints,
 )
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY
+from g1_core.session import CommandState, ensure_transition
 
-URDF_JOINT_NAMES: Tuple[str, ...] = (
-    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
-    "left_knee_joint", "left_ankle_pitch_joint", "left_ankle_roll_joint",
-    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
-    "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
-    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
-    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
-    "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
-    "left_wrist_yaw_joint",
-    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint",
-    "right_elbow_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint",
-    "right_wrist_yaw_joint",
-)
+# The motor tables live in g1_core.robot_model so the trajectory node, state
+# bridge, gravity model, teleop and agent cannot drift apart.
+DEFAULT_HANDOVER_REST_Q: Dict[int, float] = HANDOVER_REST_Q
 
-GAIN_TABLE: Dict[int, Tuple[float, float]] = {
-    # Arms: the values the reference arm_sdk example uses. Do NOT raise these
-    # to stiffen tracking: kp=150/kd=3 was tried on 2026-12-14 to kill the
-    # ~0.17 rad gravity droop at full reach, and the arm oscillated violently.
-    # The droop has to be handled by commanding past it, not by gain.
-    15: (60.0, 1.5), 16: (60.0, 1.5), 17: (60.0, 1.5), 18: (60.0, 1.5),
-    19: (60.0, 1.5), 20: (60.0, 1.5), 21: (60.0, 1.5),
-    22: (60.0, 1.5), 23: (60.0, 1.5), 24: (60.0, 1.5), 25: (60.0, 1.5),
-    26: (60.0, 1.5), 27: (60.0, 1.5), 28: (60.0, 1.5),
-    # Waist holds more of the body up, so it gets 4x the gains.
-    12: (240.0, 6.0), 13: (240.0, 6.0), 14: (240.0, 6.0),
-}
-
-JOINT_LIMITS: Dict[int, Tuple[float, float]] = {
-    12: (-2.618, 2.618), 13: (-0.52, 0.52), 14: (-0.52, 0.52),
-    15: (-3.0892, 2.6704), 16: (-1.5882, 2.2515), 17: (-2.618, 2.618),
-    18: (-1.0472, 2.0944), 19: (-1.972222054, 1.972222054),
-    20: (-1.614429558, 1.614429558), 21: (-1.614429558, 1.614429558),
-    22: (-3.0892, 2.6704), 23: (-2.2515, 1.5882), 24: (-2.618, 2.618),
-    25: (-1.0472, 2.0944), 26: (-1.972222054, 1.972222054),
-    27: (-1.614429558, 1.614429558), 28: (-1.614429558, 1.614429558),
-}
-
-# Weight ramp used by the reference implementation: 1.0 over 2.0 s.
-DEFAULT_WEIGHT_RATE = 0.5  # per second
-DEFAULT_MAX_VELOCITY = 0.5  # rad/s, matching the reference max_joint_velocity
-DEFAULT_TRAJECTORY_TIMEOUT = 1.0  # s without a new trajectory -> hold last pose
+# Defaults for the check applied to EVERY incoming trajectory, whatever sent it
+# (execute_plan.py, MoveIt's execution manager, or the RViz Execute button).
+# They come from the single versioned SafetyProfile; the names stay for
+# compatibility with existing callers and tests.
+DEFAULT_WEIGHT_RATE = _SAFETY.weight_rate_per_s
+DEFAULT_MAX_VELOCITY = _SAFETY.command_velocity_rad_s
+DEFAULT_TRAJECTORY_TIMEOUT = _SAFETY.trajectory_timeout_s
+DEFAULT_MAX_EXCURSION = _SAFETY.max_excursion_rad
+DEFAULT_START_TOLERANCE = _SAFETY.incoming_start_tolerance_rad
+DEFAULT_MAX_PLAN_VELOCITY = _SAFETY.max_plan_velocity_rad_s
+DEFAULT_HANDOVER_REST_TOLERANCE = _SAFETY.handover_rest_tolerance_rad
 
 DEFAULT_TRAJECTORY_TOPIC = "/g1_arm_trajectory"
 DEFAULT_ARM_SDK_TOPIC = "/arm_sdk"
 DEFAULT_STATE_TOPIC = "/lowstate"
 DEFAULT_ACTION_NAME = "/g1_arm_controller/follow_joint_trajectory"
-
-# Defaults for the check applied to EVERY incoming trajectory, whatever sent it
-# (execute_plan.py, MoveIt's execution manager, or the RViz Execute button).
-DEFAULT_MAX_EXCURSION = 0.6      # rad any joint may travel from its current pose
-DEFAULT_START_TOLERANCE = 0.10   # rad the first waypoint may differ from measured
-DEFAULT_MAX_PLAN_VELOCITY = 0.6  # rad/s implied between waypoints
-
-# Gravity feed-forward is opt-in and applies to both arms.  The right arm
-# drives the bottle grasp; the left arm holds its measured pose during the
-# arm_sdk session.  Left-arm feed-forward was added after the I-14 arm-sdk
-# handover droop (left closed hand into the hip).
-DEFAULT_GRAVITY_JOINTS: Tuple[int, ...] = tuple(range(15, 29))
-
-# Rest pose of the built-in standing controller for the arm-sdk joints,
-# measured on 2026-12-17 after a reboot.  A fresh /arm_sdk stack must start
-# from this pose: with weight 0 the built-in controller owns the arms, and
-# its target is this rest pose.  Starting a fresh ramp from a lifted arm lets
-# the built-in controller pull it back during the ramp even if our hold
-# target is fixed (docs/incidents.md I-23).  Keep the current stack engaged
-# for a return from a lifted pose; do not stop and start a new stack there.
-DEFAULT_HANDOVER_REST_Q: Dict[int, float] = {
-    12: 0.00039, 13: -0.0005, 14: -0.0339,
-    15: 0.29086, 16: 0.20498, 17: -0.02574, 18: 0.98599,
-    19: 0.06331, 20: 0.05152, 21: 0.00682,
-    22: 0.29013, 23: -0.20965, 24: 0.03082, 25: 0.98375,
-    26: -0.10617, 27: 0.04828, 28: -0.00131,
-}
-DEFAULT_HANDOVER_REST_TOLERANCE = 0.10  # rad, any arm-sdk joint
-
 
 
 # --------------------------------------------------------------------------
@@ -155,14 +106,6 @@ class LowCmdFrame:
 
     def is_released(self) -> bool:
         return self.weight <= 0.0 and not np.any(self.kp > 0.0)
-
-
-def arm_sdk_joints(dof: int = NUM_G1_MOTORS) -> Tuple[int, ...]:
-    if dof == 23:
-        return ARM_SDK_JOINTS_23
-    if dof == 29:
-        return ARM_SDK_JOINTS_29
-    raise ValueError(f"dof must be 23 or 29, got {dof!r}")
 
 
 def build_hold_frame(
@@ -440,14 +383,6 @@ def validate_incoming_trajectory(
 # Commander state machine
 # --------------------------------------------------------------------------
 
-class CommandState:
-    IDLE = "idle"
-    ENGAGING = "engaging"
-    RUNNING = "running"
-    HOLDING = "holding"
-    RELEASING = "releasing"
-
-
 class ArmSdkCommander:
     """Turns trajectories into ``/arm_sdk`` frames, one tick at a time.
 
@@ -538,7 +473,7 @@ class ArmSdkCommander:
             # toward a later waypoint -- on hardware that is a visible jerk.
             # The clock is armed in tick() once weight reaches 1.0.
             self._capture_engage_hold()
-            self.state = CommandState.ENGAGING
+            self._set_state(CommandState.ENGAGING)
             self._run_start = None
         elif self.state == CommandState.ENGAGING:
             # Still ramping in: keep the ramp, just replace the path. The clock
@@ -550,7 +485,7 @@ class ArmSdkCommander:
             # immediately. Forgetting to leave HOLDING was a real bug -- the
             # second goal of a sequence was accepted, reported success after the
             # settle timeout, and never moved the arm.
-            self.state = CommandState.RUNNING
+            self._set_state(CommandState.RUNNING)
             self._run_start = float(now)
 
     def motion_elapsed(self, now: float) -> float:
@@ -565,7 +500,7 @@ class ArmSdkCommander:
         if self.state in (CommandState.IDLE,):
             self.weight = 0.0
             return
-        self.state = CommandState.RELEASING
+        self._set_state(CommandState.RELEASING)
 
     def request_hold(self) -> None:
         """Keep control and hold the measured pose (cancellation/fault).
@@ -583,11 +518,16 @@ class ArmSdkCommander:
             )
             self._target[idx] = self._desired[idx]
         self.weight = 1.0
-        self.state = CommandState.HOLDING
+        self._set_state(CommandState.HOLDING)
         self.manual_hold = True
         self._run_start = None
 
     # -- helpers -----------------------------------------------------------
+
+    def _set_state(self, target: str) -> None:
+        """Change ownership state through the shared legal-transition guard."""
+        ensure_transition(self.state, target)
+        self.state = target
 
     def joint_index_for(self, name: str) -> int:
         """Map a URDF joint name to its motor index, or ``-1`` if unknown."""
@@ -650,7 +590,7 @@ class ArmSdkCommander:
                 )
                 self._target[idx] = self._desired[idx]
             if self.weight >= 1.0:
-                self.state = CommandState.RUNNING
+                self._set_state(CommandState.RUNNING)
                 # Arm the trajectory clock only now, so t=0 means "the arms are
                 # actually ours". Without this the path skips its first
                 # weight_ramp seconds and the arm jerks toward a later waypoint.
@@ -661,7 +601,7 @@ class ArmSdkCommander:
             elapsed = self.motion_elapsed(now)
             if elapsed - self.trajectory.duration > self.trajectory_timeout:
                 # The trajectory should have finished long ago; stop chasing it.
-                self.state = CommandState.HOLDING
+                self._set_state(CommandState.HOLDING)
             else:
                 desired = self.trajectory.sample(min(elapsed, self.trajectory.duration))
                 for name, value in desired.items():
@@ -676,7 +616,7 @@ class ArmSdkCommander:
         elif self.state == CommandState.RELEASING:
             self.weight = max(0.0, self.weight - self.weight_rate * dt)
             if self.weight <= 0.0:
-                self.state = CommandState.IDLE
+                self._set_state(CommandState.IDLE)
                 # One final empty frame so the robot knows the hand-over is done.
                 self.frames_emitted += 1
                 return build_hold_frame(
@@ -760,6 +700,7 @@ def make_node_class():
                 "handover_rest_tolerance", DEFAULT_HANDOVER_REST_TOLERANCE
             )
             self.declare_parameter("gravity_ff", False)
+            self.declare_parameter("gravity_waist", False)
             self.declare_parameter("gravity_scale", 1.0)
             self.declare_parameter("gravity_model", "")
             self.declare_parameter("serve_action", True)
@@ -786,6 +727,7 @@ def make_node_class():
                     f"{self.handover_rest_tolerance}"
                 )
             self.gravity_ff = bool(self.get_parameter("gravity_ff").value)
+            self.gravity_waist = bool(self.get_parameter("gravity_waist").value)
             self.gravity_scale = float(self.get_parameter("gravity_scale").value)
             self.gravity_model = str(self.get_parameter("gravity_model").value)
             if self.gravity_ff and not (0.0 < self.gravity_scale <= 1.0):
@@ -820,14 +762,20 @@ def make_node_class():
                 # must not need the gravity model at all.
                 from .gravity import GravityFeedforward
 
+                gravity_joints = (
+                    GRAVITY_JOINTS_WITH_WAIST
+                    if self.gravity_waist
+                    else DEFAULT_GRAVITY_JOINTS
+                )
                 self.gravity = GravityFeedforward(
                     model_path=self.gravity_model or None,
-                    joints=DEFAULT_GRAVITY_JOINTS,
+                    joints=gravity_joints,
                 )
                 self.gravity_applied: Dict[int, float] = {}
                 self.get_logger().info(
                     f"gravity feed-forward enabled on joints "
-                    f"{list(DEFAULT_GRAVITY_JOINTS)} at scale {self.gravity_scale}"
+                    f"{list(gravity_joints)} at scale {self.gravity_scale}"
+                    + (" (including waist 12-14)" if self.gravity_waist else "")
                 )
             self.cmd_pub = self.create_publisher(LowCmd, self.arm_sdk_topic, qos)
             self.create_subscription(LowState, self.state_topic, self._on_state, qos)
@@ -1059,8 +1007,32 @@ def make_node_class():
                             # Never report success for a motion that did not
                             # arrive: MoveIt would believe the arm is there and
                             # plan the next move from a fiction.
+                            detail = ""
+                            if self._measured_q is not None:
+                                known = [
+                                    (i, v) for i, v in final_positions.items()
+                                    if i >= 0
+                                ]
+                                if known:
+                                    worst_i, worst_target = max(
+                                        known,
+                                        key=lambda item: abs(
+                                            self._measured_q[item[0]] - item[1]
+                                        ),
+                                    )
+                                    worst_name = (
+                                        URDF_JOINT_NAMES[worst_i]
+                                        if worst_i < len(URDF_JOINT_NAMES)
+                                        else f"joint[{worst_i}]"
+                                    )
+                                    detail = (
+                                        f" (worst {worst_name}: measured "
+                                        f"{self._measured_q[worst_i]:+.3f}, target "
+                                        f"{worst_target:+.3f})"
+                                    )
                             self.get_logger().error(
-                                f"settle timeout: still {lag:.3f} rad from target"
+                                f"settle timeout: still {lag:.3f} rad from "
+                                f"target{detail}"
                             )
                             failure = FollowJointTrajectory.Result()
                             failure.error_code = getattr(
@@ -1211,6 +1183,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gravity-ff", action="store_true",
                    help="add model gravity torque on both arms to motor_cmd[].tau; "
                         "does not change kp/kd")
+    p.add_argument("--gravity-waist", action="store_true",
+                   help="with --gravity-ff, also feed model gravity torque at "
+                        "the waist joints 12-14 (reduces torso sag under arm "
+                        "load without raising kp/kd)")
     p.add_argument("--gravity-scale", type=float, default=1.0,
                    help="scale in (0, 1] on the model gravity feed-forward")
     p.add_argument("--gravity-model", default="",
@@ -1259,6 +1235,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         _make_param("max_plan_velocity", args.max_plan_velocity),
         _make_param("handover_rest_tolerance", args.handover_rest_tolerance),
         _make_param("gravity_ff", args.gravity_ff),
+        _make_param("gravity_waist", args.gravity_waist),
         _make_param("gravity_scale", args.gravity_scale),
         _make_param("gravity_model", args.gravity_model),
         _make_param("serve_action", not args.no_action),

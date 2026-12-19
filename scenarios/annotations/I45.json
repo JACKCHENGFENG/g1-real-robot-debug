@@ -1,0 +1,16 @@
+{
+  "incident_ids": ["I-45"],
+  "manual_recovery": {
+    "script": "scripts/return_right_arm.sh",
+    "result": "success",
+    "rest_deviation_rad": 0.0125,
+    "rest_deviation_joint": "right_shoulder_yaw_joint",
+    "log": "log/g1_agent/return_after_live_scene_fault_2026-12-19.log",
+    "note": "Manual retry in the same engaged stack after failure_recovery left_engaged; j22 winding was read at 114 C at 17:06:54 before the manual return; rest 0.0125 rad at 17:07:24."
+  },
+  "operator_observations": {
+    "j22_peak_winding_c": 114.0,
+    "arm_health_read_at": "2026-12-19T17:06:54+09:00"
+  },
+  "notes": "I-45 run: approach/q_pre/open/descent piece 1 succeeded; descent piece 2 stopped on a 30.1 mm live bottle-centre outlier; first auto retrace failed -5 and left the arm engaged; manual return succeeded. I-45/I-46 fixes are in the tree but were not real-robot retested as of this episode."
+}

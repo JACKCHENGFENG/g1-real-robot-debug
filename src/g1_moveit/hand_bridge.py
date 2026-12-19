@@ -52,20 +52,17 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Sequence, Tuple
 
-FINGERS: Tuple[str, ...] = (
-    "thumb_0",
-    "thumb_1",
-    "thumb_2",
-    "middle_0",
-    "middle_1",
-    "index_0",
-    "index_1",
+from g1_core.robot_model import (
+    FINGER_NAMES as FINGERS,
+    LEFT_HAND_JOINTS,
+    RIGHT_HAND_JOINTS,
 )
 
 SIDES: Tuple[str, ...] = ("left", "right")
 
 JOINT_NAMES: Dict[str, Tuple[str, ...]] = {
-    side: tuple(f"{side}_hand_{n}_joint" for n in FINGERS) for side in SIDES
+    "left": LEFT_HAND_JOINTS,
+    "right": RIGHT_HAND_JOINTS,
 }
 
 #: URDF position limits, same order as :data:`FINGERS`. The right hand is the

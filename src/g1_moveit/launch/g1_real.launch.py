@@ -44,6 +44,7 @@ IN_SOURCE_TREE = SRC.name == "src"  # "share" once installed by colcon
 if IN_SOURCE_TREE:
     sys.path.insert(0, str(SRC))
 from g1_moveit import model  # noqa: E402  (needs the path above)
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY  # noqa: E402
 
 
 def _workspace_root() -> Path:
@@ -83,10 +84,11 @@ LAUNCH_ARGS = (
     ("rate_hz", "500.0", "publish rate on /arm_sdk"),
     ("max_velocity", "0.3", "per-joint slew limit, rad/s"),
     ("weight_rate", "0.25", "arm_sdk hand-over ramp, 1/s"),
-    ("handover_rest_tolerance", "0.10",
+    ("handover_rest_tolerance", str(_SAFETY.handover_rest_tolerance_rad),
      "max rad arm-sdk joint may differ from rest before a fresh handover is refused"),
     ("auto_release_after", "2.0", "release the arms after N s without a goal"),
     ("gravity_ff", "false", "feed model gravity torque into motor_cmd[].tau (both arms)"),
+    ("gravity_waist", "false", "with gravity_ff, also feed gravity torque at waist joints 12-14"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
     ("hand", "true", "start the Dex3 hand bridge"),
     ("rviz", "true", "start RViz2"),
@@ -180,6 +182,8 @@ def _launch_setup(context: LaunchContext) -> list:
     ]
     if arg["gravity_ff"].lower() == "true":
         trajectory_cmd += ["--gravity-ff", "--gravity-scale", arg["gravity_scale"]]
+        if arg["gravity_waist"].lower() == "true":
+            trajectory_cmd += ["--gravity-waist"]
     trajectory_executor = ExecuteProcess(
         cmd=trajectory_cmd,
         output="screen",

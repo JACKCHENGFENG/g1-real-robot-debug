@@ -146,7 +146,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q     # 340 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 660 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
@@ -216,6 +216,75 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 arm_sdk 会话里，每个臂段前从当前实测状态和实时场景重新规划。它仍要求用户先看
 数字并确认。完整流程、当前场景/计划数字和限制见
 [docs/fast-grasp.md](docs/fast-grasp.md)。
+
+**2026-12-19 真机进展（I-47/I-48）**：17:54 无回撤 25 cm 在下探第 2 段
+`settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加 20 mm 目标
+回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了瓶子，未抓住
+（瓶子被推后 ~20 mm，实时目标修正跟随，手在瓶后 ~26 mm 合手）。已实现
+**retract-then-forward**（`prepare --descent-retract-x`：回撤竖直下降 →
+前移到原抓取目标 → 合手）和 **`execute --return-after-close`**（opt-in，
+同栈先回 rest 再停栈）；离线 C40 的 MuJoCo 抬升 72.3 mm，**尚未真机复测**。
+交接容差门禁的两处不一致也已修复。全仓当前 **722 passed**；机器人已断电重启，
+控制 PC 侧目前离线/NO-CARRIER。下一次开机后必须重新 `prepare`、展示数字并
+等明确确认。详见 [docs/incidents.md](docs/incidents.md) I-47/I-48。
+
+## 6.8 自进化（有界 RSI）架构评估
+
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、42 条事故记录、
+720+ 个测试（I-48 后 722）和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
+PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
+**P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、
+8 个 golden 场景、PolicyBundle（baseline + candidate）、策略回放 coverage
+（2/7 -> 7/7）、候选 scorecard、708 passed；candidate 因热事件/真机
+canary 未做而 **未晋升**。下一步是热预算/暂停恢复、多计划选择和人工
+canary，不要做无人监督的自修改安全内核或自动上真机。
+完整分层、可变/冻结边界、Episode/PolicyBundle 草案、首批实验（25 cm 计划
+选择、热预算/暂停恢复、遮挡离群、回位策略）和 P0–P4 路线见
+[docs/rsi-architecture.md](docs/rsi-architecture.md)。
+
+```bash
+# P0（纯离线，不连接机器人）：导出历史 run → 跑 golden 场景 + pytest → scorecard
+python3 tools/rsi_episode.py export-all --runs-root log/runs --out-dir log/episodes --skip-errors
+python3 tools/rsi_episode.py export \
+  --run log/runs/20261219T080459Z-grasp_execute-743199-ab7399 \
+  --log log/g1_agent/grasp_execute_2026-12-19_retry11_checkpoint.log \
+  --annotation scenarios/annotations/I45.json
+python3 tools/rsi_eval.py --label baseline --run-tests \
+  --plan log/runs/20261219T080459Z-grasp_execute-743199-ab7399/plan.json
+```
+
+2026-12-19 实测：26 个 Episode 有效；8 个 golden 场景全过；708 passed；
+baseline scorecard 位于 `log/rsi/scorecards/`。这只验证离线经验/评测闭环，
+**没有发送任何机器人动作**。
+
+### 6.8.1 P1：PolicyBundle 与候选对比（纯离线）
+
+```bash
+python3 tools/rsi_policy.py list
+python3 tools/rsi_policy.py diff \
+  --base policies/grasp/baseline.yaml \
+  --candidate policies/grasp/candidate_grace20.yaml
+python3 tools/rsi_policy.py flags --policy policies/grasp/candidate_grace20.yaml
+
+# baseline 与 candidate 各跑一次 scorecard（candidate 用 baseline 对比）
+python3 tools/rsi_eval.py --label baseline-p1 \
+  --policy policies/grasp/baseline.yaml --run-tests \
+  --plan log/runs/20261219T080459Z-grasp_execute-743199-ab7399/plan.json \
+  --out log/rsi/scorecards/P1-baseline.json
+python3 tools/rsi_eval.py --label candidate.grace20 \
+  --policy policies/grasp/candidate_grace20.yaml \
+  --baseline log/rsi/scorecards/P1-baseline.json --run-tests \
+  --plan log/runs/20261219T080459Z-grasp_execute-743199-ab7399/plan.json \
+  --out log/rsi/scorecards/P1-candidate-grace20.json
+```
+
+2026-12-19 实测：baseline coverage **2/7**；candidate coverage **7/7**；
+golden 8/8、pytest 708、`overall_pass=True`；但
+`promotion_ready=False`（blockers：`thermal_peak_114c`、
+`auto_return_retry_real_unverified`）。`grasp_session execute --policy-bundle`
+为 opt-in，默认行为不变；显式 CLI 覆盖 policy 并打印 warning；本机测试
+**未运行真机 execute**。`g1_agent` 新增 6 个只读 RSI 工具（仍无动作工具）。
 
 ## 7. 安全（真机必读）
 

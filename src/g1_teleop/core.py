@@ -17,9 +17,15 @@ from typing import Callable, Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
-# The hg message arrays are fixed at 35 entries; a 29-DoF G1 uses the first 29.
-NUM_G1_MOTORS = 29
-MOTOR_ARRAY_SIZE = 35
+from g1_core.robot_model import (
+    BODY_JOINT_LIMITS,
+    LEFT_ARM_JOINTS,
+    MOTOR_ARRAY_SIZE,
+    NUM_G1_MOTORS,
+    RIGHT_ARM_JOINTS,
+    URDF_JOINT_NAMES,
+    WAIST_JOINTS,
+)
 
 # PD gains, grouped. These mirror the values validated in the MuJoCo scripts
 # (simulate_python/test/g1_pound_mochi.py) and are conservative on purpose:
@@ -52,40 +58,31 @@ class JointInfo:
         return (self.lower, self.upper)
 
 
-# Limits are copied verbatim from
-# third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf so
-# limits and the model cannot drift apart silently. test_core.py re-reads the
-# URDF and asserts equality.
-JOINTS: Tuple[JointInfo, ...] = (
-    JointInfo(0, "left_hip_pitch", "left_hip_pitch_joint", "legs", -2.5307, 2.8798),
-    JointInfo(1, "left_hip_roll", "left_hip_roll_joint", "legs", -0.5236, 2.9671),
-    JointInfo(2, "left_hip_yaw", "left_hip_yaw_joint", "legs", -2.7576, 2.7576),
-    JointInfo(3, "left_knee", "left_knee_joint", "legs", -0.087267, 2.8798),
-    JointInfo(4, "left_ankle_pitch", "left_ankle_pitch_joint", "legs", -0.87267, 0.5236),
-    JointInfo(5, "left_ankle_roll", "left_ankle_roll_joint", "legs", -0.2618, 0.2618),
-    JointInfo(6, "right_hip_pitch", "right_hip_pitch_joint", "legs", -2.5307, 2.8798),
-    JointInfo(7, "right_hip_roll", "right_hip_roll_joint", "legs", -2.9671, 0.5236),
-    JointInfo(8, "right_hip_yaw", "right_hip_yaw_joint", "legs", -2.7576, 2.7576),
-    JointInfo(9, "right_knee", "right_knee_joint", "legs", -0.087267, 2.8798),
-    JointInfo(10, "right_ankle_pitch", "right_ankle_pitch_joint", "legs", -0.87267, 0.5236),
-    JointInfo(11, "right_ankle_roll", "right_ankle_roll_joint", "legs", -0.2618, 0.2618),
-    JointInfo(12, "waist_yaw", "waist_yaw_joint", "waist", -2.618, 2.618),
-    JointInfo(13, "waist_roll", "waist_roll_joint", "waist", -0.52, 0.52),
-    JointInfo(14, "waist_pitch", "waist_pitch_joint", "waist", -0.52, 0.52),
-    JointInfo(15, "left_shoulder_pitch", "left_shoulder_pitch_joint", "arm", -3.0892, 2.6704),
-    JointInfo(16, "left_shoulder_roll", "left_shoulder_roll_joint", "arm", -1.5882, 2.2515),
-    JointInfo(17, "left_shoulder_yaw", "left_shoulder_yaw_joint", "arm", -2.618, 2.618),
-    JointInfo(18, "left_elbow", "left_elbow_joint", "arm", -1.0472, 2.0944),
-    JointInfo(19, "left_wrist_roll", "left_wrist_roll_joint", "arm", -1.972222054, 1.972222054),
-    JointInfo(20, "left_wrist_pitch", "left_wrist_pitch_joint", "arm", -1.614429558, 1.614429558),
-    JointInfo(21, "left_wrist_yaw", "left_wrist_yaw_joint", "arm", -1.614429558, 1.614429558),
-    JointInfo(22, "right_shoulder_pitch", "right_shoulder_pitch_joint", "arm", -3.0892, 2.6704),
-    JointInfo(23, "right_shoulder_roll", "right_shoulder_roll_joint", "arm", -2.2515, 1.5882),
-    JointInfo(24, "right_shoulder_yaw", "right_shoulder_yaw_joint", "arm", -2.618, 2.618),
-    JointInfo(25, "right_elbow", "right_elbow_joint", "arm", -1.0472, 2.0944),
-    JointInfo(26, "right_wrist_roll", "right_wrist_roll_joint", "arm", -1.972222054, 1.972222054),
-    JointInfo(27, "right_wrist_pitch", "right_wrist_pitch_joint", "arm", -1.614429558, 1.614429558),
-    JointInfo(28, "right_wrist_yaw", "right_wrist_yaw_joint", "arm", -1.614429558, 1.614429558),
+# The limits and ordering come from g1_core.robot_model (single source of
+# truth).  test_core.py still re-reads the URDF and asserts equality.
+_LEGS = tuple(range(0, 12))
+
+
+def _group_for(index: int) -> str:
+    if index in _LEGS:
+        return "legs"
+    if index in WAIST_JOINTS:
+        return "waist"
+    if index in LEFT_ARM_JOINTS or index in RIGHT_ARM_JOINTS:
+        return "arm"
+    raise ValueError(f"no group for motor index {index}")
+
+
+JOINTS: Tuple[JointInfo, ...] = tuple(
+    JointInfo(
+        index,
+        urdf_name.removesuffix("_joint"),
+        urdf_name,
+        _group_for(index),
+        BODY_JOINT_LIMITS[index][0],
+        BODY_JOINT_LIMITS[index][1],
+    )
+    for index, urdf_name in enumerate(URDF_JOINT_NAMES)
 )
 
 assert len(JOINTS) == NUM_G1_MOTORS

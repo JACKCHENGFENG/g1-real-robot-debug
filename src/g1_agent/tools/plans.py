@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from g1_core.world import WorldProvider, WorldSnapshot
+
 from ..world.joints import BODY_JOINT_NAMES
-from ..world.state import WorldSnapshot, WorldStore
 from .base import (
     Tool,
     ToolArgumentError,
@@ -47,9 +48,15 @@ def _load_plan(fixtures_dir: Path, path_value: str | None) -> tuple[Path, dict[s
     path = _resolve_plan(fixtures_dir, path_value)
     import json
 
+    from g1_core.artifacts import ArtifactError, validate_plan_document
+
     document = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise ValueError(f"{path} must contain a JSON object")
+    try:
+        validate_plan_document(document)
+    except ArtifactError as exc:
+        raise ValueError(f"{path} failed artifact verification: {exc}") from exc
     return path, document
 
 
@@ -79,6 +86,9 @@ def _plan_summary(path: Path, document: Mapping[str, Any]) -> dict[str, Any]:
     stages = document.get("stages") if isinstance(document.get("stages"), list) else []
     return {
         "path": path.name,
+        "schema_version": document.get("schema_version"),
+        "kind": document.get("kind"),
+        "artifact_id": document.get("artifact_id"),
         "created_at": document.get("created_at"),
         "method": document.get("method"),
         "target": document.get("target"),
@@ -147,7 +157,7 @@ def _current_joints(snapshot: WorldSnapshot) -> dict[str, float]:
 
 
 def build_check_plan_start_state_tool(
-    world: WorldStore,
+    world: WorldProvider,
     fixtures_dir: str | Path,
     *,
     tolerance_rad: float = 0.05,

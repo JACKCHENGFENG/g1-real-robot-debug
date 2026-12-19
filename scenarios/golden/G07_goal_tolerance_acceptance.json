@@ -1,0 +1,51 @@
+{
+ "schema_version": 1,
+ "scenario_id": "G07_goal_tolerance_acceptance",
+ "kind": "goal_tolerance",
+ "source": "I-45 / 20261219T080459Z-grasp_execute-743199-ab7399 (2026-12-19 17:04-17:07)",
+ "description": "I-45 q_pre piece 5/5 ended with error_code=-5 at 51.2 mrad; accepted only for approach/q_pre within tolerance, never for descent/stale/oversized.",
+ "input": {
+  "cases": [
+   {
+    "name": "q_pre_51mrad_with_80mrad_tol",
+    "label": "q_pre",
+    "end_error_rad": 0.0512,
+    "checkpoint_tolerance_rad": 0.08,
+    "arm_state_age_s": 0.1,
+    "expect": true
+   },
+   {
+    "name": "q_pre_51mrad_default_50mrad_tol",
+    "label": "q_pre",
+    "end_error_rad": 0.0512,
+    "checkpoint_tolerance_rad": 0.05,
+    "arm_state_age_s": 0.1,
+    "expect": false
+   },
+   {
+    "name": "descent_never_accepted",
+    "label": "descent",
+    "end_error_rad": 0.02,
+    "checkpoint_tolerance_rad": 0.08,
+    "arm_state_age_s": 0.1,
+    "expect": false
+   },
+   {
+    "name": "stale_arm_state_refused",
+    "label": "q_pre",
+    "end_error_rad": 0.03,
+    "checkpoint_tolerance_rad": 0.08,
+    "arm_state_age_s": 2.0,
+    "expect": false
+   },
+   {
+    "name": "hard_cap_100mrad",
+    "label": "q_pre",
+    "end_error_rad": 0.11,
+    "checkpoint_tolerance_rad": 0.2,
+    "arm_state_age_s": 0.1,
+    "expect": false
+   }
+  ]
+ }
+}

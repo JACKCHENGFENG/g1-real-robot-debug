@@ -1,0 +1,79 @@
+{
+ "measured_at": "2026-12-19T17:51:11+09:00",
+ "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-19T16:51:11+08:00",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-19T17:51:11+09:00 from /lowstate (read-only), waist joints [0.0014, 0.0019, -0.0287]",
+ "frame": "pelvis (x forward, y left, z up)",
+ "table": {
+  "plane_normal": [
+   -0.06400503961741294,
+   -0.009573182401454772,
+   0.997903657214604
+  ],
+  "plane_offset": -0.06474043132654614,
+  "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
+  "z_at_origin": -0.06487643457210358,
+  "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
+  "x_min": 0.33212314500887113,
+  "x_max": 0.7148534334883558,
+  "y_min": -0.36737120854444616,
+  "y_max": 0.3546704870050432
+ },
+ "bottle": {
+  "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
+  "axis_base_xy": [
+   0.4169884540735831,
+   -0.011380764489066874
+  ],
+  "axis_point": [
+   0.4169884540735831,
+   -0.011380764489066874,
+   0.03675981652938464
+  ],
+  "body_radius_m": 0.0332,
+  "body_top_h_m": 0.115,
+  "shoulder_top_h_m": 0.135,
+  "neck_radius_m": 0.0145,
+  "cap_top_h_m": 0.1790055936238913,
+  "top_z_m": 0.140678854924899,
+  "mass_kg": null,
+  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 179.0 mm; transparent PET body free-fit diagnostic centre [0.4105829902521118, -0.012755965254770546]; heights are above the table plane",
+  "axis_source": "orange_cap",
+  "axis_base_xy_body": [
+   0.4118707891358848,
+   -0.013680624605097261
+  ],
+  "axis_base_xy_free": [
+   0.4105829902521118,
+   -0.012755965254770546
+  ],
+  "axis_direction": "along the table normal"
+ },
+ "reach": {
+  "max_shoulder_to_grasp_link_m": 0.5412,
+  "right_shoulder_to_bottle_mid_body_m": 0.5049095271551749,
+  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.5021441702973913,
+  "note": "shoulder = right_shoulder_pitch_link origin in the refreshed stance; computed by tools/grasp_session.py; the planning stack proves reachability with IK from the actual scene"
+ },
+ "schema_version": 1,
+ "kind": "scene",
+ "producer": "tools/plan_return.py",
+ "safety_profile": {
+  "name": "real_default",
+  "schema_version": 1,
+  "sha256": "aab4a649716d384be110a2269a00b93d4f3adb0e334ed61ab6b624c2c4929905"
+ },
+ "provenance": {
+  "code": {
+   "root": "/home/kailab0003/Desktop/unitree_ws",
+   "commit": "4c919dfa036d10a16a9ebdbd3103e4ce9b753ad6",
+   "dirty": true
+  }
+ },
+ "scene_source": "cached_fallback",
+ "live_scene_error": "GuardRejected: live scene service unreachable: HTTP Error 400: Bad Request",
+ "fallback_scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
+ "fallback_scene_measured_at": "2026-12-19T17:51:11+09:00",
+ "fallback_scene_age_s": 326.096583,
+ "fallback_scene_max_age_s": 1800.0,
+ "artifact_id": "3810c1ab2eb4e3d0d556e326aa66f59b2bea5eece918c282c20cbfa0f3837dc4"
+}

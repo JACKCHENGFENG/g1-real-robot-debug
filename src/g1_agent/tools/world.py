@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from ..world.state import WorldStore
+from g1_core.world import WorldProvider
+
 from .base import Tool, ToolRisk, ToolSpec, object_schema
 
 
-def build_world_state_tool(world: WorldStore) -> Tool:
+def build_world_state_tool(world: WorldProvider) -> Tool:
     def handler(_arguments, _context):
         return world.snapshot().to_dict()
 
@@ -15,8 +16,9 @@ def build_world_state_tool(world: WorldStore) -> Tool:
             name="get_world_state",
             description=(
                 "Read the current pose, hand state and measured scene snapshot. "
-                "Every observation carries timestamp, age and live=false. "
-                "This is a fixture snapshot, not live perception."
+                "Every observation carries source, timestamp, age, live and "
+                "stale flags plus the snapshot mode, so fixture and one-shot "
+                "read-only live samples remain distinguishable."
             ),
             input_schema=object_schema(),
             risk=ToolRisk.READ_ONLY,

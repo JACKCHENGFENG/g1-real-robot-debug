@@ -1,0 +1,35 @@
+{
+ "prepared_at": "2026-12-19T17:52:01+09:00",
+ "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
+ "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
+ "plan_sha256": "fdef7e4e01a41608f0eb86dd755af6300b2e6cd87ecde32f84410ac196aa0ce4",
+ "scene_sha256": "45f8bfb0d3e220f5715e71ff5f8684c223e8d5a8d258c7a6c218747486cda763",
+ "plan_created_at": "2026-12-19T17:51:48+09:00",
+ "scene_measured_at": "2026-12-19T17:51:11+09:00",
+ "bottle_xy": [
+  0.4169884540735831,
+  -0.011380764489066874
+ ],
+ "table_guard_top_margin_m": 0.02,
+ "approach_table_guard_top_margin_m": 0.2,
+ "pre_grasp_height_m": 0.25,
+ "plan_artifact_id": "22baa51bd04a48531825ca15e2787943d041ed1f889987814af8f8f1c155764f",
+ "plan_schema_version": 1,
+ "scene_artifact_id": "89d907be2d3b2c857bcd3a74e24e30dced3c62e70e89044d15cd287af8178bf7",
+ "safety_profile": {
+  "name": "real_default",
+  "schema_version": 1,
+  "sha256": "aab4a649716d384be110a2269a00b93d4f3adb0e334ed61ab6b624c2c4929905"
+ },
+ "provenance": {
+  "code": {
+   "root": "/home/kailab0003/Desktop/unitree_ws",
+   "commit": "4c919dfa036d10a16a9ebdbd3103e4ce9b753ad6",
+   "dirty": true
+  }
+ },
+ "schema_version": 1,
+ "kind": "grasp_preview",
+ "producer": "tools/grasp_session.py",
+ "artifact_id": "f2ad636ca5cc48885bdf5974bc532c5dcfe572b8351ac6bad436248f64819b3c"
+}

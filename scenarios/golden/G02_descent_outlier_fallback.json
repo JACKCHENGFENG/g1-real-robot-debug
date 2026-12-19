@@ -1,0 +1,87 @@
+{
+ "schema_version": 1,
+ "scenario_id": "G02_descent_outlier_fallback",
+ "kind": "watcher_fallback",
+ "source": "I-45 / 20261219T080459Z-grasp_execute-743199-ab7399 (2026-12-19 17:04-17:07)",
+ "description": "Only during descent, a 30.1 mm bottle-centre outlier from a spurious orange_cap may fall back to the last valid orange_cap + current table (I-46).",
+ "input": {
+  "plan_scene": {
+   "table": {
+    "plane_normal": [
+     -0.06417209186048717,
+     -0.015015020532349488,
+     0.9978258824988769
+    ],
+    "plane_offset": -0.06306161117464601,
+    "x_min": 0.33979473108722746,
+    "x_max": 0.691072145387254,
+    "y_min": -0.37559661982760745,
+    "y_max": 0.34189152118547944
+   },
+   "bottle": {
+    "axis_base_xy": [
+     0.4285102612238777,
+     -0.025086714643626763
+    ],
+    "axis_source": "orange_cap",
+    "body_radius_m": 0.0332,
+    "body_top_h_m": 0.115,
+    "shoulder_top_h_m": 0.135,
+    "cap_top_h_m": 0.1805465245680472,
+    "mass_kg": null,
+    "note": "I-45 plan scene 2026-12-19T16:58:20+09:00; values copied from run 20261219T080459Z-grasp_execute-743199-ab7399/plan.json"
+   }
+  },
+  "live_scene": {
+   "ok": true,
+   "table": {
+    "plane_normal": [
+     -0.10914793268341334,
+     0.006225884223844874,
+     0.9940060196782353
+    ],
+    "plane_offset": -0.061856928628913566,
+    "z_at_origin": -0.0622299336264955,
+    "x_min": 0.322983269741207,
+    "x_max": 0.6843149525539004,
+    "y_min": -0.3630915181194831,
+    "y_max": 0.34984448678129315
+   },
+   "bottle": {
+    "axis_base_xy": [
+     0.45861,
+     -0.025086714643626763
+    ],
+    "axis_source": "orange_cap",
+    "body_radius_m": 0.0332,
+    "cap_top_h_m": 0.17801554027722286,
+    "top_z_m": 0.16140599687185836,
+    "radius_m": 0.02878674534092759,
+    "note": "spurious orange_cap 30.1 mm from plan while hand occludes/descends (I-45 17:06)"
+   }
+  },
+  "last_valid_bottle": {
+   "axis_base_xy": [
+    0.4235125314115195,
+    -0.019581994803741537
+   ],
+   "axis_source": "orange_cap",
+   "body_radius_m": 0.0332,
+   "cap_top_h_m": 0.17801554027722286,
+   "top_z_m": 0.16140599687185836,
+   "radius_m": 0.02878674534092759,
+   "note": "I-45 predescent live orange_cap (bottle dxy 7.435 mm, table tilt 2.86 deg)"
+  },
+  "last_valid_age_s": 7.49,
+  "anchor_grace_s": 20.0,
+  "table_angle_tol_deg": 4.0,
+  "allow_bottle_outlier_fallback": true,
+  "anchor_retries": 0,
+  "expect": {
+   "fault": false,
+   "fallback_used": true,
+   "bottle_xy_mm": 7.435,
+   "bottle_xy_tolerance_mm": 0.05
+  }
+ }
+}

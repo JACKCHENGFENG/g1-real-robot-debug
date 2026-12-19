@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
 import pytest
 
+from g1_core.approval import ApprovalToken
 from g1_agent.safety import SafetyGate, SafetyPolicy
-from g1_agent.tools.base import ToolRisk, ToolSpec, object_schema
+from g1_agent.tools.base import ToolContext, ToolRisk, ToolSpec, object_schema
 
 
 def _spec(name: str, risk: ToolRisk, *, enabled: bool = True) -> ToolSpec:
@@ -62,3 +66,52 @@ def test_disabled_tool_is_denied():
 def test_policy_rejects_approval_outside_allowlist():
     with pytest.raises(ValueError, match="subset"):
         SafetyPolicy(mode="motion", motion_allowlist=("move",), approved_tools=("grip",))
+
+
+def test_motion_call_requires_an_argument_and_artifact_bound_token(tmp_path):
+    spec = _spec("move", ToolRisk.MOTION)
+    gate = SafetyGate(
+        SafetyPolicy(
+            mode="motion",
+            motion_allowlist=("move",),
+            approved_tools=("move",),
+        )
+    )
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    arguments = {"delta": 0.1}
+    token = ApprovalToken.issue(
+        tool="move", arguments=arguments, artifact_id="plan-1",
+        ttl_s=60, now=now,
+    )
+    context = ToolContext(
+        workspace=tmp_path,
+        metadata={"plan_artifact_id": "plan-1", "approval": token.to_dict()},
+    )
+
+    assert gate.check(spec).allowed is True  # static policy alone
+    assert gate.check_call(spec, arguments, ToolContext(tmp_path), now=now).allowed is False
+    allowed = gate.check_call(spec, arguments, context, now=now)
+    assert allowed.allowed is True
+    assert "approval" in allowed.reason
+    # The same single-use token cannot drive a second call.
+    replay = gate.check_call(spec, arguments, context, now=now)
+    assert replay.allowed is False
+    assert "already used" in replay.reason
+    # A different argument or artifact does not match a fresh token.
+    other_token = ApprovalToken.issue(
+        tool="move", arguments={"delta": 0.2}, artifact_id="plan-1",
+        ttl_s=60, now=now,
+    )
+    other = ToolContext(
+        workspace=tmp_path,
+        metadata={"plan_artifact_id": "plan-1", "approval": other_token.to_dict()},
+    )
+    assert gate.check_call(spec, arguments, other, now=now).allowed is False
+    wrong_artifact = ToolContext(
+        workspace=tmp_path,
+        metadata={"plan_artifact_id": "plan-2", "approval": other_token.to_dict()},
+    )
+    assert gate.check_call(spec, {"delta": 0.2}, wrong_artifact, now=now).allowed is False
+    assert gate.check_call(
+        spec, arguments, context, now=now + timedelta(seconds=61)
+    ).allowed is False

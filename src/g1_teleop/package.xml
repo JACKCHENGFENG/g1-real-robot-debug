@@ -11,6 +11,7 @@
   <maintainer email="kailab0003@example.com">kailab0003</maintainer>
   <license>Apache-2.0</license>
 
+  <exec_depend>g1_core</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
 
   <test_depend>python3-pytest</test_depend>

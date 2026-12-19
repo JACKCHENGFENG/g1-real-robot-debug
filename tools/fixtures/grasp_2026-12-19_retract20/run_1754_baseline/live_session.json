@@ -1,0 +1,132 @@
+{
+ "phase": "holding",
+ "stack_started": false,
+ "stack_running": true,
+ "attached": true,
+ "success": false,
+ "failed_reason": "LiveGraspError: descent: action failed with error_code=-5",
+ "active_action": null,
+ "actions": [
+  {
+   "sequence": 1,
+   "kind": "arm",
+   "label": "approach checkpoint 1/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100188.884173513,
+   "finished_at": 100192.752304132
+  },
+  {
+   "sequence": 2,
+   "kind": "arm",
+   "label": "approach checkpoint 2/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100195.332126559,
+   "finished_at": 100198.960903299
+  },
+  {
+   "sequence": 3,
+   "kind": "arm",
+   "label": "approach checkpoint 2/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100200.118201542,
+   "finished_at": 100200.962395959
+  },
+  {
+   "sequence": 4,
+   "kind": "arm",
+   "label": "approach checkpoint 3/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100210.211679301,
+   "finished_at": 100216.344271735
+  },
+  {
+   "sequence": 5,
+   "kind": "arm",
+   "label": "approach checkpoint 4/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100220.412274844,
+   "finished_at": 100224.032183122
+  },
+  {
+   "sequence": 6,
+   "kind": "arm",
+   "label": "approach checkpoint 4/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100225.032811958,
+   "finished_at": 100225.992423978
+  },
+  {
+   "sequence": 7,
+   "kind": "arm",
+   "label": "approach checkpoint 5/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100228.864335309,
+   "finished_at": 100232.436329451
+  },
+  {
+   "sequence": 8,
+   "kind": "arm",
+   "label": "approach checkpoint 5/6",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100233.47657372,
+   "finished_at": 100234.604849297
+  },
+  {
+   "sequence": 9,
+   "kind": "arm",
+   "label": "q_pre",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100237.096790745,
+   "finished_at": 100240.673654768
+  },
+  {
+   "sequence": 10,
+   "kind": "arm",
+   "label": "q_pre",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100244.364892776,
+   "finished_at": 100245.470891418
+  },
+  {
+   "sequence": 11,
+   "kind": "hand",
+   "label": "right hand open",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100245.487341866,
+   "finished_at": 100247.459568937
+  },
+  {
+   "sequence": 12,
+   "kind": "arm",
+   "label": "descent",
+   "state": "succeeded",
+   "detail": null,
+   "started_at": 100248.996802749,
+   "finished_at": 100252.723584702
+  },
+  {
+   "sequence": 13,
+   "kind": "arm",
+   "label": "descent",
+   "state": "failed",
+   "detail": "LiveGraspError: descent: action failed with error_code=-5",
+   "started_at": 100256.496269674,
+   "finished_at": 100264.957564725
+  }
+ ],
+ "schema_version": 1,
+ "kind": "motion_session",
+ "producer": "g1_moveit.live_grasp",
+ "artifact_id": "214491535722f6a97e5020ade2ec0a088d62667888bde688b6fb52b8e25b782d"
+}

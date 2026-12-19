@@ -31,7 +31,22 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from . import model
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY
+
+from .arm_messages import (
+    feedback_errors as _feedback_errors,
+    point_positions as _point_positions,
+    to_trajectory as _to_trajectory,
+)
+from .motion_monitor import monitor_action
+from .plan_validation import (
+    PlanRejected,
+    SegmentLimits,
+    excursion_vs_measured as _excursion_vs_measured,
+    max_state_deviation,
+    validate_arm_segment,
+)
+from .plan_io import default_plan, default_scene, load_plan
 from .runtime_guard import (
     DEFAULT_FEEDBACK_TIMEOUT_S,
     DEFAULT_LOWSTATE_TIMEOUT_S,
@@ -50,21 +65,6 @@ from .runtime_guard import (
     validate_live_scene,
     validate_scene_for_plan,
 )
-
-
-def default_plan() -> Path:
-    return model.workspace_root() / "tools" / "fixtures" / "moveit_plan_staged.json"
-
-
-def default_scene() -> Path:
-    return model.workspace_root() / "tools" / "fixtures" / "bottle_scene.json"
-
-
-def load_plan(path: Path) -> dict:
-    plan = json.loads(Path(path).read_text(encoding="utf-8"))
-    if "stages" not in plan or "joint_names" not in plan:
-        raise ValueError(f"{path} is not a staged grasp plan")
-    return plan
 
 
 def build_steps(plan: dict) -> List[dict]:
@@ -144,21 +144,6 @@ def with_return(steps: Sequence[dict]) -> List[dict]:
     return list(steps) + returning
 
 
-def max_state_deviation(actual: Dict[str, float], names: Sequence[str],
-                        expected: Sequence[float]) -> tuple[float, str]:
-    """Largest absolute body/hand joint difference from the saved start pose."""
-    if len(names) != len(expected):
-        raise ValueError("state name/position lengths differ")
-    worst, worst_name = 0.0, ""
-    for name, value in zip(names, expected):
-        if name not in actual:
-            raise ValueError(f"no live value for {name}")
-        delta = abs(float(actual[name]) - float(value))
-        if delta > worst:
-            worst, worst_name = delta, name
-    return worst, worst_name
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -169,11 +154,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="stop after this saved segment / hand action")
     p.add_argument("--return", dest="return_", action="store_true",
                    help="after arm-only selection, run the reverse path back")
-    p.add_argument("--start-tolerance", type=float, default=0.05)
-    p.add_argument("--max-excursion", type=float, default=0.6)
+    p.add_argument("--start-tolerance", type=float,
+                   default=_SAFETY.live_start_tolerance_rad)
+    p.add_argument("--max-excursion", type=float,
+                   default=_SAFETY.max_excursion_rad)
     p.add_argument("--max-duration", type=float, default=20.0)
-    p.add_argument("--max-velocity", type=float, default=0.6)
-    p.add_argument("--pose-tolerance", type=float, default=0.05,
+    p.add_argument("--max-velocity", type=float,
+                   default=_SAFETY.max_plan_velocity_rad_s)
+    p.add_argument("--pose-tolerance", type=float,
+                   default=_SAFETY.live_start_tolerance_rad,
                    help="max rad any body/hand joint may differ from the plan's "
                         "saved start pose")
     p.add_argument("--hand-timeout", type=float, default=15.0)
@@ -225,65 +214,16 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _to_trajectory(points, joint_names):
-    from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
-
-    msg = JointTrajectory()
-    msg.joint_names = list(joint_names)
-    for item in points:
-        point = JointTrajectoryPoint()
-        point.positions = [float(v) for v in item["q"]]
-        t = float(item["t"])
-        point.time_from_start.sec = int(t)
-        point.time_from_start.nanosec = int(round((t - int(t)) * 1e9))
-        msg.points.append(point)
-    return msg
-
-
-def _excursion_vs_measured(msg, measured):
-    worst, worst_joint = 0.0, ""
-    for name, values in zip(msg.joint_names, zip(*[p.positions for p in msg.points])):
-        if name not in measured:
-            continue
-        delta = max(abs(float(v) - measured[name]) for v in values)
-        if delta > worst:
-            worst, worst_joint = delta, name
-    return worst, worst_joint
-
-
-def _point_positions(value) -> List[float]:
-    """Return positions from a JointTrajectoryPoint or a bare sequence."""
-    positions = getattr(value, "positions", None)
-    if positions is not None:
-        return [float(v) for v in positions]
-    if isinstance(value, (list, tuple)):
-        return [float(v) for v in value]
-    return []
-
-
-def _feedback_errors(feedback, names) -> Dict[str, float]:
-    """Extract joint errors from a FollowJointTrajectory feedback message.
-
-    In ROS 2 ``control_msgs/FollowJointTrajectory`` the ``desired``, ``actual``
-    and ``error`` fields are ``JointTrajectoryPoint`` messages (positions live
-    under ``.positions``), not bare float arrays.  Some synthetic callers pass
-    a plain list, so both forms are accepted.
-    """
-    fb_names = list(getattr(feedback, "joint_names", []) or [])
-    errors = _point_positions(getattr(feedback, "error", None))
-    if not fb_names or len(fb_names) != len(errors):
-        desired = _point_positions(getattr(feedback, "desired", None))
-        actual = _point_positions(getattr(feedback, "actual", None))
-        if desired and len(desired) == len(actual):
-            errors = [d - a for d, a in zip(desired, actual)]
-            fb_names = list(names) if len(names) == len(errors) else []
-    if not fb_names or len(fb_names) != len(errors):
-        raise ValueError("action feedback lacks usable joint errors")
-    return {str(name): float(value) for name, value in zip(fb_names, errors)}
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        limits = SegmentLimits(
+            args.max_velocity, args.max_duration,
+            args.start_tolerance, args.max_excursion,
+        )
+        limits.validate()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     try:
         plan = load_plan(args.plan)
         steps = select_steps(build_steps(plan), all_steps=args.all, through=args.through)
@@ -447,8 +387,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 rclpy.spin_once(self, timeout_sec=0.05)
             return False
 
-    from .execute_plan import PlanRejected, validate_plan
-
     rclpy.init()
     node = Runner(names)
 
@@ -575,24 +513,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         first_msg = _to_trajectory(first_arm["points"], names)
         first_meas = {n: node.state[n] for n in names}
         try:
-            info = validate_plan(
-                first_msg, first_meas,
-                max_velocity=args.max_velocity,
-                max_duration=args.max_duration,
-                start_tolerance=args.start_tolerance,
+            info = validate_arm_segment(
+                first_msg, first_meas, limits,
+                label=first_arm["name"], excursion_reference="measured",
             )
         except PlanRejected as exc:
             raise SystemExit(f"{first_arm['name']} rejected before execution: {exc}")
-        excursion, excursion_joint = _excursion_vs_measured(first_msg, first_meas)
         print(f"first step {first_arm['name']}: start_dev "
               f"{info['start_deviation'] * 1000:.1f} mrad, "
-              f"excursion {excursion:.3f} rad ({excursion_joint}), "
+              f"excursion {info['excursion_rad']:.3f} rad "
+              f"({info['excursion_joint']}), "
               f"peak_v {info['peak_velocity']:.3f} rad/s")
-        if excursion > args.max_excursion:
-            raise SystemExit(
-                f"{first_arm['name']} would move {excursion:.3f} rad, over "
-                f"the {args.max_excursion:.3f} rad local limit"
-            )
         if not args.yes:
             print("DRY RUN -- no trajectory or hand command was sent.")
             return 0
@@ -625,24 +556,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             msg = _to_trajectory(arm_step["points"], names)
             meas = {n: node.state[n] for n in names}
             try:
-                info = validate_plan(
-                    msg, meas,
-                    max_velocity=args.max_velocity,
-                    max_duration=args.max_duration,
-                    start_tolerance=args.start_tolerance,
+                info = validate_arm_segment(
+                    msg, meas, limits,
+                    label=arm_step["name"], excursion_reference="measured",
                 )
             except PlanRejected as exc:
                 raise SystemExit(f"{arm_step['name']} rejected: {exc}")
-            excursion, excursion_joint = _excursion_vs_measured(msg, meas)
             print(f"arm {arm_step['name']}: start_dev "
                   f"{info['start_deviation'] * 1000:.1f} mrad, "
-                  f"excursion {excursion:.3f} rad ({excursion_joint}), "
+                  f"excursion {info['excursion_rad']:.3f} rad "
+                  f"({info['excursion_joint']}), "
                   f"peak_v {info['peak_velocity']:.3f} rad/s")
-            if excursion > args.max_excursion:
-                raise SystemExit(
-                    f"{arm_step['name']} would move {excursion:.3f} rad, over "
-                    f"the {args.max_excursion:.3f} rad local limit"
-                )
             if not node.wait_for_monitor_state(names):
                 raise SystemExit(
                     "live /joint_states lacks velocity/effort for the motion guard; "
@@ -688,46 +612,42 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                   f"motion guard active)")
             result_future = handle.get_result_async()
             deadline = time.monotonic() + info["duration"] + 25.0
-            while not result_future.done() and time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-                now = time.monotonic()
-                if node.arm_state_at is not None:
-                    guard.observe_state(
-                        q={n: node.state.get(n, 0.0) for n in names},
-                        dq={n: node.velocity.get(n, 0.0) for n in names},
-                        tau_est={n: node.effort.get(n, 0.0) for n in names},
-                        now=node.arm_state_at,
-                    )
-                if node.feedback is not None and node.feedback_at is not None:
-                    try:
-                        errors = _feedback_errors(node.feedback, names)
-                    except Exception as exc:  # fail safe, never crash while moving
-                        guard.fail("feedback", f"{type(exc).__name__}: {exc}")
-                    else:
-                        guard.observe_feedback(errors, node.feedback_at)
-                if (watcher is not None and watcher.fault is not None
-                        and guard.fault is None):
-                    guard.fail("live_scene", watcher.fault.message)
-                fault = guard.fault or guard.poll(now)
-                if fault is not None:
-                    print(f"  SAFETY STOP ({fault.kind}): {fault.message}")
-                    handle.cancel_goal_async()
-                    if watcher is not None:
-                        watcher.stop()
-                    cancel_deadline = time.monotonic() + 5.0
-                    while (not result_future.done()
-                           and time.monotonic() < cancel_deadline):
-                        rclpy.spin_once(node, timeout_sec=0.02)
-                    if result_future.done():
-                        print("  action result after safety stop: "
-                              f"{result_future.result().result.error_code}")
-                    raise SystemExit(
-                        f"{arm_step['name']} stopped by motion guard "
-                        f"({fault.kind}): {fault.message}"
-                    )
+            def read_arm_state():
+                return node.state, node.velocity, node.effort, node.arm_state_at
+
+            def read_feedback():
+                if node.feedback is None or node.feedback_at is None:
+                    return None
+                return _feedback_errors(node.feedback, names), node.feedback_at
+
+            outcome = monitor_action(
+                spin_once=lambda: rclpy.spin_once(node, timeout_sec=0.02),
+                result_future=result_future,
+                guard=guard,
+                arm_names=names,
+                read_arm_state=read_arm_state,
+                read_feedback=read_feedback,
+                watcher=watcher,
+                deadline=deadline,
+            )
             if watcher is not None:
                 watcher.stop()
-            if not result_future.done():
+            if outcome.fault is not None:
+                fault = outcome.fault
+                print(f"  SAFETY STOP ({fault.kind}): {fault.message}")
+                handle.cancel_goal_async()
+                cancel_deadline = time.monotonic() + 5.0
+                while (not result_future.done()
+                       and time.monotonic() < cancel_deadline):
+                    rclpy.spin_once(node, timeout_sec=0.02)
+                if result_future.done():
+                    print("  action result after safety stop: "
+                          f"{result_future.result().result.error_code}")
+                raise SystemExit(
+                    f"{arm_step['name']} stopped by motion guard "
+                    f"({fault.kind}): {fault.message}"
+                )
+            if outcome.timed_out:
                 handle.cancel_goal_async()
                 raise SystemExit(f"{arm_step['name']}: action timed out")
             error_code = result_future.result().result.error_code

@@ -21,7 +21,21 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
+
+# Keep the one-shot measurement consistent with the robot-side live scene
+# service.  OpenBLAS worker threads made repeated small RANSAC matrix-vector
+# products spin for several seconds on the Jetson; the env must be set before
+# NumPy is imported.  This affects only the process that imports this module.
+for _thread_env in (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+):
+    os.environ[_thread_env] = "1"
 
 import numpy as np
 
@@ -109,12 +123,38 @@ def _align_z(up: np.ndarray) -> np.ndarray:
     return np.column_stack([u, v, up])
 
 
-def _plane(points: np.ndarray, threshold=0.004, iterations=1500, seed=0):
+def _plane(
+    points: np.ndarray,
+    threshold=0.004,
+    iterations=1500,
+    seed=0,
+    max_points=30000,
+):
+    """Find the dominant near-horizontal plane with deterministic RANSAC.
+
+    RANSAC inlier counts used to run against every point of the full
+    640x480 cloud (~127k points), which made one measurement take ~9 s on the
+    Jetson and caused the 5 s live-scene HTTP client timeout to fire.  The
+    candidate search now uses a deterministic evenly-spaced subsample of at
+    most ``max_points`` points; the winning plane is still counted against the
+    full cloud and ``_refine_plane`` still fits on all full-cloud inliers.
+    """
     rng = np.random.default_rng(seed)
     best = None
     n_pts = len(points)
+    if n_pts == 0:
+        return None
+    max_points = int(max_points)
+    if max_points < 3:
+        raise ValueError("max_points must be at least 3")
+    if n_pts > max_points:
+        indices = np.linspace(0, n_pts - 1, max_points, dtype=np.int64)
+        sample = points[indices]
+    else:
+        sample = points
+    sample_pts = len(sample)
     for _ in range(iterations):
-        a, b, c = points[rng.choice(n_pts, 3, replace=False)]
+        a, b, c = sample[rng.choice(sample_pts, 3, replace=False)]
         n = np.cross(b - a, c - a)
         norm = np.linalg.norm(n)
         if norm < 1e-8:
@@ -125,10 +165,47 @@ def _plane(points: np.ndarray, threshold=0.004, iterations=1500, seed=0):
         if n[2] < 0.9:  # looking for a near-horizontal surface
             continue
         d = float(n @ a)
-        inliers = int((np.abs(points @ n - d) < threshold).sum())
+        inliers = int((np.abs(sample @ n - d) < threshold).sum())
         if best is None or inliers > best[0]:
             best = (inliers, n, d)
-    return best
+    if best is None:
+        return None
+    _, n, d = best
+    # Keep the returned count comparable to the old full-cloud semantics.
+    inliers = int((np.abs(points @ n - d) < threshold).sum())
+    return inliers, n, d
+
+
+def _refine_plane(points: np.ndarray, normal: np.ndarray, offset: float,
+                  threshold=0.004, rounds=3):
+    """Least-squares refinement of a RANSAC table plane on its inliers.
+
+    The RANSAC result is one randomly drawn plane with the most inliers; it
+    can differ from the best-fit plane by enough to wobble the reported table
+    height by several millimetres.  Refitting against all inliers makes the
+    table height/orientation stable before it is used for the bottle axis and
+    for planning.
+    """
+    n = np.asarray(normal, float).copy()
+    n /= np.linalg.norm(n)
+    d = float(offset)
+    for _ in range(int(rounds)):
+        inliers = np.abs(points @ n - d) < threshold
+        if int(inliers.sum()) < 50:
+            break
+        subset = points[inliers]
+        centroid = subset.mean(axis=0)
+        centred = subset - centroid
+        # Smallest eigenvector of the covariance matrix = plane normal.
+        _, vectors = np.linalg.eigh(centred.T @ centred)
+        candidate = vectors[:, 0]
+        if candidate[2] < 0:
+            candidate = -candidate
+        if candidate @ n < 0.95:
+            break
+        n = candidate
+        d = float(n @ centroid)
+    return n, d
 
 
 def _circle_fit(xy: np.ndarray):
@@ -178,6 +255,60 @@ def _circle_fit_fixed_radius(xy: np.ndarray, radius: float,
     return float(centre[0]), float(centre[1])
 
 
+def _orange_cap_axis(points: np.ndarray, heights: np.ndarray,
+                     colours: np.ndarray | None, *, top_window_m=0.004,
+                     min_points=30):
+    """Locate the opaque orange cap among the bottle-cluster points.
+
+    The transparent PET body gives biased depth returns (its free-fit circle
+    is much smaller than the real 66.4 mm diameter and its centre moves by
+    several millimetres to centimetres depending on the fit).  The orange cap
+    is opaque and concentric with the bottle, so the cap top centre is a much
+    better horizontal anchor.  Only the top few millimetres of the cap are
+    used; including the cap side shifts the centroid toward the camera.
+
+    Returns ``None`` when there are too few orange top points, so callers can
+    fall back to the known-radius body fit.
+    """
+    if colours is None or len(points) != len(colours):
+        return None
+    try:
+        import cv2
+    except ImportError:  # pragma: no cover - deployment always has OpenCV
+        return None
+    rgb = np.asarray(colours, dtype=np.uint8).reshape(-1, 1, 3)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    # Keep only the top of the object: the orange label on the bottle body is
+    # also orange, but it is far below the cap.  Without this cut the cap-top
+    # percentile is pulled down by label points and the "top 4 mm" window
+    # includes a biased slice of the cap side.
+    upper = heights >= float(np.max(heights)) - 0.045
+    orange = upper & (
+        (hsv[:, 0] >= 5) & (hsv[:, 0] <= 30)
+        & (hsv[:, 1] >= 90) & (hsv[:, 2] >= 60)
+    )
+    if int(orange.sum()) < min_points:
+        return None
+    cap_points = points[orange]
+    cap_heights = heights[orange]
+    top = float(np.percentile(cap_heights, 99.5))
+    selected = cap_heights >= top - float(top_window_m)
+    # A distant/partially occluded cap can have too few points in the top
+    # 4 mm.  Widen once before giving up.
+    if int(selected.sum()) < min_points:
+        selected = cap_heights >= top - max(float(top_window_m), 0.008)
+    if int(selected.sum()) < min_points:
+        return None
+    chosen = cap_points[selected]
+    return {
+        "center": chosen.mean(axis=0),
+        "height_m": float(cap_heights[selected].mean()),
+        "top_m": top,
+        "points": int(chosen.shape[0]),
+        "orange_points": int(orange.sum()),
+    }
+
+
 def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
             known_radius=None):
     """Measure table/object; optionally restrict objects to an xy neighbourhood.
@@ -206,7 +337,9 @@ def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
     found = _plane(cloud)
     if found is None:
         raise SystemExit("no table plane found")
-    inliers, normal, offset = found
+    _, normal, offset = found
+    normal, offset = _refine_plane(cloud, normal, offset)
+    inliers = int((np.abs(cloud @ normal - offset) < 0.004).sum())
 
     signed = pts[..., 0] * normal[0] + pts[..., 1] * normal[1] + pts[..., 2] * normal[2] - offset
     object_mask = valid & (signed > 0.010) & (pts[..., 0] > 0.2) & (pts[..., 0] < 0.75) \
@@ -220,6 +353,7 @@ def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
     if len(above) < 50:
         raise SystemExit("no object above the table")
     heights = signed[object_mask]
+    colours_above = colour[object_mask] if colour is not None else None
 
     # densest 2D cell picks the object; the surrounding box is its cluster
     hist, xedges, yedges = np.histogram2d(above[:, 0], above[:, 1], bins=30)
@@ -228,6 +362,7 @@ def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
         & (above[:, 1] > yedges[j] - 0.06) & (above[:, 1] < yedges[j + 1] + 0.06)
     obj = above[keep]
     hs = heights[keep]
+    obj_colours = colours_above[keep] if colours_above is not None else None
 
     # horizontal circle fit at body height (3-10 cm above the table)
     body = (hs > 0.03) & (hs < 0.10)
@@ -254,6 +389,29 @@ def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
             np.linalg.norm(local_diff, axis=1) - float(known_radius)
         )))
 
+    # The circle fit lives at the body points' mean height.  The planning
+    # target and collision object need the bottle axis at the *table plane*,
+    # not at that height: the table is tilted relative to the pelvis, so an
+    # unprojected body-height centre is biased along the normal.
+    body_point = centre_used.copy()
+    body_height = float(body_point @ normal - offset)
+    body_base = body_point - normal * body_height
+    free_height = float(centre_free @ normal - offset)
+    free_base = centre_free - normal * free_height
+
+    cap = _orange_cap_axis(obj, hs, obj_colours)
+    if cap is not None:
+        cap_point = cap["center"]
+        cap_height = float(cap_point @ normal - offset)
+        cap_base = cap_point - normal * cap_height
+        axis_point = cap_point
+        axis_base_xy = cap_base[:2]
+        axis_source = "orange_cap"
+    else:
+        axis_point = body_point
+        axis_base_xy = body_base[:2]
+        axis_source = "body_known_radius" if known_radius is not None else "body_free"
+
     inlier_mask = np.abs(cloud @ normal - offset) < 0.004
     tab = cloud[inlier_mask]
     body_pts = local[body]
@@ -270,8 +428,20 @@ def measure(depth, colour, intrinsics, transform, out=None, object_hint=None,
             "x": float(obj[:, 0].min()), "x_max": float(obj[:, 0].max()),
             "y": float(obj[:, 1].min()), "y_max": float(obj[:, 1].max()),
             "height": float(hs.max()),
-            "axis_point": centre_used.tolist(),
+            "axis_point": np.asarray(axis_point, float).tolist(),
             "axis_point_free": centre_free.tolist(),
+            "axis_base_xy": [float(axis_base_xy[0]), float(axis_base_xy[1])],
+            "axis_base_xy_body": [float(body_base[0]), float(body_base[1])],
+            "axis_base_xy_free": [float(free_base[0]), float(free_base[1])],
+            "axis_source": axis_source,
+            "axis_point_body": centre_used.tolist(),
+            "axis_point_cap": (None if cap is None else cap["center"].tolist()),
+            "cap": (None if cap is None else {
+                "points": cap["points"],
+                "orange_points": cap["orange_points"],
+                "top_m": cap["top_m"],
+                "height_m": cap["height_m"],
+            }),
             "known_radius_m": (None if known_radius is None
                                else float(known_radius)),
             "known_radius_fit_error_m": known_error_m,

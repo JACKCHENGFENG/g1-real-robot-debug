@@ -1,0 +1,41 @@
+{
+ "schema_version": 1,
+ "run_id": "20261219T085435Z-grasp_execute-1088051-e3916d",
+ "started_at": "2026-12-19T08:54:35.955+00:00",
+ "pid": 1088051,
+ "argv": [
+  "/home/kailab0003/Desktop/unitree_ws/tools/grasp_session.py",
+  "execute",
+  "--yes",
+  "--gravity-waist",
+  "--live-target-correction",
+  "--live-table-angle-tol-deg",
+  "4.0",
+  "--live-scene-anchor-grace-s",
+  "20",
+  "--checkpoint-tolerance",
+  "0.08",
+  "--return-attempts",
+  "2",
+  "--arm-casing-temperature-warn",
+  "70",
+  "--arm-casing-temperature-stop",
+  "78",
+  "--arm-winding-temperature-warn",
+  "85",
+  "--arm-winding-temperature-stop",
+  "95"
+ ],
+ "kind": "grasp_execute",
+ "plan": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
+ "scene": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
+ "plan_artifact_id": "22baa51bd04a48531825ca15e2787943d041ed1f889987814af8f8f1c155764f",
+ "scene_artifact_id": "89d907be2d3b2c857bcd3a74e24e30dced3c62e70e89044d15cd287af8178bf7",
+ "safety_profile": {
+  "name": "real_default",
+  "schema_version": 1,
+  "sha256": "aab4a649716d384be110a2269a00b93d4f3adb0e334ed61ab6b624c2c4929905"
+ },
+ "preview_sha256": "9eeba7475762b3e881f16480f433ffb85ff38e3cd4d0c024a78513380aa09629",
+ "policy_bundle": null
+}

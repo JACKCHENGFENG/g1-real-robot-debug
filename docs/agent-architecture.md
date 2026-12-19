@@ -5,9 +5,10 @@
 
 > **模型/任务 → typed tools & skills → safety gate → ROS 2 执行层**
 
-当前阶段是 **M1：只读、没有动作能力、世界状态是夹具快照**。这不是为了绕过
-硬规则 10，而是先把工具边界、安全门、审计和测试做出来；实时场景/闭环完成前
-不注册任何运动工具。
+当前阶段是 **M1：只读、没有动作能力**。默认世界状态仍是夹具快照；2026-12-18
+新增了显式启用的只读 live provider（一次性的 `/lowstate`、双手状态和 live
+scene HTTP 采样），但它不改变默认配置，也不注册任何运动工具。实时闭环完成前
+仍不能把 Agent 的输出当作运动依据。
 
 ## 为什么是这个结构
 
@@ -63,6 +64,7 @@
 | `skills/health.py` | 组合只读工具的 `robot_health` |
 | `safety/gate.py` | 确定性安全门；不依赖 prompt |
 | `world/state.py` | 夹具快照的时间戳/年龄/staleness；全部 `live=false` |
+| `world/live.py` | 只读一次性 live provider：ROS body/hand 订阅 + 可选 live scene HTTP；带成功/缺失/过期状态 |
 | `memory/audit.py` | append-only JSONL 审计日志 |
 | `config.py` | YAML 配置与路径解析；密钥只写环境变量名 |
 | `cli.py` | `tools` / `health` / `inspect-plan` / `ask` |
@@ -76,6 +78,11 @@
 | `read_staged_plan` | read_only | 读 `tools/fixtures` 下的 JSON 计划摘要，拒绝越出夹具目录 |
 | `check_plan_start_state` | read_only | 比较计划 43 关节 `start_state` 与夹具 pose/hand；返回最大偏差和最差关节 |
 | `robot_health` | read_only | 以上三者的复合报告 |
+| `list_episodes` / `get_episode` | read_only | 读取 `log/episodes` 的 Episode v1（失败分类、恢复、证据、缺失字段） |
+| `search_incidents` | read_only | 在 `docs/incidents.md` 中按关键词检索事故，返回 id/标题/摘要 |
+| `get_scorecard` | read_only | 读取 `log/rsi/scorecards` 的 gate、golden/pytest、PolicyBundle 覆盖与 promotion blockers |
+| `get_policy` | read_only | 列出/读取/校验 `policies/` 下的 PolicyBundle，并显示 CLI flag 映射 |
+| `suggest_policy_patch` | read_only | **仅在内存**计算有界候选 PolicyBundle、diff、边界校验和 I-45 覆盖；不写文件、不应用、不晋升 |
 
 所有这些工具都只读取文件或只读 preflight，不发布 `/arm_sdk`、不调用 hand
 service、不启动/停止栈。
@@ -85,11 +92,32 @@ service、不启动/停止栈。
 `get_world_state` 不会假装实时：
 
 - `mode` 固定为 `fixture_snapshot`；
+- `Observation` / `WorldSnapshot` / `WorldProvider` 的 schema 在
+  `g1_core.world`，夹具 provider 与未来的实时 provider 返回同一结构；
 - 每个 observation 都有 `source`、`timestamp`、`timestamp_source`、`age_s`、
   `stale`、`live=false`；
 - `current_pose.json` 没有自己的时间字段，所以用文件 mtime，并明确标成
   `file_mtime`；`hands` 用 `saved_at`，`scene` 用 `measured_at`；
 - 文件缺失、JSON 坏、时间戳解析失败都会出现在结果里，而不是静默跳过。
+
+`world.source: live` 时会改用 `LiveWorldProvider`：
+
+- 一次短时订阅 `/lowstate` 和 `/dex3/{left,right}/state`，不发布任何消息、
+  不调用机器人服务、不启动或停止任何栈；超时或缺少任一路数据都作为 observation
+  的 `error`/`stale` 返回；
+- 如果配置了 `world.live.scene_url`，按当前实测腰部角请求现有只读
+  `live_scene_server` 的 `/scene`，并复用 `g1_core.deployment` 的协议与源码
+  hash 校验；未配置 `scene_url` 时，pose/hands 仍是 live，但 scene 明确回退到
+  夹具并保持 `live=false`；
+- `mode` 为 `live_read_only`，每个 observation 都保留 `source`、时间戳来源、
+  `age_s`、`live`、`stale` 和 `error`。`WorldSnapshot.live` 仍然要求所有
+  observation 都是 live；部分失败不会被包装成全实时；
+- 该 provider 只采样/读取，不授予任何动作能力。当前配置默认仍是
+  `world.source: fixture`。live 模式需要在已 source ROS/DDS 环境的 shell
+  中运行；缺少 `rclpy` 时每个 observation 会明确报错，不会悄悄回退成“实时”。
+
+本次只实现了 provider、配置开关和离线测试，没有在真机上启用 live 模式，也没有
+启动机器人侧服务。
 
 这使 Agent 能诚实回答“我不知道现在是实时的”并把阻塞交回给人。**硬规则 10
 仍然有效：在实时场景/闭环完成之前，不能用这些快照作为运动依据。**
@@ -101,6 +129,10 @@ service、不启动/停止栈。
 1. `READ_ONLY` 直接通过；
 2. 其他风险只有在 `safety.mode = motion`、工具名在 `motion_allowlist`、工具名
    在本次运行 `approved_tools` 时才通过。
+3. `AgentRuntime` 调用的是 `check_call`：motion/emergency 实际上还必须在
+   `ToolContext.metadata["approval"]` 提供 `g1_core.approval.ApprovalToken`，
+   并由 `metadata["plan_artifact_id"]` 指定计划；token 绑定工具名、参数 hash、
+   artifact id 和有效期，默认只能使用一次。
 
 当前配置是：
 
@@ -156,9 +188,15 @@ agent:
   max_tool_output_chars: 16000
   log_dir: log/g1_agent
 world:
+  source: fixture              # fixture | live
   fixtures_dir: tools/fixtures
   stale_after_s: 300
   plan_start_tolerance_rad: 0.05
+  live:
+    scene_url: null            # 例如 http://192.168.123.164:8765/scene
+    ros_timeout_s: 2.0
+    scene_timeout_s: 5.0
+    scene_frames: 2
 safety:
   mode: read_only
   motion_allowlist: []
@@ -180,6 +218,16 @@ PYTHONPATH=src python3 -m g1_agent tools
 PYTHONPATH=src python3 -m g1_agent inspect-plan
 PYTHONPATH=src python3 -m g1_agent health
 
+# 人工审批：绑定到具体计划和参数，输出一次性的 token JSON
+PYTHONPATH=src python3 -m g1_agent approve \
+  --plan tools/fixtures/moveit_plan_staged.json \
+  --tool run_prepared_plan --arguments '{"speed": 0.1}' \
+  --ttl 300 --out log/approval.json
+
+# 未来动作技能启用时，Agent 从环境变量读取审批和目标 artifact：
+export G1_AGENT_APPROVAL=log/approval.json
+export G1_AGENT_PLAN_ARTIFACT_ID=<plan 的 artifact_id>
+
 export G1_AGENT_LLM_BASE_URL='https://your-endpoint/v1'
 export G1_AGENT_LLM_MODEL='your-model'
 export G1_AGENT_LLM_API_KEY='your-key'
@@ -187,7 +235,8 @@ PYTHONPATH=src python3 -m g1_agent ask "检查旧计划是否还匹配当前夹�
 ```
 
 没有模型时也可以运行确定性的 `health` / `inspect-plan`，它们不需要 GPU，也不
-需要模型 API。
+需要模型 API。`approve` 只做人/操作者侧的审批签名，不注册工具、不连接机器人；
+当前计划没有 `artifact_id` 时它会要求先重新生成计划。
 
 ## 测试
 
@@ -211,6 +260,31 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src -q
 4. **策略/学习后端**：在数据、仿真评测和闭环都稳定后，再把
    [LeRobot](https://github.com/huggingface/lerobot) 格式的数据或
    GR00T/UnifoLM 作为独立 policy adapter；不直接写 `/arm_sdk`。
+
+## 与有界 RSI 的关系（2026-12-19）
+
+Agent 层是未来 RSI 的**诊断/提议器**，不是执行器。推荐的职责边界：
+
+- `g1_agent` 保持只读工具 + 离线提案工具：读取 episode、事故、scorecard，
+  生成结构化 RCA 和候选 PolicyBundle/补丁；不注册任何动作工具，不发布
+  ROS topic，不启停栈，不签发自己的审批；
+- 执行网关仍由 `g1_core` / `g1_moveit` / `scripts` 的确定性代码控制，只
+  加载已批准的 PolicyBundle 和 artifact；
+- 评测器（`g1_rsi`）与提议器（Agent）分权，提议者不能修改 golden 场景、
+  安全内核或自己的评分器；晋升必须经过人工审批和真机 canary；
+- 递归的部分先在“场景/课程/诊断提示词/检索策略/评测权重”上做，并保留
+  旧 evaluator 对 archived episode 的一致性检查。
+
+**P1 首批只读工具已落地**（`src/g1_agent/tools/rsi.py`）：
+`list_episodes`、`get_episode`、`search_incidents`、`get_scorecard`、
+`get_policy`、`suggest_policy_patch`。全部 `ToolRisk.READ_ONLY`；Agent 共
+11 个工具均只读，`motion_tools_registered=[]`。`suggest_policy_patch` 只在
+内存里构造候选并返回 `written=false/applied=false/promotion_ready=false`；
+持久化提案由离线 CLI `tools/rsi_policy.py propose` 写入
+`log/rsi/proposals/`，仍需人工 review，不能自动应用或签发审批。
+
+完整架构、P0–P4 路线和不可变边界见
+[docs/rsi-architecture.md](rsi-architecture.md)。
 
 ## 参考
 

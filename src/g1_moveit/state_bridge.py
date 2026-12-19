@@ -28,46 +28,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-# The 29-DoF G1 motor order, as used by unitree_hg/LowCmd and /LowState.
-URDF_JOINT_NAMES: Tuple[str, ...] = (
-    "left_hip_pitch_joint",
-    "left_hip_roll_joint",
-    "left_hip_yaw_joint",
-    "left_knee_joint",
-    "left_ankle_pitch_joint",
-    "left_ankle_roll_joint",
-    "right_hip_pitch_joint",
-    "right_hip_roll_joint",
-    "right_hip_yaw_joint",
-    "right_knee_joint",
-    "right_ankle_pitch_joint",
-    "right_ankle_roll_joint",
-    "waist_yaw_joint",
-    "waist_roll_joint",
-    "waist_pitch_joint",
-    "left_shoulder_pitch_joint",
-    "left_shoulder_roll_joint",
-    "left_shoulder_yaw_joint",
-    "left_elbow_joint",
-    "left_wrist_roll_joint",
-    "left_wrist_pitch_joint",
-    "left_wrist_yaw_joint",
-    "right_shoulder_pitch_joint",
-    "right_shoulder_roll_joint",
-    "right_shoulder_yaw_joint",
-    "right_elbow_joint",
-    "right_wrist_roll_joint",
-    "right_wrist_pitch_joint",
-    "right_wrist_yaw_joint",
+from g1_core.robot_model import (
+    DOF_23_INDICES,
+    DOF_29_INDICES,
+    MOTOR_ARRAY_SIZE,
+    NUM_G1_MOTORS,
+    URDF_JOINT_NAMES,
 )
-
-NUM_G1_MOTORS = 29
-MOTOR_ARRAY_SIZE = 35  # unitree_hg fixed-size arrays
-
-# A 23-DoF G1 has no waist roll/pitch and no wrist pitch/yaw on either arm:
-# 12 leg + waist_yaw + (shoulder x3 + elbow + wrist_roll) x 2 = 23.
-DOF_23_INDICES: Tuple[int, ...] = tuple(range(0, 13)) + tuple(range(15, 20)) + tuple(range(22, 27))
-DOF_29_INDICES: Tuple[int, ...] = tuple(range(0, NUM_G1_MOTORS))
 
 DEFAULT_STATE_TOPIC = "/lowstate"
 DEFAULT_JOINT_STATE_TOPIC = "/joint_states"

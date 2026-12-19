@@ -23,13 +23,29 @@ Then from the control PC::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+# NumPy/OpenBLAS otherwise spawns worker threads for the many tiny
+# matrix-vector products in the RANSAC plane fit.  On this Jetson the
+# multithreaded path occasionally spun for ~9 s, which tripped the 5 s
+# live-scene client timeout even though the camera was healthy.  This must be
+# set before NumPy is imported; it applies only to this service process.
+for _thread_env in (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+):
+    os.environ[_thread_env] = "1"
 
 import numpy as np
 
@@ -39,6 +55,40 @@ import measure_scene as ms  # noqa: E402
 DEFAULT_SERIAL = "243122075771"
 COLOR_WIDTH = 640
 COLOR_HEIGHT = 480
+SERVICE_NAME = "g1-live-scene"
+PROTOCOL_VERSION = 2
+SERVICE_VERSION = "2"
+SERVICE_FILES = ("live_scene_server.py", "measure_scene.py")
+SERVICE_STARTED_AT = datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _service_code() -> dict:
+    files = {
+        "live_scene_server.py": Path(__file__),
+        "measure_scene.py": Path(ms.__file__),
+    }
+    return {name: _file_sha256(files[name]) for name in SERVICE_FILES}
+
+
+_SERVICE_CODE = _service_code()
+
+
+def service_metadata() -> dict:
+    """The identity block included in /health and /scene responses."""
+    return {
+        "service": SERVICE_NAME,
+        "protocol_version": PROTOCOL_VERSION,
+        "service_version": SERVICE_VERSION,
+        "service_started_at": SERVICE_STARTED_AT,
+        "code": dict(_SERVICE_CODE),
+    }
 
 
 class CameraService:
@@ -128,8 +178,12 @@ class CameraService:
                 "y_max": table["y_max"],
             },
             "bottle": {
-                "axis_base_xy": obj["axis_point"][:2],
-                "axis_base_xy_free": obj["axis_point_free"][:2],
+                "axis_base_xy": obj.get("axis_base_xy", obj["axis_point"][:2]),
+                "axis_base_xy_free": obj.get(
+                    "axis_base_xy_free", obj["axis_point_free"][:2]
+                ),
+                "axis_base_xy_body": obj.get("axis_base_xy_body"),
+                "axis_source": obj.get("axis_source"),
                 "body_radius_m": obj["known_radius_m"],
                 "cap_top_h_m": obj["height"],
                 "top_z_m": obj["top_z"],
@@ -174,7 +228,7 @@ def make_handler(camera: CameraService):
         def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler API
             parsed = urlparse(self.path)
             if parsed.path == "/health":
-                self._send(200, {"ok": True, "service": "g1-live-scene"})
+                self._send(200, {"ok": True, **service_metadata()})
                 return
             if parsed.path != "/scene":
                 self._send(404, {"ok": False, "error": "unknown path"})
@@ -193,6 +247,8 @@ def make_handler(camera: CameraService):
             except Exception as exc:  # camera/USB error: keep server alive
                 self._send(503, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
                 return
+            result = dict(result)
+            result.update(service_metadata())
             self._send(200, result)
 
         def do_POST(self):  # noqa: N802 - BaseHTTPRequestHandler API

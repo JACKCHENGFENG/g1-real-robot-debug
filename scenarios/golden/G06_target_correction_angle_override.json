@@ -1,0 +1,91 @@
+{
+ "schema_version": 1,
+ "scenario_id": "G06_target_correction_angle_override",
+ "kind": "target_correction",
+ "source": "I-45 / 20261219T080459Z-grasp_execute-743199-ab7399 (2026-12-19 17:04-17:07)",
+ "description": "I-45 descent pre-plan: live table tilt 2.86 deg and bottle 7.435 mm. Default 2 deg target correction refuses; the explicit 4 deg table-angle override accepts a bounded correction (xy 7.4 mm, z 20.4 mm).",
+ "input": {
+  "plan_scene": {
+   "table": {
+    "plane_normal": [
+     -0.06417209186048717,
+     -0.015015020532349488,
+     0.9978258824988769
+    ],
+    "plane_offset": -0.06306161117464601,
+    "x_min": 0.33979473108722746,
+    "x_max": 0.691072145387254,
+    "y_min": -0.37559661982760745,
+    "y_max": 0.34189152118547944
+   },
+   "bottle": {
+    "axis_base_xy": [
+     0.4285102612238777,
+     -0.025086714643626763
+    ],
+    "axis_source": "orange_cap",
+    "body_radius_m": 0.0332,
+    "body_top_h_m": 0.115,
+    "shoulder_top_h_m": 0.135,
+    "cap_top_h_m": 0.1805465245680472,
+    "mass_kg": null,
+    "note": "I-45 plan scene 2026-12-19T16:58:20+09:00; values copied from run 20261219T080459Z-grasp_execute-743199-ab7399/plan.json"
+   }
+  },
+  "live_scene": {
+   "ok": true,
+   "table": {
+    "plane_normal": [
+     -0.10914793268341334,
+     0.006225884223844874,
+     0.9940060196782353
+    ],
+    "plane_offset": -0.061856928628913566,
+    "z_at_origin": -0.0622299336264955,
+    "x_min": 0.322983269741207,
+    "x_max": 0.6843149525539004,
+    "y_min": -0.3630915181194831,
+    "y_max": 0.34984448678129315
+   },
+   "bottle": {
+    "axis_base_xy": [
+     0.4235125314115195,
+     -0.019581994803741537
+    ],
+    "axis_source": "orange_cap",
+    "body_radius_m": 0.0332,
+    "cap_top_h_m": 0.17801554027722286,
+    "top_z_m": 0.16140599687185836,
+    "radius_m": 0.02878674534092759,
+    "note": "I-45 predescent live orange_cap (bottle dxy 7.435 mm, table tilt 2.86 deg)"
+   }
+  },
+  "grasp_position": [
+   0.422093052037829,
+   -0.07158821669686172,
+   0.06376439159449108
+  ],
+  "max_xy_m": 0.02,
+  "max_z_m": 0.03,
+  "cases": [
+   {
+    "name": "default_2deg",
+    "max_angle_deg": 2.0,
+    "expect": {
+     "ok": false,
+     "message_contains": [
+      "table tilt",
+      "2.86"
+     ]
+    }
+   },
+   {
+    "name": "override_4deg",
+    "max_angle_deg": 4.0,
+    "expect": {
+     "ok": true
+    }
+   }
+  ]
+ }
+}

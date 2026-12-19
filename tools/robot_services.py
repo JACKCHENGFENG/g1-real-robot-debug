@@ -102,8 +102,11 @@ def main(argv=None) -> int:
     wanted_status = 0 if want_on else 1
     # ServiceSwitch() returns before the supervisor has necessarily refreshed
     # ServiceList().  Poll briefly so a successful switch is not reported as a
-    # failure (observed on g1_arm_example right after a reboot).
-    deadline = time.monotonic() + 8.0
+    # failure (observed on g1_arm_example right after a reboot).  On 2026-12-18
+    # switching g1_arm_example off took longer than the old 8 s window: the call
+    # eventually succeeded (~15 s), but the early timeout aborted the grasp run
+    # before any stack or motion.  Keep a wider margin.
+    deadline = time.monotonic() + 30.0
     after = before
     while time.monotonic() < deadline:
         after = _services(client)

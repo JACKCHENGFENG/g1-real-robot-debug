@@ -39,7 +39,11 @@ import time
 
 import numpy as np
 
+from g1_core.robot_model import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS, WAIST_JOINTS
+from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY
+
 from . import trajectory as tj
+from .plan_validation import PlanRejected, validate_plan
 
 try:
     import rclpy
@@ -56,102 +60,15 @@ except ImportError as exc:  # pragma: no cover
     ) from exc
 
 
-class PlanRejected(RuntimeError):
-    """A plan that must not be executed."""
-
-
-# --------------------------------------------------------------------------
-# Validation -- the part that keeps this safe
-# --------------------------------------------------------------------------
-
-def validate_plan(msg, measured: dict[str, float], dof: int = 29,
-                  max_velocity: float = 0.6, max_duration: float = 20.0,
-                  start_tolerance: float = 0.05) -> dict:
-    """Raise :class:`PlanRejected` unless every safety check passes."""
-    names = list(msg.joint_names)
-    if not names:
-        raise PlanRejected("plan has no joint names")
-
-    allowed = {tj.URDF_JOINT_NAMES[i] for i in tj.arm_sdk_joints(dof)}
-    illegal = [n for n in names if n not in allowed]
-    if illegal:
-        raise PlanRejected(f"plan drives joints outside /arm_sdk: {illegal}")
-
-    points = list(msg.points)
-    if len(points) < 2:
-        raise PlanRejected(f"plan has {len(points)} point(s); need at least 2")
-
-    times = [p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in points]
-    if any(b <= a for a, b in zip(times, times[1:])):
-        raise PlanRejected(f"timestamps are not strictly increasing: {times}")
-
-    duration = times[-1]
-    if duration > max_duration:
-        raise PlanRejected(f"plan is {duration:.1f}s, over the {max_duration:.1f}s cap")
-
-    for k, point in enumerate(points):
-        if len(point.positions) != len(names):
-            raise PlanRejected(
-                f"point {k} has {len(point.positions)} positions for {len(names)} joints"
-            )
-        for name, value in zip(names, point.positions):
-            idx = tj.URDF_JOINT_NAMES.index(name)
-            lo, hi = tj.JOINT_LIMITS[idx]
-            if not (lo <= value <= hi):
-                raise PlanRejected(f"point {k}: {name}={value:+.4f} outside [{lo:+.4f}, {hi:+.4f}]")
-
-    missing = [n for n in names if n not in measured]
-    if missing:
-        raise PlanRejected(f"no measured value for {missing}")
-
-    worst_start = 0.0
-    worst_joint = ""
-    for name, value in zip(names, points[0].positions):
-        delta = abs(value - measured[name])
-        if delta > worst_start:
-            worst_start, worst_joint = delta, name
-    if worst_start > start_tolerance:
-        raise PlanRejected(
-            f"plan starts {worst_start:.3f} rad away from the measured pose at "
-            f"{worst_joint} (tolerance {start_tolerance:.3f}); move_group's "
-            f"current state is probably stale"
-        )
-
-    peak_velocity = 0.0
-    peak_joint = ""
-    for k in range(1, len(points)):
-        dt = times[k] - times[k - 1]
-        if dt <= 0:
-            continue
-        for name, a, b in zip(names, points[k - 1].positions, points[k].positions):
-            v = abs(b - a) / dt
-            if v > peak_velocity:
-                peak_velocity, peak_joint = v, name
-    if peak_velocity > max_velocity:
-        raise PlanRejected(
-            f"peak implied velocity {peak_velocity:.3f} rad/s at {peak_joint} "
-            f"exceeds the {max_velocity:.3f} rad/s cap"
-        )
-
-    return {
-        "joints": names,
-        "points": len(points),
-        "duration": duration,
-        "start_deviation": worst_start,
-        "peak_velocity": peak_velocity,
-        "peak_joint": peak_joint,
-    }
-
-
 # --------------------------------------------------------------------------
 # Node
 # --------------------------------------------------------------------------
 
 GROUP_JOINTS: dict[str, tuple[int, ...]] = {
-    "left_arm": tuple(range(15, 22)),
-    "right_arm": tuple(range(22, 29)),
-    "waist": tuple(range(12, 15)),
-    "upper_body": tuple(range(12, 29)),
+    "left_arm": LEFT_ARM_JOINTS,
+    "right_arm": RIGHT_ARM_JOINTS,
+    "waist": WAIST_JOINTS,
+    "upper_body": WAIST_JOINTS + LEFT_ARM_JOINTS + RIGHT_ARM_JOINTS,
 }
 
 
@@ -253,8 +170,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--group", default="left_arm")
     p.add_argument("--velocity-scale", type=float, default=0.1)
     p.add_argument("--acceleration-scale", type=float, default=0.1)
-    p.add_argument("--start-tolerance", type=float, default=0.05)
-    p.add_argument("--max-plan-velocity", type=float, default=0.6)
+    p.add_argument("--start-tolerance", type=float,
+                   default=_SAFETY.live_start_tolerance_rad)
+    p.add_argument("--max-plan-velocity", type=float,
+                   default=_SAFETY.max_plan_velocity_rad_s)
     p.add_argument("--max-plan-duration", type=float, default=20.0)
     p.add_argument("--max-tracking-error", type=float, default=0.15)
     p.add_argument("--no-return", action="store_true", help="do not plan and execute the way back")
