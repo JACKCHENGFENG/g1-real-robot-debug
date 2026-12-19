@@ -146,7 +146,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 660 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 722 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
