@@ -7,7 +7,7 @@ import numpy as np, mujoco
 from PIL import Image
 import mujoco_bottle as mb, ik
 
-OUT=Path('/tmp/g1_mujoco/frames3'); OUT.mkdir(parents=True, exist_ok=True)
+OUT=Path('/tmp/g1_mujoco/frames4'); OUT.mkdir(parents=True, exist_ok=True)
 m,d,sd,base,quat=mb.build_scene()
 pose=ik.load_pose(); mb.reset(m,d,pose,base,quat)
 target,R=mb.grasp_pose(sd,base)
@@ -22,7 +22,7 @@ WPS=[
  ('reach_x2', np.array([0.38, -0.223, 0.11])),
  ('slide_y1', np.array([0.405,-0.15,  0.11])),
  ('slide_y2', np.array([0.405,-0.055, 0.11])),
- ('descend',  np.array([0.405,-0.055, 0.045])),
+ ('descend',  np.array([0.405,-0.055, 0.095])),
 ]
 seed=dict(pose); QS=[q_rest]
 for name,p in WPS:
