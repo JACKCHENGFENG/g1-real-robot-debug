@@ -2367,6 +2367,12 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
   `execute --live-target-correction --freeze-descent-correction
   --return-after-close` → cleanup/回位。两个 flag 都默认关、缺一退回旧行为；
   `--return-after-close` 带物体回位需先目视确认。
+- **candidate blocker 离线收口**：`test_policy.py` 把两个 blocker 钉死
+  （7/7 coverage 仍 `promotion_ready=false`、blocker 集合恰为
+  `thermal_peak_114c` + `auto_return_retry_real_unverified`），防止把 7/7
+  误读成安全/抓取认证。`docs/rsi-architecture.md` 明确清除判据表：两项都
+  需真机 canary/复验 evidence + 操作者签字，AI 不得自行清除或晋升；
+  I-47 的同栈回位首次成功算部分证据但完整链路未覆盖，blocker 保留。
 - **状态**：全仓 **729 passed**；提交 `24cf3c8`（freeze）及本轮文档/测试。
   **机器人仍离线，未做任何真机复测；candidate 仍不晋升**（blocker
   `thermal_peak_114c`、`auto_return_retry_real_unverified` 需真机数据）。

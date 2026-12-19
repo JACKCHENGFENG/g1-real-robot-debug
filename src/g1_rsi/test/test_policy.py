@@ -128,7 +128,12 @@ def test_i45_policy_replay_separates_baseline_from_candidate():
     assert cand_replay["coverage_ratio"] == 1.0
     assert base_replay["promotion_ready"] is False
     assert cand_replay["promotion_ready"] is False
-    assert "thermal_peak_114c" in cand_replay["promotion_blockers"]
+    # I-49: full 7/7 coverage is necessary but NOT sufficient for promotion.
+    # Both blockers represent real-robot evidence that does not exist offline;
+    # keep them pinned so nobody reads 7/7 as a safety/grasp certification.
+    assert set(cand_replay["promotion_blockers"]) == {
+        "thermal_peak_114c", "auto_return_retry_real_unverified",
+    }
     missing = {
         r["id"] for r in base_replay["results"] if not r["met"]
     }

@@ -551,6 +551,26 @@ proposal → offline hard gates → offline scorecard → human review
 > candidate 覆盖了“能走到下降第 2 段”的 permissive 条件，但**没有解决
 > 热失控与自动回位首次失败**，所以 `promotion_ready` 必须保持 false。
 
+#### 晋升 blocker 的清除判据（I-49 明确化，均需真机；离线不得自行清除）
+
+`scenarios/policy/I45_requirements.json` 的 `promotion_blockers` 是**治理门**，
+不是可被 coverage 数字抵消的扣分项。7/7 coverage 只证明 candidate 在
+I-45 记录的 permissive 条件上足够放开，**不是真机安全或抓取成功认证**。
+`test_policy.py` 已把两个 blocker 钉死：无真机证据时 `promotion_ready` 必须
+为 false。清除判据：
+
+| blocker | 离线已有 | 清除所需的真机证据（缺一不可） |
+|---|---|---|
+| `thermal_peak_114c` | 热阈值按官方文档复核、软/硬停与规划等待期轮询、golden G01–G08、scorecard 对比 | 一次**人工审批的 canary** 真机运行，实测 j22/j23 峰值温度、冷却/暂停-恢复有效、无 >85°C casing / >120°C winding；数据写入 scorecard evidence 后由操作者显式清除 |
+| `auto_return_retry_real_unverified` | G08 同栈重试单测、retrace/failure_recovery 逻辑与 I-47 的自动回位成功案例 | **真机复验**首次回位失败后的同栈重试 + 下降段离群有界回退均按预期工作；记录 attempt 数/回 rest 偏差/无推桌推瓶；操作者确认后清除 |
+
+- I-47 的 17:54 真机里同栈回位重试**首次即成功**（rest 0.0046 rad），是对
+  `auto_return_retry` 的部分真机证据，但下降段离群回退与“第一次失败后重试”
+  的完整链路仍未被真机覆盖，故 blocker 保留。
+- 清除顺序：先补真机 evidence 路径/scorecard 字段 → 操作者审阅签字 →
+  更新 `promotion_blockers` 并重跑 scorecard → 才允许 `promotion_ready=true`。
+  **AI 不得在无人监督下自行清除 blocker 或晋升 policy。**
+
 ### P2：有界搜索与首次 canary（2–4 周）
 
 - 场景随机化与 `train/dev/held-out`；热/感知经验模型；
