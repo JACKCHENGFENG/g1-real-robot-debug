@@ -565,6 +565,7 @@ def _descent_node(argv):
         **{k: v for k, v in _descent_scene().items() if k in ("table", "bottle")},
     }
     node._last_target_correction = None
+    node._frozen_descent_correction = None
     return node
 
 
@@ -587,6 +588,52 @@ def test_live_target_correction_is_opt_in_and_bounded():
     node._live_scene = _descent_scene(angle_deg=1.76, bottle_xy=(0.43, 0.0))
     with pytest.raises(LiveGraspError, match="live target correction.*refused"):
         node._descent_target("descent")
+
+
+def test_freeze_descent_correction_locks_first_measurement():
+    """I-47: later segments reuse the first correction, not a pushed bottle."""
+    node = _descent_node(
+        ["--live-target-correction", "--freeze-descent-correction"]
+    )
+    # First measurement: bottle nudged 12 mm -> correction +12 mm in x.
+    node._live_scene = _descent_scene(angle_deg=1.76, bottle_xy=(0.412, 0.0))
+    position1, _orientation1, info1 = node._descent_target("descent")
+    assert info1["xy_correction_m"] == pytest.approx(0.012)
+    assert position1[0] == pytest.approx(0.372)
+    # Subsequent live scene shows the bottle 19 mm away: without freeze this
+    # would chase it; frozen it must reuse the first 12 mm offset.
+    node._live_scene = _descent_scene(angle_deg=1.76, bottle_xy=(0.419, 0.0))
+    position2, _orientation2, info2 = node._descent_target("descent_retract")
+    assert info2 is info1
+    assert position2 == position1
+    # A later measurement beyond the 20 mm bound is ignored while frozen: no
+    # re-measure happens, so it cannot abort a run mid-descent by chasing.
+    node._live_scene = _descent_scene(angle_deg=1.76, bottle_xy=(0.43, 0.0))
+    position3, _orientation3, info3 = node._descent_target("descent")
+    assert info3 is info1
+    assert position3 == position1
+
+
+def test_freeze_descent_correction_is_noop_without_target_correction():
+    """Freeze alone must not enable correction or change the target."""
+    node = _descent_node(["--freeze-descent-correction"])
+    node._live_scene = _descent_scene(angle_deg=1.76, bottle_xy=(0.412, 0.0))
+    position, _orientation, info = node._descent_target("descent")
+    assert info is None
+    assert position == [0.36, -0.045, 0.05]
+    assert node._frozen_descent_correction is None
+
+
+def test_freeze_descent_correction_resets_between_runs():
+    """descend() clears the frozen value so a new run re-measures."""
+    node = _descent_node(
+        ["--live-target-correction", "--freeze-descent-correction"]
+    )
+    node.recipe["q_g"] = [0.4] * 7
+    node._frozen_descent_correction = {"sentinel": True}
+    node._descend_to = lambda *args, **kwargs: 0
+    node.descend({}, None)
+    assert node._frozen_descent_correction is None
 
 
 def test_uncorrected_descent_rejects_large_live_scene_drift():

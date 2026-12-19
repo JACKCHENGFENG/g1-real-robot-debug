@@ -1429,6 +1429,8 @@ def execute(args) -> int:
             live_command.append("--direct-approach")
         if getattr(args, "live_target_correction", False):
             live_command.append("--live-target-correction")
+        if getattr(args, "freeze_descent_correction", False):
+            live_command.append("--freeze-descent-correction")
         if live_table_angle_tol is not None:
             live_command += [
                 "--live-table-angle-tol-deg", str(float(live_table_angle_tol))
@@ -1721,6 +1723,15 @@ def build_parser() -> argparse.ArgumentParser:
              "descent fails closed when live-vs-plan drift exceeds 12 mm / "
              "1.25 deg. Only enable when the live RGB-D scene is trusted; "
              "correction is capped at 20 mm xy / 30 mm z / 2 deg.",
+    )
+    exe.add_argument(
+        "--freeze-descent-correction",
+        action="store_true",
+        help="I-47: with --live-target-correction, take the bounded correction "
+             "once from the first descent measurement and reuse it for later "
+             "segments, so an open hand that nudges the bottle does not make "
+             "the target chase it. Same safety bounds/gates; no effect unless "
+             "--live-target-correction is set. Default off.",
     )
     exe.add_argument(
         "--live-table-angle-tol-deg", type=float, default=None,

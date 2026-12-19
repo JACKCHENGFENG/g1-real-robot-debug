@@ -323,6 +323,12 @@ def test_execute_parser_defaults_to_auto_return():
     ])
     assert angle.live_target_correction is True
     assert angle.live_table_angle_tol_deg == pytest.approx(4.0)
+    assert args.freeze_descent_correction is False
+    frozen = gs.build_parser().parse_args([
+        "execute", "--yes", "--live-target-correction",
+        "--freeze-descent-correction",
+    ])
+    assert frozen.freeze_descent_correction is True
     legacy = gs.build_parser().parse_args([
         "execute", "--yes", "--no-auto-return", "--stop-stack-on-failure",
     ])

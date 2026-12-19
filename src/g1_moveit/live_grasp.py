@@ -329,6 +329,17 @@ def build_parser() -> argparse.ArgumentParser:
              "that; only use when the live scene is trusted",
     )
     p.add_argument(
+        "--freeze-descent-correction", action="store_true",
+        help="I-47: take the bounded live-vs-plan target correction ONCE from "
+             "the first descent measurement and reuse that fixed offset for "
+             "every later descent segment instead of re-measuring each time. "
+             "An open hand can push the bottle during descent; re-measuring "
+             "then chases the bottle the hand itself moved. Only active when "
+             "--live-target-correction is set; the same 20 mm xy / 30 mm z / "
+             "2 deg bounds and all live-scene/drift/clearance gates still "
+             "apply on the measurement that is frozen. Default off.",
+    )
+    p.add_argument(
         "--live-table-angle-tol-deg", type=float, default=None,
         help="per-run override for the live table-normal tolerance, in "
              "degrees (default: safety profile 2.0 deg; capped at 4.0 deg). "
@@ -542,6 +553,10 @@ class LiveGraspNode(Node):
         self._last_live_metrics: Optional[Mapping] = None
         self._last_planning_guard_m: Optional[float] = None
         self._last_target_correction: Optional[Mapping] = None
+        # I-47: once frozen, the first bounded descent correction is reused for
+        # all later descent segments so the hand stops chasing a bottle it may
+        # have pushed itself.  Reset at the start of each run via descend().
+        self._frozen_descent_correction: Optional[Mapping] = None
         self._arm_health_guard = _make_arm_health_guard(self.args)
         self._arm_health_sample = None
         self._arm_health_at: Optional[float] = None
@@ -756,6 +771,25 @@ class LiveGraspNode(Node):
         if not bool(getattr(self.args, "live_target_correction", False)):
             self._last_target_correction = None
             return position, orientation, None
+        # I-47: when freeze is requested, reuse the first bounded correction
+        # for every later descent segment.  An open hand can nudge the bottle
+        # while descending; re-measuring then chases the bottle the hand moved
+        # itself and can leave the close point behind it.  The frozen value is
+        # still a fully gate-validated measurement from the first segment.
+        if (
+            bool(getattr(self.args, "freeze_descent_correction", False))
+            and self._frozen_descent_correction is not None
+        ):
+            info = self._frozen_descent_correction
+            self._last_target_correction = info
+            print(
+                f"  live target correction ({label}): FROZEN from first "
+                f"descent measurement; xy=({info['delta_xy_m'][0] * 1000:+.1f}, "
+                f"{info['delta_xy_m'][1] * 1000:+.1f}) mm, "
+                f"dz={info['delta_z_m'] * 1000:+.1f} mm; target "
+                f"[{', '.join(f'{float(v):+.4f}' for v in info['position'])}]"
+            )
+            return [float(v) for v in info["position"]], orientation, info
         plan_scene = None
         if isinstance(getattr(self, "_live_plan", None), Mapping):
             scene = self._live_plan.get("scene")
@@ -788,6 +822,8 @@ class LiveGraspNode(Node):
                 f"live target correction ({label}) refused: {exc}"
             ) from exc
         self._last_target_correction = info
+        if bool(getattr(self.args, "freeze_descent_correction", False)):
+            self._frozen_descent_correction = info
         print(
             f"  live target correction ({label}): "
             f"xy=({info['delta_xy_m'][0] * 1000:+.1f}, "
@@ -2366,6 +2402,9 @@ class LiveGraspNode(Node):
         return segments_run
 
     def descend(self, plan: Mapping, hint) -> int:
+        # I-47: each run freezes its own first measurement; never inherit one
+        # from an earlier call/process.
+        self._frozen_descent_correction = None
         retract_x = float(
             self.recipe.get("descent_retract_x_m", 0.0) or 0.0
         )
