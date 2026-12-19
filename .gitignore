@@ -56,3 +56,6 @@ tools/fixtures/moveit_plan_staged_above_table.json
 .idea/
 *.swp
 .DS_Store
+
+# Local agent workspace (not part of the project)
+/.workbuddy/

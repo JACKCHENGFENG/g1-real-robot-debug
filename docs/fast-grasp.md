@@ -4,33 +4,22 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
-> **2026-12-19 19:35 状态（I-47/I-48）**：17:54 无回撤 25 cm 在下探第 2 段
-> `settle timeout 0.062 rad`（`-5`）中止；同栈自动回位首次成功（rest
-> 0.0046 rad）。19:18 加 **20 mm 目标回撤**后两段下探全部成功（end err
-> 7.2 mrad），但合手 stall 0.95 rad，用户确认**只碰到/推开了瓶子、没抓住**；
-> 瓶子被推后 ~20 mm，live target correction 跟随 -19.8 mm，手在瓶后约
-> 26 mm 合手。**20 mm 回撤不能作为最终抓取方案。** 已实现
-> **`--descent-retract-x`（retract-then-forward）**：闭手接近到回撤的 q_pre →
-> 张手竖直下降到回撤的抓取高度 → **前移到未回撤抓取目标** → 合手；以及
+> **2026-12-19 20:10 状态（I-47/I-48/I-49 复核后）**：17:54 无回撤 25 cm 在
+> 下探第 2 段 `settle timeout 0.062 rad`（`-5`）中止；同栈自动回位首次成功
+> （rest 0.0046 rad）。19:18 加 **20 mm 目标回撤**后两段下探全部成功（end
+> err 7.2 mrad），但合手 stall 0.95 rad，用户确认**只碰到/推开了瓶子、没
+> 抓住**；手在瓶后约 26 mm 合手，主因是**计划本身把最终合手点回撤了
+> 20 mm**（A20），live correction 只是保持了计划-瓶子的相对偏移。
+> 已实现 **`--descent-retract-x`（retract-then-forward）**：
+> 回撤竖直下降 → **前移到未回撤抓取目标** → 合手；以及
 > **`execute --return-after-close`**（opt-in，同栈回 rest；带物体回位需注意）。
-> 离线 C40（`--descent-retract-x 0.04`）计划与 MuJoCo 通过（抬升 72.3 mm，
-> 已用保存的计划重跑复现），**未真机复测**；全仓 **729 passed**。机器人已
-> 断电重启，目前离线/NO-CARRIER。新增 opt-in
-> **`execute --live-target-correction --freeze-descent-correction`**：首次
-> 下探测量锁定、后续段不再跟随被手推走的瓶子（切断 I-47 正反馈），不放松
-> 任何门禁。下次：开机 → 只读检查 → `prepare --sim-verify
-> --pre-grasp-height 0.25 --descent-retract-x 0.04` → 展示数字并等确认 →
-> `execute --live-target-correction --freeze-descent-correction --yes`。
-> 详见 I-47/I-48 和下方「C40 复测步骤」。
->
-> **2026-12-19 19:59 现场复检（本次会话，仅只读）**：机器人已上电、链路
-> carrier=1、`/ros_bridge` 在线、温度正常（左 42/右 47°C），**但 preflight
-> 判 `BLOCKED`**：① `/arm_sdk` 被内置 `g1_arm_example` 持有（非手柄，关手柄后
-> 仍在；execute 会自动关，低风险）；② **右臂偏离 handover rest 126.5 mrad、
-> `at_rest=False`（I-26 模式，真拦路虎）**。本次未起栈、未发任何手臂/手爪
-> 命令。**接手者必须先让人在场把右臂受控回 rest、preflight 转 READY 后，
-> 才可按下方步骤 prepare/execute**；详见
-> [c40-retest-checklist.md「阶段 0 接手必读」](c40-retest-checklist.md)。
+> 另一 AI 的 I-49 初版把 `--freeze-descent-correction` 当成必需项；复核后
+> **默认不启用它**：瓶子真被推动时，跟随 live 修正才保持目标相对瓶子的正确
+> 偏移；只有确认是遮挡/离群假位移时才考虑冻结。并补齐了 19:18 实跑用的
+> 完整 flags、`g1_moveit` 重建与交接 rest 处理。离线 C40 计划/MuJoCo 抬升
+> 72.3 mm；**尚未真机复测**；全仓 **729 passed**。机器人当前在线但 preflight
+> BLOCKED（boot rest 腕 roll ~126 mrad、`g1_arm_example` owner）；详见
+> [c40-retest-checklist.md](c40-retest-checklist.md) 与 I-47/I-48/I-49/I-50。
 
 > **2026-12-19 16:15 状态（I-44）**：15:56 真机到 q_pre 并张手，但 descent
 > pre-plan 因 orange cap 遮挡/body-fit 20.7 mm 中止；retrace 再次成功。
@@ -385,30 +374,38 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 修复后尚未真机复测；16:58 场景/计划已过期，下一次必须重新 prepare、展示
 数字并等确认。
 
-## C40 复测步骤（I-47/I-48 后续，未真机；2026-12-19 19:45 补充）
+## C40 复测步骤（I-47/I-48/I-49 后续，未真机；2026-12-19 20:10 复核修订）
 
-这一节把离线已验证的 retract-then-forward + 冻结修正整理成**可执行但需人工
-在场确认**的复测流程。它解决 I-47 的“碰得到、抓不住”：开手下探会推瓶子，
-逐段重测目标会追着被自己推走的瓶子跑（19:18 手在瓶后约 26 mm 合手）。
-**仍是一次有风险的真机动作，不是自动化闭环。**
+这一节把离线已验证的 retract-then-forward 整理成**可执行但需人工在场确认**
+的复测流程。它解决 I-47 的“碰得到、抓不住”：最终合手点不再回撤，开手在
+回撤位置竖直越过瓶盖后再前移到位。**仍是一次有风险的真机动作。**
 
-### 为什么要两个 opt-in 一起用
+### 关键 flags（不要漏项）
 
 - `prepare --descent-retract-x 0.04`（C40）：开手在 x−40 mm 处**竖直**下降
-  越过瓶盖，再**前移 40 mm 到未回撤**的抓取目标合手。这样最终合手点不被
-  回撤，手指从侧上方包住瓶身而不是从上方压到盖上。与 `--target-retract-x`
+  越过瓶盖，再**前移 40 mm 到未回撤**的抓取目标合手。与 `--target-retract-x`
   互斥（C40 的 `target_retract_x_m=0`）。
-- `execute --live-target-correction`：允许用有界的 live-vs-plan 瓶/桌偏移
-  修正目标（默认关时，漂移 >12 mm / 1.25° 直接 fail closed）。
-- `execute --freeze-descent-correction`：在上述修正里，**第一次下探测量锁定**，
-  后续 descent / descent_retract 段复用同一修正，不再逐段重测。瓶子被手
-  推动时目标不再跟着跑。仅在 `--live-target-correction` 打开时生效；
-  同一 20 mm xy / 30 mm z / 2° 边界和全部 live-scene/漂移/桌面门禁**不变**，
-  冻结的那次测量本身仍是完整过门禁的。
-
-> 两者都默认关闭，显式 CLI 才启用。冻结不减弱任何安全下限；它只停止
-> “追自己推走的瓶子”这一行为。见 `tools/test/test_c40_offline_evidence.py`
-> 对计划不变量与回放证据的静态校验。
+- `execute --live-target-correction`：允许用有界 live-vs-plan 瓶/桌偏移修正
+  目标；19:18 的下探 live 桌面相对计划倾斜到 2.5–2.9°，**必须同时带
+  `--live-table-angle-tol-deg 4.0`**，否则目标修正会被默认 2° 拒绝。
+- 实跑已验证的基础 flags：`--gravity-waist`、`--live-table-angle-tol-deg 4.0`、
+  `--live-scene-anchor-grace-s 20`（q_pre/下探橙盖遮挡）、
+  `--checkpoint-tolerance 0.08`（q_pre 残差 ~40–50 mrad）、`--return-attempts 2`。
+- `--handover-rest-tolerance 0.14`（按需）：当前右腕 roll boot rest 偏置约
+  126 mrad。目视确认是自然 rest、双臂健康后使用；上限 0.20。若右臂异常
+  （悬空/自碰撞/mode 或温度异常），不得执行，先处理回 rest。
+- `--return-after-close`（opt-in）：合手成功后，在 `--post-run-hold-s`（默认
+  2 s）后于**同一 engaged 栈**回 rest；回位失败会保留 engaged 栈 holding。
+  **若真的抓住物体，回位会把物体沿反向路径带回**，可能碰倒/掉落。想保留
+  抓取姿态目视检查就不要加它；但成功后停栈会留下非 rest 手臂（I-47 教训：
+  内置 `g1_arm_example`/`release_arm` 不能可靠把它带回）。
+- **`--freeze-descent-correction` 默认不要用**：19:18 手在瓶后 26 mm 的主因
+  是 A20 把最终合手点回撤了 20 mm，而不是 live correction“追瓶子”；C40 的
+  最终目标未回撤，瓶子真被推走时跟随修正才保持正确相对偏移。冻结首测只在
+  确认“瓶心跳变是遮挡/离群假位移”时考虑；冻结后不再由
+  `_enforce_descent_scene_gate` 重验后续漂移（该门禁在开启 target correction
+  时直接 return），只剩运行时 watcher，且未真机验证。若确需启用，必须把
+  原因写进记录。
 
 ### 离线已验证（每次 prepare 后仍要重做）
 
@@ -417,7 +414,7 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 ./scripts/g1_grasp_session.sh prepare --sim-verify \
     --pre-grasp-height 0.25 --descent-retract-x 0.04
 #    prepare 只读：重测桌/瓶、重规划、MuJoCo 回放，打印数字，不发手臂命令。
-#    必看：瓶心、plan artifact、down 段抬升/tilt、preflight BLOCKERS。
+#    必看：瓶心、plan artifact、下探抬升/tilt、handover rest 偏差。
 
 # 2) 证据自检（静态，不需要真机）
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /usr/bin/python3 -m pytest \
@@ -431,27 +428,34 @@ tilt 22.4°、index_1/middle_1/thumb_2 三指接触、最大穿透 0.7 mm**。�
 
 ### 真机复测（必须人工在场、逐项确认）
 
-1. **开机 + 只读体检**：`./scripts/ai_preflight.sh`（有 BLOCKERS 先处理），
-   `./scripts/arm_health.sh`；记录电池、右臂 rest 偏差、双臂温度。若右臂
-   非 rest 或温度偏高，先按 incidents 的回位/冷却流程处理，**不要带病执行**。
-2. **重新 prepare**（上面命令），把打印的目标、瓶心、计划 artifact、
-   MuJoCo 数字展示给用户；**等明确确认**。
-3. **临时让出相机**并启动只读 live scene 服务（命令见第 1 节），确认
+1. **开机 + 只读体检**：`./scripts/ai_preflight.sh`、`./scripts/arm_health.sh`；
+   记录电池、右臂 rest 偏差、双臂温度。当前 `/arm_sdk` owner 是内置
+   `g1_arm_example`（execute 会自动关）；右腕 roll 约 126 mrad 是 boot rest
+   的腕偏置（非 I-26）。目视确认自然 rest、无悬空/故障后，按阶段 2 的
+   `--handover-rest-tolerance 0.14` 处理；异常则停。
+2. **临时让出相机**并启动只读 live scene 服务（命令见第 1 节），确认
    `orange_cap` 锚点、`/health` 的版本与源码 hash 握手通过。
+3. **重新 prepare**（上面命令），把打印的目标、瓶心、计划 artifact、
+   MuJoCo 数字展示给用户；**等明确确认**。
 4. **执行**（只在用户确认后，一次）：
    ```bash
    ./scripts/g1_grasp_session.sh execute --yes \
-       --live-target-correction --freeze-descent-correction \
+       --gravity-waist --live-target-correction \
+       --live-table-angle-tol-deg 4.0 --live-scene-anchor-grace-s 20 \
+       --checkpoint-tolerance 0.08 --return-attempts 2 \
+       --handover-rest-tolerance 0.14 \
+       --arm-casing-temperature-warn 70 --arm-casing-temperature-stop 78 \
+       --arm-winding-temperature-warn 85 --arm-winding-temperature-stop 95 \
        --return-after-close
    ```
-   - `--live-target-correction` 让首次修正有效；`--freeze-descent-correction`
-     锁住它；两者缺一都会退回旧行为。
-   - `--return-after-close` 解决 I-47 的“成功后手臂停在抓取位、内置
-     `release_arm` 无效、只能断电”问题——合手后**同栈回 rest**。代价是
-     若真的抓住瓶子会被一起带回，须先目视确认是否抓到。
-5. **中止/收尾**：`./scripts/g1_grasp_session.sh cleanup`；若失败且手臂非
-   rest，走 `./scripts/return_right_arm.sh` 原路 retrace，刷新姿态夹具后再
-   preflight。任何过热或非 rest 残留都必须处理干净才能再次尝试。
+   - 不建议第一次 C40 就加 `--freeze-descent-correction`；先看正常 live 修正的
+     数值与结果。
+   - 若不用 `--return-after-close`，成功后右臂会停在抓取位（非 rest、栈停）；
+     只能目视确认后断电重启/人工处理，无法再起新栈安全回位。
+5. **中止/收尾**：`./scripts/g1_grasp_session.sh cleanup`；若失败且栈仍
+   engaged、手臂非 rest，走 `./scripts/return_right_arm.sh` 原路 retrace，
+   刷新姿态夹具后再 preflight。任何过热或非 rest 残留都必须处理干净才能
+   再次尝试。
 
 ## 当前准备好的场景/计划（2026-12-19 19:35 更新）
 

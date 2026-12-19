@@ -1,14 +1,16 @@
 # C40 真机复测清单（打印/逐项确认用）
 
-> **交接提示（给接手的 AI / 人）**：本清单对应的**所有代码改动均已提交**
-> （`24cf3c8`/`7a3a7dc`/`eae0287`/`7958703`），全仓 **729 passed**。本次会话
-> 全程**纯离线 + 只读体检，未连接真机、未发任何 `/arm_sdk`/手爪命令**。
-> **当前真机状态是 BLOCKED（见阶段 0 的 ⚠ 接手必读）**：右臂停在非 rest 位，
-> 需人在场先受控回 rest，preflight 转 READY 后才可执行。不要跳过阶段 0。
+> **交接提示（给接手的 AI / 人）**：原离线工作见 `24cf3c8`/`7a3a7dc`/
+> `eae0287`/`7958703`；复核后已补 `g1_moveit` 重建、完整 execute 参数、
+> 清单修正与 freeze 使用说明。全仓 **729 passed**；`g1_moveit` 已重建，
+> 安装版 `ros2 run g1_moveit run_live_grasp --help` 已确认含
+> `--freeze-descent-correction`。原会话只做了**只读体检**（读 `/lowstate`/
+> preflight，未起栈、未发 `/arm_sdk`/手爪/相机切换命令）。
+> **当前（2026-12-19 20:10 左右）机器人已在线但 preflight 仍 BLOCKED**；
+> 按阶段 0 的“⚠ 接手必读”处理清楚前，不得 prepare/execute。
 
-> **性质**：这是一次**有风险的真机抓取动作**，不是自动闭环。机器人当前
-> （2026-12-19 19:35）断电重启后离线。所有步骤必须**人工在场**、逐项确认；
-> 任何一项不满足就停，不绕过门禁、不复用旧计划/场景。
+> **性质**：这是一次**有风险的真机抓取动作**，不是自动闭环。所有步骤必须
+> **人工在场**、逐项确认；任何一项不满足就停，不绕过门禁、不复用旧计划/场景。
 > 依据：[AGENTS.md 硬规则](../AGENTS.md)、[I-47/I-48/I-49](incidents.md)、
 > [fast-grasp.md「C40 复测步骤」](fast-grasp.md)。
 
@@ -19,38 +21,38 @@
 ## 阶段 0 — 开机前（只读）
 
 - [ ] 机器人已开机、有线 `enp7s0f1` 有 carrier（无线场景另按 fast-grasp）
-- [ ] `./scripts/ai_preflight.sh` 退出码 0、输出无 `BLOCKERS`
-- [ ] `./scripts/arm_health.sh`：右臂在 handover rest、双臂温度无告警
+- [ ] `./scripts/ai_preflight.sh`：除已知 `/arm_sdk` owner 外的 blocker 已处理
+- [ ] `./scripts/arm_health.sh`：双臂 healthy、mode=1、motorstate=0、温度无告警
+- [ ] 右臂目视在**自然 boot rest**（无悬空/非自然下垂/自碰撞）；记录腕 roll 偏差 _____ mrad
+- [ ] 若右臂仅 boot rest 腕 roll 偏置（约 0.10–0.14 rad）：已向用户说明，并显式使用 `--handover-rest-tolerance 0.14`（≤0.20）；否则先受控回 rest，不得起栈
 - [ ] 右肩/右腕温度记录：j22 _____ °C / j23 _____ °C（偏高则先冷却，不带病执行）
 - [ ] 电池 ≥ 50%；低于则先充电/换电
-- [ ] 确认 `g1_arm_example` 是唯一 owner blocker 且将由 execute 自动关闭
+- [ ] 确认 `g1_arm_example` owner 是已知项、将由 execute 自动关闭（不是手柄）
 - [ ] 现场无人在臂工作半径内、急停可达、视频录制已开
 
 **Go/No-Go（阶段 0）**：____________  若 No-Go，停在此处，不进入阶段 1。
 
-> **⚠ 接手必读 — 2026-12-19 19:59 现场实测（AI 只读检查，未发任何命令）**
+> **⚠ 接手必读 — 2026-12-19 20:10 左右现场（只读，AI 未发任何命令）**
 >
-> 当时机器人已上电、`enp7s0f1 carrier=1`、`/ros_bridge` 在线、29 关节 +
-> 双手可见、温度正常（左 42°C / 右 47°C），**但 `ai_preflight.py` 判
-> `VERDICT: BLOCKED`**，两个 blocker：
+> 机器人已上电、`enp7s0f1 carrier=1`、`/ros_bridge` 在线、29 关节 + 双手
+> 可见，温度正常（左 42–44°C / 右 47–48°C）；双臂 healthy、mode=1、
+> motorstate=0。`ai_preflight.py` 仍报 `VERDICT: BLOCKED`，两个 blocker：
 >
-> 1. **`/arm_sdk` 有 owner**（`_CREATED_BY_BARE_DDS_APP_`）而 `run_g1_moveit.sh`
->    报告无栈。该标记 = 机器人开机内置的 **`g1_arm_example`**，不是手柄
->    （用户关手柄后复查仍在）。此项属**已知、execute 会自动关闭**的低风险
->    blocker；**但仅当右臂已回 rest 时才允许走到那一步**。
-> 2. **右臂偏离 handover rest 126.5 mrad**（`right_wrist_roll_joint`），
->    `at_rest=False`，且无栈在跑 —— **I-26 事故模式**。这是当前真正的
->    拦路虎：从非 rest 位直接起新栈有保护掉落/过温风险。
+> 1. **`/arm_sdk` 有 owner**（`_CREATED_BY_BARE_DDS_APP_`）而栈未运行：
+>    开机内置的 **`g1_arm_example`**，不是手柄；`execute` 会自动关闭它，
+>    属于已知低风险项（但只有右臂状态可接受时才允许走到启动栈这一步）。
+> 2. **右臂偏离 handover rest 约 126 mrad**（`right_wrist_roll_joint`）。
+>    这是开机自然 rest 的腕 roll 偏置，**不是 I-26 事故模式**（I-26 是
+>    mode=0 / 悬空 / 过温 / 高扭矩保持）；当前无悬空、无故障。
 >
-> **处置路径（需人在场，AI 不得自行执行任一步）**：
-> - 目视确认右臂是否悬在半空/非自然下垂位；
-> - 先正常停机让其冷却、mode 恢复，再**受控回到 handover rest**；
-> - 重新 `./scripts/ai_preflight.sh`，确认右臂 `at_rest=True`、`rest_dev`
->   回到 ~10–20 mrad，VERDICT 变为可接受（仅剩 owner blocker）后再进阶段 1。
->
-> **接手 AI 的硬约束**：在 preflight 从 BLOCKED 变为 READY 之前，不得起栈、
-> 不得发 `/arm_sdk`/手爪命令、不得 prepare/execute。不得通过关掉 blocker
-> 输出或复用旧计划来"绕过"这一关。
+> **处置路径（需人在场）**：
+> - 目视确认右臂处于自然 rest、无悬空/自碰撞、温度正常；若异常，停止，
+>   先受控回 rest 或断电冷却；
+> - 若确认只是 boot rest 腕 roll 偏置，**不要反复断电重启**祈望降回 0.10；
+>   本次显式使用 `--handover-rest-tolerance 0.14`（execute 与前置 rest 门禁
+>   共用同一容差，上限 0.20；19:18 已用 0.12 真机验证过这条路径）；
+> - 若右臂无法满足上述检查，preflight 不会 READY，**不得 prepare/execute**，
+>   不得关掉 blocker 输出或复用旧计划绕过。
 
 ---
 
@@ -82,7 +84,8 @@
 | descent 回撤 | 40 mm（C40） | `target_retract_x_m=0` |
 | plan artifact | ________________ | 新生成，非旧计划 |
 | MuJoCo 抬升 / tilt | _____ mm / _____ ° | 参考 72.3 / 22.4，合理窗口内 |
-| preflight BLOCKERS | 无 / 有：________ | 必须为可接受的唯一 owner blocker |
+| 右臂 rest 偏差 / 容差 | _____ mrad / 0.14 rad | 仅 boot rest 腕 roll 偏置；异常则停 |
+| preflight BLOCKERS | 无 / 有：________ | 允许已知 owner；右臂异常不得放行 |
 | start_state 偏差 | _____ mrad | 小 |
 
 - [ ] 已把上表展示给用户，得到**明确确认**
@@ -95,15 +98,26 @@
 
 ```bash
 ./scripts/g1_grasp_session.sh execute --yes \
-    --live-target-correction --freeze-descent-correction \
+    --gravity-waist --live-target-correction \
+    --live-table-angle-tol-deg 4.0 --live-scene-anchor-grace-s 20 \
+    --checkpoint-tolerance 0.08 --return-attempts 2 \
+    --handover-rest-tolerance 0.14 \
+    --arm-casing-temperature-warn 70 --arm-casing-temperature-stop 78 \
+    --arm-winding-temperature-warn 85 --arm-winding-temperature-stop 95 \
     --return-after-close
 ```
 
-- [ ] 确认三个 flag 都在：`--live-target-correction`（修正生效）、
-      `--freeze-descent-correction`（锁定首测，不追被推走的瓶子）、
-      `--return-after-close`（同栈回 rest）
-- [ ] 理解：两个 flag 缺一即退回旧的"追瓶子"行为；`--return-after-close`
-      会**带着可能抓住的物体一起回位**，合手后先目视确认再决定是否要它
+- [ ] 确认上述完整参数都在（I-45/I-47 真机验证过的基础 flags，加上本次
+      `--live-target-correction`、`--handover-rest-tolerance 0.14`、
+      `--return-after-close`）
+- [ ] **`--freeze-descent-correction` 默认不启用**：只有首次下探测量被确认
+      是遮挡/离群造成的假位移时才考虑；瓶子真被推动时，跟随 live 修正才保持
+      “目标相对瓶子”的正确偏移；冻结首测可能让手在错误位置合手。若确需启用，
+      必须在命令中显式列出并记录原因
+- [ ] 理解 `--return-after-close`：合手成功后**在 `--post-run-hold-s`（默认
+      2 s）后自动在同一 engaged 栈回 rest**；要保留抓取姿态目视检查就**不要**
+      加它（但成功后停栈会留下非 rest 手臂）。若加了它，**抓住的物体会被带着
+      沿反向 retrace 路径回位**，可能碰倒/掉落；这是执行前就要确认的选择
 - [ ] 执行期间监视：自检 → 接近 checkpoint → q_pre → 张手 → 竖直下探 →
       前移 → 合手 → 回位，任一步温度/漂移/超时触发即由栈安全中止
 - [ ] 记录右臂峰值温度 _____ °C（接近 85 硬停则本次后必须停机冷却）
@@ -116,8 +130,11 @@
 
 - [ ] `./scripts/g1_grasp_session.sh cleanup`（停相机服务、恢复视频）
 - [ ] `./scripts/ai_preflight.sh` 复查：右臂 rest、温度、owner
-- [ ] 若失败且手臂非 rest：`./scripts/return_right_arm.sh` 原路 retrace，
-      刷新 `current_pose.json` / `current_hands.json` 后再 preflight
+- [ ] 若失败且**栈仍 engaged、手臂非 rest**：`./scripts/return_right_arm.sh`
+      原路 retrace，刷新 `current_pose.json` / `current_hands.json` 后再 preflight
+- [ ] 若栈已停且手臂非 rest：不能再从非 rest 位强起新栈（I-23）；确认无悬空/
+      异常后按 I-47 经验断电重启让手臂回 boot rest，或按 `g1_arm_example`/
+      内置动作的实际状态处理；不得长时间无控制器保持
 - [ ] 若过热或非 rest 残留未清，**不得开始下一次尝试**
 - [ ] 把本次日志/数字记入 `docs/incidents.md`（延续 I-49 之后）并更新状态块
 

@@ -10,7 +10,29 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-19 19:35，I-47/I-48：20 mm 回撤真机只推未抓；改 retract-then-forward）**：
+> **最新（2026-12-19 20:15，I-49/I-50 复核：另一 AI 离线收口 + 复核修正；729 passed）**：
+> 另一 AI 做了 freeze 首测修正（`--freeze-descent-correction`，opt-in）、
+> C40 证据自检、promotion blocker 判据与 C40 清单，未起栈/未发机器人命令，
+> 729 tests 通过。复核发现 4 个关键问题并已修正：
+> ① 未重建 `g1_moveit`（安装版 `run_live_grasp` 无新 flag）→ 已重建并验证 help；
+> ② 清单 execute 漏了实跑必需的 `--gravity-waist`、`--live-table-angle-tol-deg 4.0`、
+> `--live-scene-anchor-grace-s 20`、`--checkpoint-tolerance 0.08`、
+> `--handover-rest-tolerance` → 已补全；
+> ③ 右腕 roll ~126 mrad 是 boot rest 腕偏置（healthy/mode=1/无悬空），**不是
+> I-26**；目视确认自然 rest 后可用显式 `--handover-rest-tolerance 0.14`
+> （≤0.20；19:18 已用 0.12 验证），不必也无法靠反复重启降回 0.10；
+> ④ 19:18 手在瓶后 26 mm 主因是 A20 **最终合手点回撤 20 mm**，不是 live
+> correction 追瓶子；C40 目标未回撤，**首次 C40 不建议启用 freeze**（仅当
+> 确认是遮挡/离群假位移时考虑；冻结后 `_enforce_descent_scene_gate` 不再
+> 重验后续漂移）。`--return-after-close` 是 `post-run-hold-s` 后自动回位，
+> 不能“合手后再决定”；带物体回位需执行前确认。
+> **机器人当前在线**，preflight 仍 BLOCKED（`g1_arm_example` owner + 右腕
+> roll ~126 mrad）；栈停、视频 on。**C40 尚未真机复测**。下一步：按
+> [docs/c40-retest-checklist.md](docs/c40-retest-checklist.md) 重新
+> `prepare --sim-verify --pre-grasp-height 0.25 --descent-retract-x 0.04`，
+> 展示数字并等明确确认后，用完整 flags 执行（第一次不带 freeze；是否带
+> `--return-after-close` 在执行前确认）。详见 I-47/I-48/I-49/I-50。
+> **此前（2026-12-19 19:35，I-47/I-48：20 mm 回撤真机只推未抓；改 retract-then-forward）**：
 > 17:54 无回撤 25 cm 真机在下探第 2 段 `settle timeout 0.062 rad`（`-5`）
 > 中止，I-45/I-46 的同栈回位重试首次即成功（rest 0.0046 rad）；用户观察到
 > 开手下去时手指会碰瓶盖，建议“手往机器人方向回一点再抓”。19:15 重测
@@ -506,7 +528,25 @@ python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
 python3 tools/mujoco_play_staged.py --long-table
 ```
 
-## 当前状态（2026-12-19 19:35 更新）
+## 当前状态（2026-12-19 20:15 更新）
+
+- **2026-12-19 20:15：I-49/I-50 复核完成；729 passed；机器人在线但 preflight
+  BLOCKED；C40 未真机**：
+  - 另一 AI 的 6 个本地提交（`a89991c`…`41b0ffb`）已复核并随本轮修正一起
+    推送；`--freeze-descent-correction` 仅作 opt-in 诊断手段，**首次 C40
+    不启用**。
+  - 已重建 `g1_moveit`；安装版 `run_live_grasp --help` 已确认含 freeze flag。
+  - 完整 execute 参数见 [docs/c40-retest-checklist.md](docs/c40-retest-checklist.md)；
+    关键项：`--gravity-waist`、`--live-target-correction`、
+    `--live-table-angle-tol-deg 4.0`、`--live-scene-anchor-grace-s 20`、
+    `--checkpoint-tolerance 0.08`、`--return-attempts 2`、
+    `--handover-rest-tolerance 0.14`（boot rest 腕偏置 126 mrad；先目视
+    确认自然 rest）、`--return-after-close`（执行前决定，带物体回位）。
+  - 当前机器人：在线、栈停、`g1_arm_example` on、视频 on、双臂 healthy
+    （左 44 / 右 48°C）、右腕 roll 偏差约 126 mrad（非 I-26），preflight
+    BLOCKED；C40 未真机。
+  - 下一次：重新 prepare C40 → 展示数字并等确认 → 用完整 flags 执行；
+    **不要复用 19:15 旧计划/场景**。
 
 - **2026-12-19 19:35：I-47 真机 20 mm 回撤只推未抓；I-48 retract-then-forward
   与同栈回位已离线实现；722 passed；机器人离线/NO-CARRIER**：

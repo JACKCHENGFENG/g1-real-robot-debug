@@ -146,7 +146,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 722 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 729 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
@@ -217,21 +217,26 @@ arm_sdk 会话里，每个臂段前从当前实测状态和实时场景重新规
 数字并确认。完整流程、当前场景/计划数字和限制见
 [docs/fast-grasp.md](docs/fast-grasp.md)。
 
-**2026-12-19 真机进展（I-47/I-48）**：17:54 无回撤 25 cm 在下探第 2 段
-`settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加 20 mm 目标
-回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了瓶子，未抓住
-（瓶子被推后 ~20 mm，实时目标修正跟随，手在瓶后 ~26 mm 合手）。已实现
+**2026-12-19 真机进展（I-47/I-48/I-49/I-50）**：17:54 无回撤 25 cm 在下探
+第 2 段 `settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加
+20 mm 目标回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了
+瓶子，未抓住（手在瓶后 ~26 mm；主因是最终合手点被回撤 20 mm）。已实现
 **retract-then-forward**（`prepare --descent-retract-x`：回撤竖直下降 →
 前移到原抓取目标 → 合手）和 **`execute --return-after-close`**（opt-in，
-同栈先回 rest 再停栈）；离线 C40 的 MuJoCo 抬升 72.3 mm，**尚未真机复测**。
-交接容差门禁的两处不一致也已修复。全仓当前 **722 passed**；机器人已断电重启，
-控制 PC 侧目前离线/NO-CARRIER。下一次开机后必须重新 `prepare`、展示数字并
-等明确确认。详见 [docs/incidents.md](docs/incidents.md) I-47/I-48。
+同栈先回 rest 再停栈；带物体回位需执行前确认）。另一 AI 离线补充了
+`--freeze-descent-correction`（opt-in，默认不启用）、C40 证据自检和
+blocker 判据；复核后已重建 `g1_moveit`、补全 execute 参数、修正交接 rest
+与 freeze 说明。离线 C40 的 MuJoCo 抬升 72.3 mm，**尚未真机复测**。
+全仓当前 **729 passed**；机器人当前在线但 preflight BLOCKED（boot rest
+腕 roll ~126 mrad、`g1_arm_example` owner），栈停、视频 on。下一次按
+[docs/c40-retest-checklist.md](docs/c40-retest-checklist.md) 重新 `prepare`、
+展示数字并等明确确认后执行。详见 [docs/incidents.md](docs/incidents.md)
+I-47–I-50。
 
 ## 6.8 自进化（有界 RSI）架构评估
 
 仓库已有确定性执行/安全内核、版本化 artifact、运行记录、42 条事故记录、
-720+ 个测试（I-48 后 722）和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+729 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
 **P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、

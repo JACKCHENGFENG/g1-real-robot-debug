@@ -2380,6 +2380,51 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 
 ---
 
+## I-50｜复核另一 AI 的 I-49 离线收口：重建安装版、补全 execute flags、修正 freeze 与交接 rest 说明
+
+**2026-12-19 20:00–20:15（复核 + 文档/构建；未发机器人命令）**
+
+- **复核结论**：另一 AI 的离线工作（freeze opt-in、C40 证据自检、blocker
+  判据、复测清单）整体扎实，未绕过 preflight、未起栈/未发命令；全仓
+  **729 passed** 复跑通过。但**不能按原清单直接真机复测**：
+  1. **未重建 `g1_moveit`**：`install/.../live_grasp.py` 仍为 19:30 版本，
+     `ros2 run g1_moveit run_live_grasp --help` 没有
+     `--freeze-descent-correction`；原推荐命令会在启栈/自检后因未知参数失败。
+     已重新 `colcon build --packages-select g1_moveit` 并确认安装版 help
+     包含该 flag。
+  2. **execute flags 漏项**：原清单只有
+     `--live-target-correction --freeze-descent-correction --return-after-close`，
+     缺少 19:18 实跑已验证的 `--gravity-waist`、
+     `--live-table-angle-tol-deg 4.0`（live 倾斜 2.5–2.9° > 默认 2°）、
+     `--live-scene-anchor-grace-s 20`（橙盖遮挡）、
+     `--checkpoint-tolerance 0.08`、`--handover-rest-tolerance`。
+     已在 checklist/fast-grasp 补全完整命令。
+  3. **交接 rest 误判**：19:59 右腕 roll 126.5 mrad 是开机自然 boot rest 的
+     腕偏置（healthy、mode=1、无悬空），不是 I-26；清单要求 preflight 退出
+     码 0/无 BLOCKERS 与“仅 owner blocker 可接受”自相矛盾，且未给出可执行
+     的回 rest 路径。实际可在目视确认自然 rest 后显式用
+     `--handover-rest-tolerance 0.14`（上限 0.20；19:18 已用 0.12 真机验证
+     该门禁路径）；异常时仍不得执行。已重写阶段 0 接手说明。
+  4. **freeze 根因/用法修正**：19:18 手在瓶后 ~26 mm 主因是 A20 把**最终
+     合手点**回撤 20 mm；live correction 只是保持计划-瓶子相对偏移。C40 目标
+     未回撤，瓶子真被推动时跟随修正才保持正确相对位置；冻结首测只在确认是
+     遮挡/离群假位移时考虑，且冻结后
+     `_enforce_descent_scene_gate` 不再重验后续漂移。已改为“默认不启用、
+     不纳入首次 C40 命令”。
+  5. **`--return-after-close` 说明修正**：它在 `--post-run-hold-s` 后**自动**
+     同栈回位，不能“合手后再决定”；抓住物体会被带回。已在清单写明执行前
+     选择；首次 C40 不强制开启。
+- **文档/仓库**：更新 `AGENTS.md`、`README.md`（722→729、当前在线/BLOCKED
+  状态）、`docs/fast-grasp.md`、`docs/c40-retest-checklist.md`、本 I-50；
+  提交并推送另一 AI 的 6 个本地提交与本轮修正。`.workbuddy/` 仍为未跟踪
+  工作目录，不纳入仓库。
+- **真机状态**：机器人当前在线，双臂 healthy（左 44 / 右 48°C）、
+  preflight 仍 BLOCKED（`g1_arm_example` owner + 右腕 roll 约 126 mrad）；
+  栈停、视频 on；**C40 尚未真机执行**。下一步：按修订后的清单重新
+  `prepare --descent-retract-x 0.04`、展示数字并等用户明确确认后再执行。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

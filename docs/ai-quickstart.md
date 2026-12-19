@@ -13,16 +13,18 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-> **最新（2026-12-19 19:35，I-47/I-48）**：17:54 无回撤 25 cm 在下探第 2 段
-> `settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加 20 mm
-> 目标回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了瓶子
-> （用户确认未抓住；瓶子被推后 ~20 mm，live target correction 跟随 -19.8 mm，
-> 手在瓶后 ~26 mm 合手）。已实现 `prepare --descent-retract-x`（回撤竖直下降
-> → 前移到原抓取目标 → 合手）和 `execute --return-after-close`（opt-in，
-> 同栈先回 rest 再停栈）；离线 C40 的 MuJoCo 抬升 72.3 mm，**未真机复测**。
-> 机器人已断电重启，控制 PC 当前 `enp7s0f1` NO-CARRIER。下一次开机后重新
+> **最新（2026-12-19 20:15，I-49/I-50 复核）**：17:54 无回撤失败、同栈自动
+> 回位成功；19:18 加 20 mm 目标回撤后两段下探成功但只推未抓（主因最终合手
+> 点被回撤 20 mm）。已实现 `prepare --descent-retract-x`（回撤竖直下降 →
+> 前移到原抓取目标 → 合手）和 `execute --return-after-close`（opt-in，同栈
+> 回 rest）。另一 AI 增补 `--freeze-descent-correction`（opt-in，默认不启用）
+> 与 C40 证据/清单；复核后已重建 `g1_moveit`、补全 execute 参数并修正交接
+> rest/freeze 说明。全仓 **729 passed**；离线 C40 MuJoCo 抬升 72.3 mm，
+> **尚未真机复测**。机器人当前在线但 preflight BLOCKED（`g1_arm_example`
+> owner + boot rest 腕 roll ~126 mrad；不是 I-26）。按
+> [c40-retest-checklist.md](c40-retest-checklist.md) 重新
 > `prepare --sim-verify --pre-grasp-height 0.25 --descent-retract-x 0.04`，
-> 展示新数字并等明确确认后才 execute。详见 I-47/I-48。
+> 展示数字并等明确确认后用完整 flags 执行。详见 I-47–I-50。
 
 > **最新（2026-12-19 12:25，I-38）**：按宇树官方 G1 SDK
 > （casing >85°C / winding >120°C；IM6014 页驱动板 >90°C / 绕组 >130°C）
