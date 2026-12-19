@@ -22,6 +22,15 @@
 > --pre-grasp-height 0.25 --descent-retract-x 0.04` → 展示数字并等确认 →
 > `execute --live-target-correction --freeze-descent-correction --yes`。
 > 详见 I-47/I-48 和下方「C40 复测步骤」。
+>
+> **2026-12-19 19:59 现场复检（本次会话，仅只读）**：机器人已上电、链路
+> carrier=1、`/ros_bridge` 在线、温度正常（左 42/右 47°C），**但 preflight
+> 判 `BLOCKED`**：① `/arm_sdk` 被内置 `g1_arm_example` 持有（非手柄，关手柄后
+> 仍在；execute 会自动关，低风险）；② **右臂偏离 handover rest 126.5 mrad、
+> `at_rest=False`（I-26 模式，真拦路虎）**。本次未起栈、未发任何手臂/手爪
+> 命令。**接手者必须先让人在场把右臂受控回 rest、preflight 转 READY 后，
+> 才可按下方步骤 prepare/execute**；详见
+> [c40-retest-checklist.md「阶段 0 接手必读」](c40-retest-checklist.md)。
 
 > **2026-12-19 16:15 状态（I-44）**：15:56 真机到 q_pre 并张手，但 descent
 > pre-plan 因 orange cap 遮挡/body-fit 20.7 mm 中止；retrace 再次成功。
