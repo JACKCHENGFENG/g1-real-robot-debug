@@ -2386,7 +2386,8 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 
 - **复核结论**：另一 AI 的离线工作（freeze opt-in、C40 证据自检、blocker
   判据、复测清单）整体扎实，未绕过 preflight、未起栈/未发命令；全仓
-  **729 passed** 复跑通过。但**不能按原清单直接真机复测**：
+  **729 passed** 复跑通过（复核修复后补 2 个回归测试为 **731 passed**）。
+  但**不能按原清单直接真机复测**：
   1. **未重建 `g1_moveit`**：`install/.../live_grasp.py` 仍为 19:30 版本，
      `ros2 run g1_moveit run_live_grasp --help` 没有
      `--freeze-descent-correction`；原推荐命令会在启栈/自检后因未知参数失败。
@@ -2414,7 +2415,14 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
   5. **`--return-after-close` 说明修正**：它在 `--post-run-hold-s` 后**自动**
      同栈回位，不能“合手后再决定”；抓住物体会被带回。已在清单写明执行前
      选择；首次 C40 不强制开启。
-- **文档/仓库**：更新 `AGENTS.md`、`README.md`（722→729、当前在线/BLOCKED
+  6. **真实 prepare 时新发现并修复**：
+     - `grasp_session._generate_plan` 的参数拼接有语法错误（列表后误加逗号
+       再接 `+ (...)`，报 `bad operand type for unary +: 'list'`），prepare
+       在进入规划前就崩溃；已抽出 `_planner_command` 并加回归测试。
+     - `plan_metrics` 把各 segment 从 t=0 开始的点直接拼接：stage duration 只
+       等于最后一段（C40 四段下探报 0.798 s 而非 10.198 s）；已按累计时间
+       拼接并加测试，KPI 数值不变、duration 正确。
+- **文档/仓库**：更新 `AGENTS.md`、`README.md`（722→731、当前在线/BLOCKED
   状态）、`docs/fast-grasp.md`、`docs/c40-retest-checklist.md`、本 I-50；
   提交并推送另一 AI 的 6 个本地提交与本轮修正。`.workbuddy/` 仍为未跟踪
   工作目录，不纳入仓库。

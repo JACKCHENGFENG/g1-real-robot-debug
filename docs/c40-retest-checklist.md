@@ -2,7 +2,7 @@
 
 > **交接提示（给接手的 AI / 人）**：原离线工作见 `24cf3c8`/`7a3a7dc`/
 > `eae0287`/`7958703`；复核后已补 `g1_moveit` 重建、完整 execute 参数、
-> 清单修正与 freeze 使用说明。全仓 **729 passed**；`g1_moveit` 已重建，
+> 清单修正与 freeze 使用说明。全仓 **731 passed**；`g1_moveit` 已重建，
 > 安装版 `ros2 run g1_moveit run_live_grasp --help` 已确认含
 > `--freeze-descent-correction`。原会话只做了**只读体检**（读 `/lowstate`/
 > preflight，未起栈、未发 `/arm_sdk`/手爪/相机切换命令）。

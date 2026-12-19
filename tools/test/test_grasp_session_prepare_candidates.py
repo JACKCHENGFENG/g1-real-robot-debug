@@ -67,3 +67,29 @@ def test_prepare_cli_accepts_retract_then_forward_descent():
     )
     assert args.descent_retract_x == 0.04
     assert gs.build_parser().parse_args(["prepare"]).descent_retract_x == 0.0
+
+
+def test_planner_command_uses_exactly_one_retraction_mode():
+    plain = gs._planner_command(0.25, 200, 120.0, 0.20)
+    assert "--descent-retract-x" not in plain
+    assert plain[plain.index("--target-retract-x") + 1] == "0.0000"
+    assert plain[plain.index("--pre-grasp-retract-x") + 1] == "0.0000"
+
+    target = gs._planner_command(
+        0.25, 200, 120.0, 0.20,
+        target_retract_x=0.02, pre_grasp_retract_x=0.02,
+    )
+    assert "--descent-retract-x" not in target
+    assert target[target.index("--target-retract-x") + 1] == "0.0200"
+    assert target[target.index("--pre-grasp-retract-x") + 1] == "0.0200"
+
+    # I-50 regression: the C40 prepare path crashed with "bad operand type
+    # for unary +: 'list'" before reaching the planner.  The argv builder must
+    # be a plain list with the descent flag and no target/pre-grasp retract.
+    c40 = gs._planner_command(
+        0.25, 200, 120.0, 0.20, descent_retract_x=0.04,
+    )
+    assert isinstance(c40, list)
+    assert c40[c40.index("--descent-retract-x") + 1] == "0.0400"
+    assert "--target-retract-x" not in c40
+    assert "--pre-grasp-retract-x" not in c40

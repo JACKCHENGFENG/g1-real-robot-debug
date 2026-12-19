@@ -10,7 +10,7 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-19 20:15，I-49/I-50 复核：另一 AI 离线收口 + 复核修正；729 passed）**：
+> **最新（2026-12-19 20:15，I-49/I-50 复核：另一 AI 离线收口 + 复核修正；731 passed）**：
 > 另一 AI 做了 freeze 首测修正（`--freeze-descent-correction`，opt-in）、
 > C40 证据自检、promotion blocker 判据与 C40 清单，未起栈/未发机器人命令，
 > 729 tests 通过。复核发现 4 个关键问题并已修正：
@@ -530,7 +530,7 @@ python3 tools/mujoco_play_staged.py --long-table
 
 ## 当前状态（2026-12-19 20:15 更新）
 
-- **2026-12-19 20:15：I-49/I-50 复核完成；729 passed；机器人在线但 preflight
+- **2026-12-19 20:15：I-49/I-50 复核完成；731 passed；机器人在线但 preflight
   BLOCKED；C40 未真机**：
   - 另一 AI 的 6 个本地提交（`a89991c`…`41b0ffb`）已复核并随本轮修正一起
     推送；`--freeze-descent-correction` 仅作 opt-in 诊断手段，**首次 C40

@@ -40,11 +40,25 @@ def _stage_metrics(
 ) -> Dict[str, Any]:
     segments = list(stage.get("segments") or [])
     points: List[Mapping[str, Any]] = []
+    times: List[float] = []
+    offset = 0.0
     for segment in segments:
-        points.extend(segment.get("points") or [])
+        seg_points = list(segment.get("points") or [])
+        if not seg_points:
+            continue
+        # Plan segments each start their own t at 0.  Concatenating them for
+        # stage KPIs must use cumulative time; otherwise the trapezoid
+        # integral sees non-monotonic x and the "duration" is only the last
+        # piece (I-50: C40's 4-piece descent reported 0.798 s instead of
+        # 10.198 s).
+        local = [float(point.get("t") or 0.0) for point in seg_points]
+        base = local[0]
+        for point, t in zip(seg_points, local):
+            points.append(point)
+            times.append(offset + (t - base))
+        offset = times[-1] if times else offset
     if not points:
         return {"available": False, "segments": len(segments)}
-    times = [float(point.get("t") or 0.0) for point in points]
     indices = [urdf_names.index(name) for name in right_arm_names]
     per_joint_tau: Dict[str, List[float]] = {name: [] for name in right_arm_names}
     for point in points:

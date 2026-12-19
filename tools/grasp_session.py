@@ -515,6 +515,35 @@ def _prepare_candidates(preferred_height: float | None = None):
     return preferred + rest
 
 
+def _planner_command(
+    height: float,
+    attempts: int,
+    plan_time: float,
+    approach_margin: float,
+    *,
+    target_retract_x: float = 0.0,
+    pre_grasp_retract_x: float | None = None,
+    descent_retract_x: float = 0.0,
+) -> list[str]:
+    """Build the offline planner argv, including the retraction mode flags."""
+    cmd = [
+        sys.executable, str(TOOLS / "moveit_plan_staged.py"),
+        "--pre-grasp-height", f"{height:.2f}",
+        "--approach-table-top-margin", f"{approach_margin:.2f}",
+        "--attempts", str(attempts),
+        "--plan-time", str(plan_time),
+    ]
+    if descent_retract_x > 0.0:
+        cmd += ["--descent-retract-x", f"{descent_retract_x:.4f}"]
+    else:
+        pre = target_retract_x if pre_grasp_retract_x is None else pre_grasp_retract_x
+        cmd += [
+            "--target-retract-x", f"{target_retract_x:.4f}",
+            "--pre-grasp-retract-x", f"{pre:.4f}",
+        ]
+    return cmd
+
+
 def _generate_plan(
     preferred_height: float | None = None,
     target_retract_x: float = 0.0,
@@ -545,19 +574,14 @@ def _generate_plan(
                       f"approach guard {approach_margin * 1000:.0f} mm) ...",
                       flush=True)
                 planner = _run(
-                    [sys.executable, str(TOOLS / "moveit_plan_staged.py"),
-                     "--pre-grasp-height", f"{height:.2f}",
-                     "--approach-table-top-margin", f"{approach_margin:.2f}",
-                     "--attempts", str(attempts),
-                     "--plan-time", str(plan_time)],
-                    + (
-                        ["--descent-retract-x", f"{descent_retract_x:.4f}"]
-                        if descent_retract_x > 0.0
-                        else [
-                            "--target-retract-x", f"{target_retract_x:.4f}",
-                            "--pre-grasp-retract-x",
-                            f"{(target_retract_x if pre_grasp_retract_x is None else pre_grasp_retract_x):.4f}",
-                        ]
+                    _planner_command(
+                        height,
+                        attempts,
+                        plan_time,
+                        approach_margin,
+                        target_retract_x=target_retract_x,
+                        pre_grasp_retract_x=pre_grasp_retract_x,
+                        descent_retract_x=descent_retract_x,
                     ),
                     timeout=300.0, env=env, check=False,
                 )

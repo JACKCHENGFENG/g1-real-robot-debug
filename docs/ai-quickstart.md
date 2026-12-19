@@ -19,7 +19,7 @@ cd ~/Desktop/unitree_ws
 > 前移到原抓取目标 → 合手）和 `execute --return-after-close`（opt-in，同栈
 > 回 rest）。另一 AI 增补 `--freeze-descent-correction`（opt-in，默认不启用）
 > 与 C40 证据/清单；复核后已重建 `g1_moveit`、补全 execute 参数并修正交接
-> rest/freeze 说明。全仓 **729 passed**；离线 C40 MuJoCo 抬升 72.3 mm，
+> rest/freeze 说明。全仓 **731 passed**；离线 C40 MuJoCo 抬升 72.3 mm，
 > **尚未真机复测**。机器人当前在线但 preflight BLOCKED（`g1_arm_example`
 > owner + boot rest 腕 roll ~126 mrad；不是 I-26）。按
 > [c40-retest-checklist.md](c40-retest-checklist.md) 重新

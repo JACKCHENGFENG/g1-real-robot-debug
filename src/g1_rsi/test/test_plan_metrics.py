@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+
+import pytest
 
 from g1_rsi import plan_metrics
 
@@ -35,6 +38,17 @@ def test_compute_plan_metrics_missing_file(tmp_path):
     metrics = plan_metrics.compute_plan_metrics(tmp_path / "missing.json", workspace=tmp_path)
     assert metrics["available"] is False
     assert "not found" in metrics["error"]
+
+
+def test_stage_kpi_duration_accumulates_all_pieces():
+    """I-50: plan segments restart t at 0; KPIs must use cumulative time."""
+    plan = json.loads(PLAN.read_text(encoding="utf-8"))
+    metrics = plan_metrics.compute_plan_metrics(PLAN, workspace=WS)
+    for stage_index, key in ((0, "approach"), (1, "descent")):
+        segments = plan["stages"][stage_index]["segments"]
+        expected = sum(float(seg.get("duration_s") or 0.0) for seg in segments)
+        assert metrics[key]["segments"] == len(segments)
+        assert metrics[key]["duration_s"] == pytest.approx(expected, abs=0.02)
 
 
 def test_compute_plan_metrics_requires_start_state(tmp_path):

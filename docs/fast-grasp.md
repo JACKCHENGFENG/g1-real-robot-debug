@@ -17,7 +17,7 @@
 > **默认不启用它**：瓶子真被推动时，跟随 live 修正才保持目标相对瓶子的正确
 > 偏移；只有确认是遮挡/离群假位移时才考虑冻结。并补齐了 19:18 实跑用的
 > 完整 flags、`g1_moveit` 重建与交接 rest 处理。离线 C40 计划/MuJoCo 抬升
-> 72.3 mm；**尚未真机复测**；全仓 **729 passed**。机器人当前在线但 preflight
+> 72.3 mm；**尚未真机复测**；全仓 **731 passed**。机器人当前在线但 preflight
 > BLOCKED（boot rest 腕 roll ~126 mrad、`g1_arm_example` owner）；详见
 > [c40-retest-checklist.md](c40-retest-checklist.md) 与 I-47/I-48/I-49/I-50。
 
