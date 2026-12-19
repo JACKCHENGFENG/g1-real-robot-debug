@@ -2341,6 +2341,39 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 
 ---
 
+## I-49｜I-47 正反馈根因的确证与离线收口：freeze 首测修正 + C40 证据自检（纯离线，未真机；729 passed）
+
+**2026-12-19 19:40–19:50（离线，未连接/未动机器人）**
+
+- **根因确证**：把 19:18 现场日志与 `live_grasp._descent_target` /
+  `live_plan.corrected_descent_target` 对读，I-47“碰得到、抓不住”是**物理
+  正反馈**：开手从上方下探指尖推到瓶身→瓶子朝机器人移动约 20 mm→
+  `--live-target-correction` 每段重测、跟随被自己推走的瓶子（−19.8 mm）→
+  目标继续后退→手在瓶后约 26 mm 合手。不是规划器或夹爪 bug。
+- **修复（opt-in）**：新增 `--freeze-descent-correction`（`live_grasp` 与
+  `grasp_session execute` 两处 CLI），首次下探测量锁定、后续 descent /
+  descent_retract 段复用该修正，不再逐段重测。仅当 `--live-target-correction`
+  打开时生效；锁定值本身仍是有界、过门禁的测量，20 mm xy / 30 mm z / 2°
+  边界与全部 live-scene/漂移/桌面/温度门禁不变，默认关闭。
+  `descend()` 每次运行清零冻结值。+3 个单测（锁定/无目标修正时 no-op/
+  跨运行清零），CLI 转发 1 个断言。
+- **C40 离线证据自检**：`tools/test/test_c40_offline_evidence.py` 静态校验
+  C40 计划的 retract 字段与互斥、`artifact_id`、安全策略 hash、阶段校验
+  与回放日志的三指接触/抬升窗口。用保存的 `plan_C40.json` 重跑 MuJoCo：
+  **抬升 72.3 mm、tilt 22.4°、index_1/middle_1/thumb_2 接触、最大穿透
+  0.7 mm**，与 I-48 记录一致、可复现。+4 个单测。
+- **复测步骤**：`docs/fast-grasp.md` 新增「C40 复测步骤」——开机只读体检 →
+  重新 prepare → 临时让出相机/启动 live scene → 展示数字等确认 →
+  `execute --live-target-correction --freeze-descent-correction
+  --return-after-close` → cleanup/回位。两个 flag 都默认关、缺一退回旧行为；
+  `--return-after-close` 带物体回位需先目视确认。
+- **状态**：全仓 **729 passed**；提交 `24cf3c8`（freeze）及本轮文档/测试。
+  **机器人仍离线，未做任何真机复测；candidate 仍不晋升**（blocker
+  `thermal_peak_114c`、`auto_return_retry_real_unverified` 需真机数据）。
+  下一次必须重新开机、重测、展示数字并等明确确认，不要复用任何旧计划。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

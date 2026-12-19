@@ -13,10 +13,15 @@
 > **`--descent-retract-x`（retract-then-forward）**：闭手接近到回撤的 q_pre →
 > 张手竖直下降到回撤的抓取高度 → **前移到未回撤抓取目标** → 合手；以及
 > **`execute --return-after-close`**（opt-in，同栈回 rest；带物体回位需注意）。
-> 离线 C40（`--descent-retract-x 0.04`）计划与 MuJoCo 通过（抬升 72.3 mm），
-> **未真机复测**；全仓 722 passed。机器人已断电重启，目前离线/NO-CARRIER。
-> 下次：开机 → 只读检查 → `prepare --sim-verify --pre-grasp-height 0.25
-> --descent-retract-x 0.04` → 展示数字并等确认 → execute。详见 I-47/I-48。
+> 离线 C40（`--descent-retract-x 0.04`）计划与 MuJoCo 通过（抬升 72.3 mm，
+> 已用保存的计划重跑复现），**未真机复测**；全仓 **729 passed**。机器人已
+> 断电重启，目前离线/NO-CARRIER。新增 opt-in
+> **`execute --live-target-correction --freeze-descent-correction`**：首次
+> 下探测量锁定、后续段不再跟随被手推走的瓶子（切断 I-47 正反馈），不放松
+> 任何门禁。下次：开机 → 只读检查 → `prepare --sim-verify
+> --pre-grasp-height 0.25 --descent-retract-x 0.04` → 展示数字并等确认 →
+> `execute --live-target-correction --freeze-descent-correction --yes`。
+> 详见 I-47/I-48 和下方「C40 复测步骤」。
 
 > **2026-12-19 16:15 状态（I-44）**：15:56 真机到 q_pre 并张手，但 descent
 > pre-plan 因 orange cap 遮挡/body-fit 20.7 mm 中止；retrace 再次成功。
@@ -371,15 +376,85 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 修复后尚未真机复测；16:58 场景/计划已过期，下一次必须重新 prepare、展示
 数字并等确认。
 
+## C40 复测步骤（I-47/I-48 后续，未真机；2026-12-19 19:45 补充）
+
+这一节把离线已验证的 retract-then-forward + 冻结修正整理成**可执行但需人工
+在场确认**的复测流程。它解决 I-47 的“碰得到、抓不住”：开手下探会推瓶子，
+逐段重测目标会追着被自己推走的瓶子跑（19:18 手在瓶后约 26 mm 合手）。
+**仍是一次有风险的真机动作，不是自动化闭环。**
+
+### 为什么要两个 opt-in 一起用
+
+- `prepare --descent-retract-x 0.04`（C40）：开手在 x−40 mm 处**竖直**下降
+  越过瓶盖，再**前移 40 mm 到未回撤**的抓取目标合手。这样最终合手点不被
+  回撤，手指从侧上方包住瓶身而不是从上方压到盖上。与 `--target-retract-x`
+  互斥（C40 的 `target_retract_x_m=0`）。
+- `execute --live-target-correction`：允许用有界的 live-vs-plan 瓶/桌偏移
+  修正目标（默认关时，漂移 >12 mm / 1.25° 直接 fail closed）。
+- `execute --freeze-descent-correction`：在上述修正里，**第一次下探测量锁定**，
+  后续 descent / descent_retract 段复用同一修正，不再逐段重测。瓶子被手
+  推动时目标不再跟着跑。仅在 `--live-target-correction` 打开时生效；
+  同一 20 mm xy / 30 mm z / 2° 边界和全部 live-scene/漂移/桌面门禁**不变**，
+  冻结的那次测量本身仍是完整过门禁的。
+
+> 两者都默认关闭，显式 CLI 才启用。冻结不减弱任何安全下限；它只停止
+> “追自己推走的瓶子”这一行为。见 `tools/test/test_c40_offline_evidence.py`
+> 对计划不变量与回放证据的静态校验。
+
+### 离线已验证（每次 prepare 后仍要重做）
+
+```bash
+# 1) 用当前场景重新生成 C40 计划（25 cm、pre-grasp 高 0.25、下探回撤 40 mm）
+./scripts/g1_grasp_session.sh prepare --sim-verify \
+    --pre-grasp-height 0.25 --descent-retract-x 0.04
+#    prepare 只读：重测桌/瓶、重规划、MuJoCo 回放，打印数字，不发手臂命令。
+#    必看：瓶心、plan artifact、down 段抬升/tilt、preflight BLOCKERS。
+
+# 2) 证据自检（静态，不需要真机）
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /usr/bin/python3 -m pytest \
+    tools/test/test_c40_offline_evidence.py -q
+```
+
+保存的 C40 参考证据在 `tools/fixtures/grasp_2026-12-19_retract20/c40_offline/`
+（`plan_C40.json` / `plan_C40.log` / `replay_C40.log`），回放：**抬升 72.3 mm、
+tilt 22.4°、index_1/middle_1/thumb_2 三指接触、最大穿透 0.7 mm**。这些是
+19:15 场景的产物，**已过期，仅供对照，不可复用**。
+
+### 真机复测（必须人工在场、逐项确认）
+
+1. **开机 + 只读体检**：`./scripts/ai_preflight.sh`（有 BLOCKERS 先处理），
+   `./scripts/arm_health.sh`；记录电池、右臂 rest 偏差、双臂温度。若右臂
+   非 rest 或温度偏高，先按 incidents 的回位/冷却流程处理，**不要带病执行**。
+2. **重新 prepare**（上面命令），把打印的目标、瓶心、计划 artifact、
+   MuJoCo 数字展示给用户；**等明确确认**。
+3. **临时让出相机**并启动只读 live scene 服务（命令见第 1 节），确认
+   `orange_cap` 锚点、`/health` 的版本与源码 hash 握手通过。
+4. **执行**（只在用户确认后，一次）：
+   ```bash
+   ./scripts/g1_grasp_session.sh execute --yes \
+       --live-target-correction --freeze-descent-correction \
+       --return-after-close
+   ```
+   - `--live-target-correction` 让首次修正有效；`--freeze-descent-correction`
+     锁住它；两者缺一都会退回旧行为。
+   - `--return-after-close` 解决 I-47 的“成功后手臂停在抓取位、内置
+     `release_arm` 无效、只能断电”问题——合手后**同栈回 rest**。代价是
+     若真的抓住瓶子会被一起带回，须先目视确认是否抓到。
+5. **中止/收尾**：`./scripts/g1_grasp_session.sh cleanup`；若失败且手臂非
+   rest，走 `./scripts/return_right_arm.sh` 原路 retrace，刷新姿态夹具后再
+   preflight。任何过热或非 rest 残留都必须处理干净才能再次尝试。
+
 ## 当前准备好的场景/计划（2026-12-19 19:35 更新）
 
 - **最新（2026-12-19 19:15，I-47 真机后已过期）**：
   `tools/fixtures/moveit_plan_staged.json` 是 25 cm + **目标回撤 20 mm** 的
   计划，瓶心 `(0.43239,-0.00594)`，目标 `[0.4061,-0.0519,0.0635]`；
   19:18 真机执行到合手但只推未抓（见 I-47）。**不得复用该计划/场景。**
-- **离线候选（I-48，未真机）**：`--descent-retract-x 0.04`（C40），不改
-  `tools/fixtures/`；仅存 `log/g1_agent/retract_candidates/plan_C40.json`。
-  下次必须重新 `prepare` 生成当前场景的新计划。
+- **离线候选（I-48，未真机）**：`--descent-retract-x 0.04`（C40）。证据副本
+  `tools/fixtures/grasp_2026-12-19_retract20/c40_offline/`（plan/replay log，
+  静态校验见 `tools/test/test_c40_offline_evidence.py`），原始文件在
+  `log/g1_agent/retract_candidates/plan_C40.json`。均为 19:15 场景，
+  **已过期，不可复用**；下次必须重新 `prepare` 生成当前场景的新计划。
 
 - **注意**：12:25 机器人已关机，随后计划把桌+瓶整体再靠近 20–30 mm；
   11:06 / 12:01 / 12:07 的场景与计划均已过期，开机后必须重新 `prepare`。
