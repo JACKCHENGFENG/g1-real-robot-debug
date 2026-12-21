@@ -13,7 +13,17 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-> **最新（2026-12-21 20:20，I-51..I-57；761 passed）**：前向 `h=0.115` 真机
+> **最新（2026-12-21 21:45，I-58/I-59；770 passed）**：**当前抓取标准 = 混合
+> 方案**（前向 wind-up 上桌 + 右侧高位 pre-grasp + 右侧低位横移）。21:17
+> 真机完整跑到合手+5 s 保持：`grasped ... 0.35 rad short; backing off to
+> contact + 0.25 rad preload`，保持期 7 指全 `mode=1/motorstate=0`、无 thumb
+> fault、回位 exit 0、rest 9.5 mrad；右臂峰值 70 °C。瓶子被推近约 19 mm；
+> 未抬升，是否夹稳需目视/后续确认。纯前向两次尝试均安全中止（`/lowstate`
+> stale 1 s；手掌遮挡橙盖），不再真机测试。标准 prepare 命令见
+> `docs/incidents.md` I-58/I-59。机器人当前栈停、右手健康闭合、右臂 51 °C、
+> 视频 on；无需断电。
+>
+> **此前（2026-12-21 20:20，I-51..I-57；761 passed）**：前向 `h=0.115` 真机
 > 已走到合手，但右手 `thumb_2` 触发保护（`mode=0, motorstate=512`）、中/食指
 > 合空，未夹住瓶子；保护锁存需断电重启。现已加入手电机 `mode/motorstate`
 > 故障检测（不再把故障报成 `grasped`）、合手 0.5 rad/s、`home_hands` fault

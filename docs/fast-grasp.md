@@ -4,7 +4,18 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
-> **2026-12-21 20:20 状态（I-51..I-57；761 passed）**：`--grasp-height-above-table
+> **2026-12-21 21:45 状态（I-58/I-59；770 passed）**：**当前抓取标准 = 混合
+> 方案**：前向 staging（第一步 wind-up）→ 右侧高位 pre-grasp（右 140 mm / 上
+> 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度）→ 横移 140 mm → 合手。
+> 手部新增接触限力 `close_max_lead=0.35`、回退预压 `grasp_hold_preload=0.25`，
+> 以及 `--post-run-hold-s` 的保持期手电机监控（合手+5 s 保持期 7 指全健康、
+> 无 thumb fault、回位 exit 0、rest 9.5 mrad；右臂峰值 70 °C）。未抬升，
+> 瓶子被推近约 19 mm。纯前向两次尝试均安全中止（`/lowstate` stale 1 s；手掌
+> 遮挡橙盖），不再真机测试。标准 prepare 命令：
+> `prepare --sim-verify --forward-approach --side-approach --side-right 0.14
+> --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.115`。
+>
+> **此前（2026-12-21 20:20 状态，I-51..I-57；761 passed）**：`--grasp-height-above-table
 > 0.115` 使前向 `h=0.115` 的接近/张手/回撤下降/最后 30 mm 前移全部成功；
 > 19:54 第三次合手报 `grasped: fingers stalled 1.07 rad short`、`EXECUTE_OK`，
 > 但右手 `thumb_2` 电机保护停机（`mode=0, motorstate=512`），中/食指合空，

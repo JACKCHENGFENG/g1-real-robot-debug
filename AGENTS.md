@@ -10,7 +10,38 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-21 20:20，I-51..I-57：前向 `h=0.115` 真机到合手、`--release-hand` 回位、触觉探针、右手拇指保护与手故障防线；761 passed）**：
+> **最新（2026-12-21 21:45，I-58/I-59：混合方案真机合手 + 5 s 保持无故障；纯前向两次安全中止；标准定为混合方案；770 passed）**：
+> - **标准抓取方案 = 混合**：前向 staging（第一步 wind-up
+>   `q=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]`）→ 右侧高位 pre-grasp
+>   （右 140 mm、上 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度，
+>   `side_low_up=0`）→ 横移 140 mm → 合手。21:17 真机完整跑通：接近 17 臂段 /
+>   91.7 s、右臂峰值 70 °C、合手 `grasped: fingers stalled 0.35 rad short;
+>   backing off to contact + 0.25 rad preload`、5 s 保持期 7 指全
+>   `mode=1/motorstate=0`、**无 thumb fault**、`return_right_arm.sh` exit 0、
+>   rest 9.5 mrad。**没有抬升**；瓶子被推近约 19 mm（21:12 `(0.3746,-0.0260)`
+>   → 21:30 `(0.3592,-0.0399)`）；是否夹稳需目视/后续抬升确认。
+> - **手控制（I-58）**：`hand_bridge` 现有 `close_velocity=0.5`、
+>   `close_max_lead=0.35`、`grasp_hold_preload=0.25`；`grasped` 后回退到
+>   “接触位 + 0.25 rad 预压”；`run_live_grasp --post-grasp-hold-s` 在保持期持续
+>   监控手电机，故障即失败（`EXECUTE_OK` 只在保持完成后打印）。launch 参数
+>   `hand_close_velocity` / `hand_close_max_lead` / `hand_grasp_hold_preload`。
+> - **纯前向不再真机测试（I-59）**：两次尝试均安全中止、未到合手——① 第 8/12
+>   段后 `/lowstate` stale 1.00 s；② 接近完成 + 张手后 `descent pre-plan` 橙盖
+>   被手遮挡（body fit 不可信）。接近末段 200 mm 虚拟 guard 自动降到 180 mm
+>   （实际桌面间隙 104.8 mm）；右臂峰值 78 °C。
+> - **标准 prepare/execute**：见 [docs/incidents.md](docs/incidents.md) I-58/I-59；
+>   prepare 必须用 `--forward-approach --side-approach --side-right 0.14
+>   --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.115`；每次瓶位
+>   变化重新 prepare/展示/确认。当前 `tools/fixtures/moveit_plan_staged.json`
+>   是 21:30 的前向尝试计划（非标准），标准计划在
+>   `log/g1_agent/evidence_2026-12-21_hybrid_grasp/`。
+> - **机器人状态（21:41）**：已停止真机尝试；栈停、`g1_arm_example off`、
+>   `video_hub_pc4 on`、`ai_sport on`；右手健康闭合（误差 0.018 rad、无故障）、
+>   右臂 rest 8.8 mrad、最高 51 °C；无需断电。全仓 **770 passed**，
+>   `g1_moveit` 已重建；证据在
+>   `log/g1_agent/evidence_2026-12-21_hybrid_grasp/` 与
+>   `log/g1_agent/evidence_2026-12-21_forward_attempts/`。
+> **此前（2026-12-21 20:20，I-51..I-57：前向 `h=0.115` 真机到合手、`--release-hand` 回位、触觉探针、右手拇指保护与手故障防线；761 passed）**：
 > - **真机进展**：`--grasp-height-above-table 0.115` 使前向接近/回撤下降/最后
 >   30 mm 全部成功（前两次 14:01 `h=0.10` 被桌面 guard 拦、14:29 `h=0.115` 合手
 >   后瓶子滑落且闭手回位撞静态瓶子）；19:54 第三次合手报

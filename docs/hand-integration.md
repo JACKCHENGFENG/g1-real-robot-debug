@@ -110,6 +110,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | message | 含义 |
 |---|---|
 | `grasped: fingers stalled 0.42 rad short of the closed pose` | **夹到了**，且被挡住 |
+| `grasped: fingers stalled 0.35 rad short of the closed pose; backing off to contact + 0.25 rad preload` | **夹到了**；命令已从完整闭合目标回退到“接触位 + 0.25 rad 预压”并保持（I-58 默认） |
 | `closed without contact (err 0.06 rad)` | 合拢到底，手是空的 |
 | `open (err 0.15 rad)` | 张开完成（残留误差见下） |
 | `open (err 0.15 rad); hand fault present: thumb_2 (index 2) mode=0 motorstate=512` | 张开完成，但仍有电机处于保护/禁用（`success=True`，用于 `--release-hand` 先释放其余手指） |
@@ -127,6 +128,8 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | 空闲不发布 | 不动的时候**一条命令都不发**，节点挂了手就停在原地 |
 | 单发独占 | 一次只能有一个动作，重复调用返回 `busy` |
 | 电机故障检测 | 读 `motor_state[i].mode/motorstate`；`mode!=1` 或 `motorstate!=0` 即 fault。动作中**新出现**故障立即中止并报 `hand fault: …`（`success=False`），不会报 `grasped`；带既有故障合拢时仍会合健康手指（供 retrace 用），但结束时按 hand fault 报失败 |
+| 接触限力（I-58） | 合拢时每条手指的命令最多超前实测 `close_max_lead`（默认 **0.35 rad**，launch 参数 `hand_close_max_lead`）；被挡住的手指不会继续积累到完整闭合误差 |
+| 回退保持（I-58） | 检测到 `grasped` 后，命令回退到“实测接触位 + `grasp_hold_preload`”（默认 **0.25 rad**，launch 参数 `hand_grasp_hold_preload`）并发送 `0.25 s`，再返回服务 |
 
 ### 夹住检测（重要）
 
@@ -182,6 +185,27 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
      （手已在低位开/合过才先开手释放；早期接近失败仍用闭手 retrace）。
 - **合手更温和**：`close_velocity` 默认由 `1.0` 降到 `0.5 rad/s`（张开仍
   `1.0 rad/s`），减少手指/拇指撞上瓶子的冲击；触觉仍用于确认实际接触。
+
+### 接触限力、回退预压与保持期监控（I-58，2026-12-21 真机成功）
+
+I-57 的 19:54 真机合手曾在 `grasped` 后约 1 s 出现 `thumb_2` 保护：合手斜坡
+在手指被挡后仍把命令推到完整闭合目标，拇指持续带着约 1 rad 误差。I-58 修复：
+
+1. **合手限力**：`close_max_lead=0.35 rad`，命令最多领先实测 0.35 rad；实测
+   `grasped` 报错从 ~1.0 rad 降到 **0.35 rad**。
+2. **回退预压**：`grasped` 后命令回退到 `实测 + 0.25 rad` 向闭合方向（`grasp_hold_preload`），
+   保持 0.25 s 再结束服务；不再把闭合目标顶在拇指上。
+3. **保持期监控**：`run_live_grasp --post-grasp-hold-s N` 在合手成功后持续
+   检查右手 `mode/motorstate`（1.5 s 无新样本也判失败）和臂健康；保持中 fault
+   直接失败，不会先打印 `EXECUTE_OK`；`grasp_session execute --post-run-hold-s`
+   现在把这个参数传给 live runner。
+
+2026-12-21 21:17 混合方案（前向 wind-up 上桌 + 右侧高位张手 + 右侧低位横移）
+真机：合手 `grasped ... 0.35 rad short; backing off to contact + 0.25 rad preload`；
+合手前/后/5 s 保持后 7 指均 `mode=1, motorstate=0`；**没有 thumb fault**；
+`return_right_arm.sh` exit 0、rest 9.5 mrad。保持时 q：thumb_2 −0.575、thumb_1
+−0.06、middle_0 0.689 / middle_1 0.829、index_0 1.496 / index_1 1.684。瓶子被推近约 15 mm；
+触觉在合手窗口只有小幅变化（未标定）。详见 `docs/incidents.md` I-58/I-59。
 
 ---
 
@@ -249,6 +273,8 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | 合手后 `hand_bridge` 返回 `hand fault: …` | 保护触发，`success=False`；`run_live_grasp` 会按失败处理并触发同栈回位；先只读确认电机状态，必要时断电重启 |
 | `home_hands` 退出码 3 | 手电机 fault（不是普通 stall/未 home）；看输出里的 `motor faults:`；先断电重启并复核 `mode/motorstate` |
 | 回位后 `current_pose/current_hands` 仍是旧值 | 旧版 `return_right_arm.sh` 在 `home_hands` 失败时会提前退出；I-57 已改为先刷新夹具再退出，必要时手动 `save_pose.py`/`save_hand_state.py` |
+| 合手报 `grasped` 后约 1 s 出现 `thumb_2` fault | I-57 之前的根因：命令仍顶在完整闭合目标；I-58 起有限力 0.35 rad + 回退预压 0.25 rad + 保持期监控；若仍出现 fault，更新为断电重启并检查抓取几何 |
+| 保持阶段 `LIVE GRASP FAILED: right hand motor fault during grasp hold` | I-58 监控生效：保持中手电机故障，已判失败并走释放/回位；不要把它当抓取成功 |
 
 ---
 

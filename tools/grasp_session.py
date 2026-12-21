@@ -547,6 +547,21 @@ def _prepare_candidates(preferred_height: float | None = None):
     return preferred + rest
 
 
+def side_approach_margin(
+    *, forward_approach: bool, side_up: float
+) -> float:
+    """Approach table-guard margin for low side approach (I-59).
+
+    The side pre-grasp must open the hand under the hard 150 mm floor, so a
+    low side-only approach uses 150 mm.  Combining it with the proven forward
+    staging, or raising the side pre-grasp to 20 cm, keeps the proven 200 mm
+    guard instead.
+    """
+    if forward_approach or float(side_up) >= 0.20 - 1e-9:
+        return 0.20
+    return 0.15
+
+
 def _planner_command(
     height: float,
     attempts: int,
@@ -640,7 +655,14 @@ def _generate_plan(
                     0.25 if preferred_height is None
                     else float(preferred_height)
                 )
-                candidates = [(height, 200, 120.0, 0.15)]
+                # I-59: when the side pre-grasp is raised enough (or the
+                # proven forward staging is used), keep the 200 mm table guard
+                # instead of dropping to the hard 150 mm floor.  A low side
+                # pre-grasp (side_up < 0.20) still uses the 150 mm floor.
+                approach_margin = side_approach_margin(
+                    forward_approach=forward_approach, side_up=side_up
+                )
+                candidates = [(height, 200, 120.0, approach_margin)]
             else:
                 candidates = _prepare_candidates(preferred_height)
             for height, attempts, plan_time, approach_margin in candidates:
@@ -1478,6 +1500,9 @@ def execute(args) -> int:
             f"{float(handover_tolerance):.3f} rad for this run "
             "(default 0.100 rad); recorded in the run log"
         )
+    post_run_hold_s = float(getattr(args, "post_run_hold_s", 0.0) or 0.0)
+    if post_run_hold_s < 0.0 or post_run_hold_s > 30.0:
+        raise SessionError("--post-run-hold-s must be in [0, 30] s")
     live_table_angle_tol = args.live_table_angle_tol_deg
     if live_table_angle_tol is not None:
         if (
@@ -1619,6 +1644,17 @@ def execute(args) -> int:
             "--scene-max-age-s", str(args.confirm_window_s),
             "--selfcheck-confirmed", "--yes",
         ]
+        if post_run_hold_s > 0.0:
+            # I-58: the hold lives inside run_live_grasp so hand motor mode /
+            # motorstate and arm health are monitored throughout it; a fault
+            # during the hold fails the live run before EXECUTE_OK is printed.
+            live_command += [
+                "--post-grasp-hold-s", f"{post_run_hold_s:g}",
+            ]
+            print(
+                f"grasp hold: {post_run_hold_s:.1f}s inside the live runner "
+                "(right-hand motors monitored; EXECUTE_OK only after the hold)"
+            )
         if legacy_temperature:
             live_command += [
                 "--arm-temperature-warn", str(legacy_warn),
@@ -1687,9 +1723,6 @@ def execute(args) -> int:
         rc = 0
         record("grasp_complete")
         print("EXECUTE_OK")
-        if args.post_run_hold_s > 0.0:
-            print(f"holding the result for {args.post_run_hold_s:.1f}s before cleanup")
-            time.sleep(args.post_run_hold_s)
         if getattr(args, "return_after_close", False):
             print(
                 "post-close return: opening the right hand to release any "
@@ -1989,7 +2022,14 @@ def build_parser() -> argparse.ArgumentParser:
              "the static bottle and MoveIt rejects the retrace start state "
              "(I-56).  Default is the historical stop-at-grasp-pose cleanup.",
     )
-    exe.add_argument("--post-run-hold-s", type=float, default=2.0)
+    exe.add_argument(
+        "--post-run-hold-s", type=float, default=2.0,
+        help="seconds to hold the closed grasp after a successful close; the "
+             "hold runs inside run_live_grasp with continuous right-hand motor "
+             "and arm-health monitoring, and EXECUTE_OK is printed only after "
+             "it completes.  A fault during the hold fails the run and goes "
+             "through the normal release + retrace recovery",
+    )
     exe.add_argument("--live-timeout", type=float, default=600.0)
     exe.add_argument(
         "--replan-every-approach-piece",

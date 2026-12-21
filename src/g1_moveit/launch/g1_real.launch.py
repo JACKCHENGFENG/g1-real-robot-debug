@@ -93,6 +93,10 @@ LAUNCH_ARGS = (
     ("hand", "true", "start the Dex3 hand bridge"),
     ("hand_close_velocity", "0.5",
      "Dex3 finger closing speed, rad/s (opening stays at 1.0)"),
+    ("hand_close_max_lead", "0.35",
+     "Dex3 close contact limit: max rad the command may lead a blocked finger"),
+    ("hand_grasp_hold_preload", "0.25",
+     "Dex3 hold preload after grasp contact, rad beyond measured"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
 )
@@ -197,6 +201,8 @@ def _launch_setup(context: LaunchContext) -> list:
         cmd=_node("hand_bridge") + [
             "--ros-args", "-p",
             f"close_velocity:={arg['hand_close_velocity']}",
+            "-p", f"close_max_lead:={arg['hand_close_max_lead']}",
+            "-p", f"grasp_hold_preload:={arg['hand_grasp_hold_preload']}",
         ],
         output="screen",
         emulate_tty=True,

@@ -46,6 +46,16 @@ Why a bridge instead of letting the caller publish directly:
   ``max_velocity`` (1.0 rad/s, used for opening).  Lowering the closing speed
   reduces the impact when the fingers meet the bottle; the thumb protection
   above occurred while closing at 1.0 rad/s.
+* **Contact-limited closing and gentle hold (I-58).**  Even at 0.5 rad/s the
+  close ramp kept advancing after the fingers were blocked, leaving the thumb
+  about 1.0 rad short of its closed target; it tripped protection ~1 s after
+  the close was reported.  While closing, each joint's command may lead its
+  measured angle by at most ``close_max_lead`` (default 0.35 rad), so a blocked
+  finger cannot build up a full closed-target error.  When a grasp is detected
+  the command is backed off to ``measured + grasp_hold_preload`` toward closed
+  (default 0.25 rad) and held for a short settle instead of leaving the closed
+  target on the stalled fingers.  This keeps the contact force bounded while
+  the grasp is held.
 * **Bounded motion.** Every service call has a timeout, and nothing is ever
   published while idle -- a dead node leaves the hand where it was, which is the
   safe failure for a hand that is holding an object.
@@ -116,6 +126,10 @@ CLOSED: Dict[str, Tuple[float, ...]] = {
     "left": (-0.029, 0.916, 1.498, -1.472, -1.666, -1.454, -1.693),
     "right": (-0.026, -0.983, -1.622, 1.536, 1.712, 1.541, 1.708),
 }
+
+#: After a close detects contact (``grasped``), the backed-off hold command is
+#: sent for this long so the firmware settles on it before the service returns.
+GRASP_HOLD_SETTLE_S = 0.25
 
 
 def mode_bits(motor_id: int, status: int = 1, timeout: int = 0) -> int:
@@ -207,6 +221,8 @@ class Motion:
     commanded: Tuple[float, ...]
     max_velocity: float = 1.0
     faults_at_start: Tuple["MotorFault", ...] = ()
+    hold_target: Optional[Tuple[float, ...]] = None
+    hold_until: Optional[float] = None
     still_since: Optional[float] = None
     stall_since: Optional[float] = None
     done: threading.Event = field(default_factory=threading.Event)
@@ -278,6 +294,74 @@ def grip_succeeded(message: str) -> bool:
     return bool(text) and not text.startswith(("timeout", "hand fault"))
 
 
+def limit_lead(
+    command: Sequence[float],
+    measured: Sequence[float],
+    max_lead: float,
+    side: str,
+) -> Tuple[float, ...]:
+    """Clamp each closing command to at most ``max_lead`` ahead of measured.
+
+    A finger blocked by an object keeps its measured angle while the ramp keeps
+    advancing the command, building a large sustained position error and motor
+    load.  Capping the lead keeps the contact force bounded without stopping a
+    free finger (which tracks the ramp closely).  ``max_lead`` must exceed the
+    stall threshold so contact is still detectable.
+    """
+    max_lead = float(max_lead)
+    if not math.isfinite(max_lead) or max_lead < 0.0:
+        raise ValueError(f"max_lead must be finite and >= 0, got {max_lead!r}")
+    command = tuple(float(v) for v in command)
+    measured = tuple(float(v) for v in measured)
+    if len(command) != len(FINGERS) or len(measured) != len(FINGERS):
+        raise ValueError(
+            f"expected {len(FINGERS)} joints, got {len(command)} commands and "
+            f"{len(measured)} measured"
+        )
+    out = []
+    for wanted, actual in zip(command, measured):
+        lead = wanted - actual
+        if lead > max_lead:
+            lead = max_lead
+        elif lead < -max_lead:
+            lead = -max_lead
+        out.append(actual + lead)
+    return clamp(out, side)
+
+
+def grasp_hold_command(
+    measured: Sequence[float],
+    target: Sequence[float],
+    preload: float,
+    side: str,
+) -> Tuple[float, ...]:
+    """Build the backed-off hold target after a close stalls on an object.
+
+    Each joint is commanded at most ``preload`` beyond its measured angle
+    toward the closed target (or exactly the target if it is closer than that).
+    This keeps a gentle clamping preload on the object instead of leaving the
+    full closed target on a stalled finger.
+    """
+    preload = float(preload)
+    if not math.isfinite(preload) or preload < 0.0:
+        raise ValueError(f"preload must be finite and >= 0, got {preload!r}")
+    measured = tuple(float(v) for v in measured)
+    target = tuple(float(v) for v in target)
+    if len(measured) != len(FINGERS) or len(target) != len(FINGERS):
+        raise ValueError(
+            f"expected {len(FINGERS)} joints, got {len(measured)} measured and "
+            f"{len(target)} targets"
+        )
+    out = []
+    for actual, wanted in zip(measured, target):
+        delta = wanted - actual
+        if abs(delta) <= preload:
+            out.append(wanted)
+        else:
+            out.append(actual + (preload if delta > 0.0 else -preload))
+    return clamp(out, side)
+
+
 # --------------------------------------------------------------------------
 # ROS node
 # --------------------------------------------------------------------------
@@ -306,6 +390,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.declare_parameter("kd", 0.1)
             self.declare_parameter("max_velocity", 1.0)      # rad/s per joint
             self.declare_parameter("close_velocity", 0.5)    # rad/s per joint
+            self.declare_parameter("close_max_lead", 0.35)   # rad, contact cap
+            self.declare_parameter("grasp_hold_preload", 0.25)  # rad
             self.declare_parameter("stall_error", 0.20)      # rad
             self.declare_parameter("stall_velocity", 0.15)   # rad/s
             self.declare_parameter("stall_time", 0.25)       # s
@@ -321,6 +407,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.kd = float(gp("kd").value)
             self.max_velocity = float(gp("max_velocity").value)
             self.close_velocity = float(gp("close_velocity").value)
+            self.close_max_lead = float(gp("close_max_lead").value)
+            self.grasp_hold_preload = float(gp("grasp_hold_preload").value)
             for name, value in (
                 ("max_velocity", self.max_velocity),
                 ("close_velocity", self.close_velocity),
@@ -328,6 +416,24 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 if not math.isfinite(value) or value <= 0.0:
                     raise ValueError(f"{name} must be positive, got {value!r}")
             self.stall_error = float(gp("stall_error").value)
+            if (
+                not math.isfinite(self.close_max_lead)
+                or self.close_max_lead <= self.stall_error
+            ):
+                raise ValueError(
+                    "close_max_lead must be finite and greater than "
+                    f"stall_error ({self.stall_error}), got "
+                    f"{self.close_max_lead!r}"
+                )
+            if (
+                not math.isfinite(self.grasp_hold_preload)
+                or self.grasp_hold_preload < 0.0
+                or self.grasp_hold_preload > self.close_max_lead
+            ):
+                raise ValueError(
+                    "grasp_hold_preload must be in [0, close_max_lead="
+                    f"{self.close_max_lead}], got {self.grasp_hold_preload!r}"
+                )
             self.stall_velocity = float(gp("stall_velocity").value)
             self.stall_time = float(gp("stall_time").value)
             self.settle_error = float(gp("settle_error").value)
@@ -401,7 +507,9 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.get_logger().info(
                 f"Dex3 bridge ready: kp={self.kp} kd={self.kd} "
                 f"vmax={self.max_velocity} rad/s, close_v={self.close_velocity} "
-                f"rad/s, stall>{self.stall_error} rad "
+                f"rad/s, lead<={self.close_max_lead} rad, "
+                f"hold_preload={self.grasp_hold_preload} rad, "
+                f"stall>{self.stall_error} rad "
                 f"@{self.stall_time}s"
             )
 
@@ -609,9 +717,37 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 if measured is None:
                     continue
                 now = time.monotonic()
-                motion.commanded = slew(
+                if motion.hold_until is not None:
+                    # I-58: after contact, hold the backed-off preload target
+                    # for a short settle instead of the full closed target.
+                    if motion.hold_target is not None:
+                        motion.commanded = motion.hold_target
+                    self._send(side, motion.commanded)
+                    new_faults = tuple(
+                        fault
+                        for fault in self.motor_faults[side]
+                        if fault not in motion.faults_at_start
+                    )
+                    if new_faults:
+                        motion.message = (
+                            f"hand fault: {format_motor_faults(new_faults)}"
+                        )
+                        self._finish(motion)
+                        continue
+                    if now >= motion.hold_until:
+                        self._finish(motion)
+                    continue
+
+                next_command = slew(
                     motion.commanded, motion.target, motion.max_velocity * period
                 )
+                if motion.closing and not motion.faults_at_start:
+                    # I-58: never let the command run far ahead of a blocked
+                    # finger (the old full-target lead overloaded the thumb).
+                    next_command = limit_lead(
+                        next_command, measured, self.close_max_lead, side
+                    )
+                motion.commanded = next_command
                 self._send(side, motion.commanded)
 
                 err = max_error(measured, motion.commanded)
@@ -654,11 +790,21 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                         motion.stall_since = now
                     if now - motion.stall_since >= self.stall_time:
                         motion.grasped = True
+                        hold = grasp_hold_command(
+                            measured, motion.target,
+                            self.grasp_hold_preload, side,
+                        )
+                        motion.hold_target = hold
+                        motion.commanded = hold
+                        motion.hold_until = now + GRASP_HOLD_SETTLE_S
                         motion.message = (
                             f"grasped: fingers stalled {err:.2f} rad short of "
-                            f"the closed pose"
+                            f"the closed pose; backing off to contact + "
+                            f"{self.grasp_hold_preload:.2f} rad preload"
                         )
-                        self._finish(motion)
+                        # Send the backed-off command immediately; the hold
+                        # phase keeps sending it until hold_until.
+                        self._send(side, hold)
                         continue
                 else:
                     motion.stall_since = None

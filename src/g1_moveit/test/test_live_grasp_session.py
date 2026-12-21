@@ -1486,3 +1486,104 @@ def test_grip_open_is_allowed_with_a_preexisting_fault_for_release():
     assert message.startswith("open")
     assert "hand fault present" in message
     assert waits
+
+
+def test_post_grasp_hold_arg_defaults_to_zero():
+    assert build_parser().parse_args([]).post_grasp_hold_s == 0.0
+    assert build_parser().parse_args(
+        ["--post-grasp-hold-s", "5"]
+    ).post_grasp_hold_s == 5.0
+
+
+def test_hold_grasp_fails_if_a_motor_faults_during_the_hold(monkeypatch):
+    """I-58: a fault during the 5 s hold must fail before EXECUTE_OK."""
+    from g1_moveit.hand_bridge import motor_faults
+
+    node = object.__new__(LiveGraspNode)
+    node._right_hand_motor_at = time.monotonic()
+    node._right_hand_motor_modes = (1,) * 7
+    node._right_hand_motorstates = (0,) * 7
+    node._right_hand_faults = ()
+    node.require_arm_health = lambda label: None
+    node.check_right_hand_motor_health = lambda label: None
+    calls = {"n": 0}
+
+    def spin_once(node_arg, timeout_sec=0.05):
+        calls["n"] += 1
+        modes = [1] * 7
+        motorstates = [0] * 7
+        modes[2] = 0
+        motorstates[2] = 512
+        node._right_hand_faults = motor_faults(modes, motorstates)
+        node._right_hand_motor_at = time.monotonic()
+
+    monkeypatch.setattr(live_grasp.rclpy, "spin_once", spin_once)
+    with pytest.raises(LiveGraspError, match="during grasp hold.*thumb_2"):
+        node.hold_grasp(2.0)
+    assert calls["n"] >= 1
+
+
+def test_hold_grasp_completes_when_motors_stay_healthy(monkeypatch):
+    node = object.__new__(LiveGraspNode)
+    node._right_hand_motor_at = time.monotonic()
+    node._right_hand_motor_modes = (1,) * 7
+    node._right_hand_motorstates = (0,) * 7
+    node._right_hand_faults = ()
+    node.require_arm_health = lambda label: None
+    checked = []
+    node.check_right_hand_motor_health = lambda label: checked.append(label)
+
+    def spin_once(node_arg, timeout_sec=0.05):
+        node._right_hand_motor_at = time.monotonic()
+
+    monkeypatch.setattr(live_grasp.rclpy, "spin_once", spin_once)
+    node.hold_grasp(0.15)
+    assert checked == ["after grasp hold"]
+
+
+def test_hold_grasp_fails_when_motor_state_goes_stale(monkeypatch):
+    node = object.__new__(LiveGraspNode)
+    node._right_hand_motor_at = time.monotonic() - 5.0
+    node._right_hand_motor_modes = (1,) * 7
+    node._right_hand_motorstates = (0,) * 7
+    node._right_hand_faults = ()
+    node.require_arm_health = lambda label: None
+    node.check_right_hand_motor_health = lambda label: None
+    monkeypatch.setattr(
+        live_grasp.rclpy, "spin_once", lambda *args, **kwargs: None
+    )
+    with pytest.raises(LiveGraspError, match="motor state.*stale.*grasp hold"):
+        node.hold_grasp(0.2)
+
+
+def test_live_runner_holds_the_grasp_before_reporting_complete(monkeypatch):
+    events = []
+
+    class FakeNode:
+        args = SimpleNamespace(open_settle_s=0.0)
+
+        def approach(self, plan, hint):
+            events.append("approach")
+            return 1
+
+        def ensure_state_valid(self, label):
+            events.append(f"valid:{label}")
+
+        def grip(self, closing):
+            events.append("close" if closing else "open")
+            return "grasped: fingers stalled 0.35 rad short" if closing else "open"
+
+        def wait_for_fresh_state(self, timeout):
+            events.append("fresh")
+
+        def descend(self, plan, hint):
+            events.append("descend")
+            return 2
+
+        def hold_grasp(self, hold_s):
+            events.append(f"hold:{hold_s}")
+
+    live_grasp.run_live_grasp(
+        FakeNode(), {}, (0.4, -0.01, 0.0532), hold_s=5.0
+    )
+    assert events[-2:] == ["close", "hold:5.0"]

@@ -2512,6 +2512,130 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 
 ---
 
+## I-58｜接触限力 + 回退预压 + 保持期手电机监控：混合方案真机完整跑到合手并保持 5 s 无故障（当前抓取标准）
+
+**2026-12-21 21:17–21:20（真机；离线修复后首次完整成功跑到“合手 + 5 s 保持”的受控流程）**
+
+**背景**：I-57 的 19:54 真机合手报 `grasped: fingers stalled 1.07 rad short`，
+但 `thumb_2` 在合手完成后约 1 s 触发保护（`mode=0, motorstate=512`），
+`EXECUTE_OK` 已提前打印、5 s 保持期没有手电机监控。根因是合手斜坡在手指被
+挡后仍把命令推到完整闭合目标，拇指持续带着约 1 rad 误差顶了约 1 s。
+
+**代码修复（I-58）**
+
+- `hand_bridge`：
+  - 新增 `close_max_lead`（默认 **0.35 rad**）：合手时每条手指的命令最多超前
+    实测 0.35 rad，被挡住的手指不会再积到 ~1 rad 误差；
+  - 新增 `grasp_hold_preload`（默认 **0.25 rad**）：检测到 `grasped` 后，命令
+    回退到“实测接触位 + 0.25 rad 向闭合方向”，保持 0.25 s 再返回服务；
+  - stall 判定仍用位置误差 + 速度，但带既有 fault 的合拢、以及 open 逻辑保持
+    I-57 的语义；
+  - 新增纯函数 `limit_lead` / `grasp_hold_command` / `grip_succeeded` 及测试。
+  - launch 参数：`hand_close_max_lead`（默认 0.35）、`hand_grasp_hold_preload`
+    （默认 0.25）。
+- `run_live_grasp`：新增 `--post-grasp-hold-s`（默认 0）；合手成功后把保持
+  放进 live runner，持续检查右手 `mode/motorstate`（1.5 s 无新样本也判失败）
+  和臂健康；保持期间出现 hand fault 直接失败，不再先报 `EXECUTE_OK`。
+- `grasp_session execute`：`--post-run-hold-s` 传给 `run_live_grasp`，本层不再
+  单独 `sleep`；`EXECUTE_OK` 只在保持完成后打印。
+- 测试：全仓 **770 passed**；`g1_moveit` 已重建。
+
+**真机（混合方案 = 前向 staging + 侧向低位进入；I-59）**
+
+- 场景（21:12:26）：瓶心 `(0.37462,-0.02602)`，表 z `-0.03211`；计划 artifact
+  `5fe57086365e3dad`；目标 `[0.3651,-0.0723,0.0825]`；q_pre
+  `[-0.947,-0.847,-0.108,0.113,1.390,1.454,-0.665]`；q_g
+  `[-0.458,-0.240,0.388,0.098,0.738,0.696,-0.641]`；q_side_low
+  `[0.3651,-0.2123,0.0825]`。
+- 执行：`--gravity-waist --live-target-correction --live-table-angle-tol-deg 4.0
+  --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 --return-attempts 2
+  --arm-casing-temperature-warn 70 --arm-casing-temperature-stop 78
+  --arm-winding-temperature-warn 85 --arm-winding-temperature-stop 95
+  --return-after-close --post-run-hold-s 5`。
+- 结果：
+  - 接近 17 臂段 / 91.7 s（含 wind-up → forward lift → rise above table → 右侧
+    高位 q_pre），右臂峰值 **70 °C**（warn，未到 stop）；张手 `open (err 0.06)`；
+    右侧下降 + 横移 + 前移全部成功。
+  - 合手：`grasped: fingers stalled 0.35 rad short of the closed pose; backing off
+    to contact + 0.25 rad preload`。合手前、合手后、**5.0 s 保持后** 7 指均
+    `mode=1, motorstate=0`；`grasp hold complete (5.0s); right hand motors healthy`。
+  - **没有再次触发 thumb_2 保护**；`EXECUTE_OK` 在保持完成后打印。
+  - 保持时 q：thumb_1 −0.06、thumb_2 −0.575、middle_0 0.689 / middle_1 0.829、
+    index_0 1.496 / index_1 1.684（保持 5 s 稳定）。
+  - 回位：`--release-hand` 开手（`open err 0.05`）→ retrace 全部 `error_code=0`
+    → `return_right_arm.sh` **exit 0**；右臂 rest **9.5 mrad**、右手回闭合 rest、
+    `home_hands` 通过；栈停、视频恢复。
+  - 瓶子被推近：21:12 `(0.37462,-0.02602)` → 21:22 `(0.36291,-0.03519)`（约
+    15 mm）；后续前向尝试后 21:30 测到 `(0.35917,-0.03994)`（累计约 19 mm）。
+    触觉 watch（`hand_tactile_grasp_2026-12-21_hybrid.json`）在合手/保持窗口
+    只有小幅变化（最大约 −232 counts，无强正压信号），仍未标定；是否“夹稳”
+    需结合目视与后续抬升验证。**本次没有抬升**（execute 只到合手+保持）。
+
+**证据**：`log/g1_agent/evidence_2026-12-21_hybrid_grasp/`（execute log、plan、
+scene、preview、live_session、触觉、MuJoCo 拼图/GIF、prepare log）；
+run `log/runs/20261221T121719Z-grasp_execute-109599-d9b537`。
+
+**当前状态（21:41）**：栈停、`g1_arm_example off`、`video_hub_pc4 on`、右手
+健康闭合（误差 0.018 rad、无故障）、右臂 rest 8.8 mrad、最高 51 °C。
+
+---
+
+## I-59｜侧向低位 vs 前向接近：桌面间隙、相机遮挡与两次前向尝试的安全中止；标准定为混合方案
+
+**2026-12-21 20:45–21:40（离线对比 + 两次真机前向尝试；未合手）**
+
+**用户提出的侧向思路**：不要总从上往下压，而是手在右侧低位、从右往左横移到
+瓶子，这样相机能看到瓶子全貌；同时担心“手升到桌子上”会撞桌，要求第一步
+保持前向 staging 的 wind-up（`q=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]`）。
+
+**离线实测（MuJoCo 手–桌几何最小间隙，未含 ~13 mm 实际下垂）**
+
+| 方案 | 接近 guard | 闭手接近 min 间隙 | 张手下探到目标 | MuJoCo 抬升 / tilt |
+|---|---|---|---|---|
+| 前向（20:24 h=0.115 计划） | 200 mm | 90.7 mm | 39.9 mm | 74.3 mm / 16.1° |
+| 侧向低位（side_up=0.14，150 mm） | 150 mm | 50.3–57.1 mm | 39.7 mm | 74.3 mm / 16.8° |
+| 侧向高位（side_up=0.20，200 mm） | 200 mm | 80.3 mm（旧场景） | 39.7 mm | 74.3 mm / 16.8° |
+| **混合：前向 staging + 侧向高位（side_up=0.20，side_low=0）** | **200 mm** | **98.2 mm**（21:12 场景） | 38.8 mm | **71.4 mm / 17.5°** |
+
+结论：低侧向（14 cm）确实比前向更贴桌，余量小约 34 mm；混合方案既保留
+wind-up 第一步与 200 mm guard，又保持 98 mm 接近间隙与侧向可见性，因此作为
+**标准方案**。`tools/grasp_session.py` 的 `side_approach_margin`：`side_up>=0.20`
+或 `forward_approach=True` 时用 200 mm，否则 150 mm（纯侧向低位）。
+
+**两次纯前向真机尝试（均安全中止，未合手）**
+
+1. 21:32 第一次：接近到第 7/12 段后，在 `ensure_state_valid` 的
+   `apply_planning_scene (approach checkpoint 8/12 live guard 5mm)` 期间
+   `/lowstate` 连续 **1.00 s** 无新样本，触发 arm health guard；`return_right_arm.sh`
+   exit 0，回 rest 9.1 mrad。属瞬时通信/调度抖动（同一计划再跑可通过该点）。
+2. 21:38 重试同一计划（前向 no-retract、pre-grasp 18 cm、h=0.115；plan
+   `ceb0848d10ef`）：接近 12 段 + q_pre 共 16 臂段 / 95.8 s 成功；接近末段
+   实际状态低于 200 mm 虚拟 guard，runner 自动降到 180 mm（硬下限 150 mm）
+   继续（实际桌面间隙离线 104.8 mm，无真实桌碰）；右臂接近末峰值 **78 °C**
+   （casing stop 阈值，未触发停机）；张手成功后 **`descent pre-plan` 因手掌
+   遮挡橙盖**、锚点退回不可信的 body fit，重试 + 20 s grace 用尽 → 中止；
+   回 rest 8.8 mrad，手健康。
+
+**决定（用户 21:40 确认）**：抓取以 **I-58 的混合方案为唯一标准**；纯前向/
+其他方案不再真机测试。以后准备命令：
+
+```bash
+./scripts/g1_grasp_session.sh prepare --sim-verify \
+  --forward-approach --side-approach \
+  --side-right 0.14 --side-up 0.20 --side-low-up 0.0 \
+  --grasp-height-above-table 0.115
+```
+
+执行仍用 I-58 的完整 flags（`--post-run-hold-s 5 --return-after-close`）。
+**每次瓶位变化都必须重新 prepare/展示/确认**；本次合手把瓶子推近了约
+19 mm，当前 `tools/fixtures/moveit_plan_staged.json` 是 21:30 的前向尝试计划，
+不是标准混合计划（标准计划保存在 `log/g1_agent/evidence_2026-12-21_hybrid_grasp/plan.json`）。
+
+**证据**：`log/g1_agent/evidence_2026-12-21_forward_attempts/`；
+`log/g1_agent/table_clearance_2026-12-21.log`；`log/g1_agent/hybrid_final_demo/`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

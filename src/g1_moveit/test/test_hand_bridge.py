@@ -171,10 +171,17 @@ def test_close_velocity_default_is_gentler_than_opening():
     assert 'declare_parameter("max_velocity", 1.0)' in source
     assert 'declare_parameter("close_velocity", 0.5)' in source
     assert 'self.close_velocity if request.data else self.max_velocity' in source
+    # I-58: contact-limited lead and backed-off hold preload.
+    assert 'declare_parameter("close_max_lead", 0.35)' in source
+    assert 'declare_parameter("grasp_hold_preload", 0.25)' in source
 
 
 def test_grip_succeeded_never_counts_a_hand_fault_or_timeout():
     assert hb.grip_succeeded("grasped: fingers stalled 0.42 rad short")
+    assert hb.grip_succeeded(
+        "grasped: fingers stalled 0.35 rad short of the closed pose; "
+        "backing off to contact + 0.25 rad preload"
+    )
     assert hb.grip_succeeded("closed without contact (err 0.06 rad)")
     assert hb.grip_succeeded("open (err 0.15 rad)")
     # release-hand: opening is allowed with a pre-existing fault, but the
@@ -192,3 +199,49 @@ def test_grip_succeeded_never_counts_a_hand_fault_or_timeout():
     )
     assert not hb.grip_succeeded("timeout after 8.0s (err 0.20 rad)")
     assert not hb.grip_succeeded("")
+
+
+def test_limit_lead_caps_the_command_ahead_of_a_blocked_finger():
+    side = "right"
+    measured = (0.0, 0.0, -0.616, 0.506, 0.835, 0.646, 0.937)
+    target = hb.CLOSED["right"]
+    commanded = tuple(target)  # full closed target after a long ramp
+    limited = hb.limit_lead(commanded, measured, 0.35, side)
+    for actual, limited_value, wanted in zip(measured, limited, target):
+        if abs(wanted - actual) <= 0.35:
+            expected = wanted
+        else:
+            expected = actual + 0.35 * (1.0 if wanted > actual else -1.0)
+        assert limited_value == pytest.approx(expected, abs=1e-6)
+    # A command already within the lead is left untouched.
+    close_cmd = tuple(m + 0.10 for m in measured)
+    assert hb.limit_lead(close_cmd, measured, 0.35, side) == pytest.approx(
+        close_cmd
+    )
+    with pytest.raises(ValueError, match="max_lead"):
+        hb.limit_lead(commanded, measured, -0.1, side)
+    with pytest.raises(ValueError, match="expected 7 joints"):
+        hb.limit_lead(commanded[:6], measured, 0.35, side)
+
+
+def test_grasp_hold_command_backs_off_to_contact_plus_preload():
+    measured = (0.0, 0.0, -0.616, 0.506, 0.835, 0.646, 0.937)
+    target = hb.CLOSED["right"]
+    hold = hb.grasp_hold_command(measured, target, 0.25, "right")
+    for actual, held, wanted in zip(measured, hold, target):
+        if abs(wanted - actual) <= 0.25:
+            expected = wanted
+        else:
+            expected = actual + 0.25 * (1.0 if wanted > actual else -1.0)
+        assert held == pytest.approx(expected, abs=1e-6)
+    # A joint already within the preload goes to the target exactly.
+    near = tuple(t - 0.05 if t != 0 else t for t in target)
+    assert hb.grasp_hold_command(near, target, 0.25, "right") == pytest.approx(
+        target
+    )
+    # Zero preload relaxes to the measured pose.
+    assert hb.grasp_hold_command(measured, target, 0.0, "right") == pytest.approx(
+        measured
+    )
+    with pytest.raises(ValueError, match="preload"):
+        hb.grasp_hold_command(measured, target, -0.1, "right")

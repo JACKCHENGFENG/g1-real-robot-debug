@@ -358,6 +358,13 @@ def build_parser() -> argparse.ArgumentParser:
              "camera; this lets the view settle.  It does not relax any gate.",
     )
     p.add_argument(
+        "--post-grasp-hold-s", type=float, default=0.0,
+        help="after a successful close, hold at the grasp pose for this long "
+             "while continuously monitoring right-hand motor mode/motorstate "
+             "and arm health (default 0).  A hand or arm fault during the "
+             "hold fails the run before the caller can report EXECUTE_OK.",
+    )
+    p.add_argument(
         "--live-scene-anchor-retries", type=int, default=2,
         help="on an orange-cap anchor/occlusion error only, retry the live "
              "scene measurement this many extra times before aborting "
@@ -2027,6 +2034,50 @@ class LiveGraspNode(Node):
         self._arm_health_guard.record_progress(time.monotonic())
         return str(response.message)
 
+    def hold_grasp(self, hold_s: float) -> None:
+        """Hold the closed grasp while monitoring hand motors and arm health.
+
+        I-58: the 2026-12-21 close reported ``grasped`` with all motors healthy,
+        then ``thumb_2`` tripped its protection ~0.45 s into the 5 s hold.
+        ``EXECUTE_OK`` had already been printed because the hold lived in the
+        session controller with no hand-state monitoring.  The hold now runs
+        here, inside the live runner, so a fault during the hold fails the run
+        and goes through the normal release + retrace recovery.
+        """
+        hold_s = float(hold_s)
+        if hold_s <= 0.0:
+            return
+        print(
+            f"  holding the grasp for {hold_s:.1f}s; monitoring "
+            "right-hand motors ..."
+        )
+        deadline = time.monotonic() + hold_s
+        next_check = 0.0
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            self.require_arm_health("grasp hold")
+            now = time.monotonic()
+            if now < next_check:
+                continue
+            next_check = now + 0.1
+            at = getattr(self, "_right_hand_motor_at", None)
+            if at is None or now - at > 1.5:
+                age = "missing" if at is None else f"{now - at:.2f}s stale"
+                raise LiveGraspError(
+                    f"right hand motor state {age} during grasp hold; "
+                    "refusing to call the grasp held"
+                )
+            faults = self._right_hand_motor_fault_list()
+            if faults:
+                raise LiveGraspError(
+                    "right hand motor fault during grasp hold: "
+                    f"{format_motor_faults(faults)}; the grasp was not held"
+                )
+        self.check_right_hand_motor_health("after grasp hold")
+        print(
+            f"  grasp hold complete ({hold_s:.1f}s); right hand motors healthy"
+        )
+
     # -------------------------------------------------------------- program
 
     def startup(self, plan: Mapping) -> None:
@@ -2586,7 +2637,11 @@ class LiveGraspNode(Node):
 
 
 def run_live_grasp(
-    node: LiveGraspNode, plan: Mapping, hint, resume_descent: bool = False
+    node: LiveGraspNode,
+    plan: Mapping,
+    hint,
+    resume_descent: bool = False,
+    hold_s: float = 0.0,
 ) -> None:
     if resume_descent:
         node.startup_resume_descent(plan)
@@ -2611,6 +2666,8 @@ def run_live_grasp(
             "right hand completed its close without reporting a grasp "
             f"(message={message!r}); no object was caught"
         )
+    if hold_s > 0.0:
+        node.hold_grasp(hold_s)
     print(f"grasp sequence complete ({segments} replanned arm segments); "
           f"hand message: {message!r}")
     print("arm_sdk is still engaged; verify the grasp visually, then stop the "
@@ -2713,6 +2770,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         or float(args.open_settle_s) > 3.0
     ):
         print("--open-settle-s must be in [0, 3] s", file=sys.stderr)
+        return 2
+    if (
+        not math.isfinite(float(args.post_grasp_hold_s))
+        or float(args.post_grasp_hold_s) < 0.0
+        or float(args.post_grasp_hold_s) > 30.0
+    ):
+        print("--post-grasp-hold-s must be in [0, 30] s", file=sys.stderr)
         return 2
     if not 0 <= int(args.live_scene_anchor_retries) <= 5:
         print(
@@ -2833,10 +2897,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         node = LiveGraspNode(recipe, args)
         hint = live_scene_hint(plan["scene"])
         if args.resume_descent:
-            run_live_grasp(node, plan, hint, resume_descent=True)
+            run_live_grasp(
+                node, plan, hint, resume_descent=True,
+                hold_s=args.post_grasp_hold_s,
+            )
         else:
             node.startup(plan)
-            run_live_grasp(node, plan, hint)
+            run_live_grasp(
+                node, plan, hint, hold_s=args.post_grasp_hold_s
+            )
         node.motion_session.succeed()
         return 0
     except Exception as exc:  # always cancel the active goal, then report

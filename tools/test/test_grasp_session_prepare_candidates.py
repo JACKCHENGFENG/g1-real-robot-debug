@@ -146,6 +146,43 @@ def test_prepare_cli_and_command_support_forward_approach():
     assert "--side-approach" not in cmd
 
 
+def test_side_approach_guard_margin_is_200mm_when_high_or_hybrid():
+    """I-59: side entry keeps the 200 mm guard for a high pre-grasp or hybrid."""
+    assert gs.side_approach_margin(
+        forward_approach=False, side_up=0.14
+    ) == 0.15
+    assert gs.side_approach_margin(
+        forward_approach=False, side_up=0.20
+    ) == 0.20
+    assert gs.side_approach_margin(
+        forward_approach=True, side_up=0.14
+    ) == 0.20
+    assert gs.side_approach_margin(
+        forward_approach=True, side_up=0.20
+    ) == 0.20
+
+
+def test_prepare_cli_supports_forward_plus_side_hybrid():
+    args = gs.build_parser().parse_args([
+        "prepare", "--forward-approach", "--side-approach",
+        "--side-right", "0.14", "--side-up", "0.20",
+        "--side-low-up", "0.0",
+    ])
+    assert args.forward_approach is True
+    assert args.side_approach is True
+    assert args.side_up == 0.20
+    assert args.side_low_up == 0.0
+    cmd = gs._planner_command(
+        0.25, 200, 120.0, 0.20,
+        side_approach=True, side_right=0.14, side_up=0.20,
+        side_low_up=0.0, forward_approach=True,
+    )
+    assert "--forward-approach" in cmd
+    assert "--side-approach" in cmd
+    assert cmd[cmd.index("--side-up") + 1] == "0.2000"
+    assert cmd[cmd.index("--side-low-up") + 1] == "0.0000"
+
+
 def test_prepare_cli_and_command_support_sag_compensated_grasp_height():
     """I-55: raise the target above the table to absorb the measured ~13 mm
     real-arm sag without touching kp/kd or relaxing the 10 mm table guard."""
