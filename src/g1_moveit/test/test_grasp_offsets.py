@@ -5,9 +5,13 @@ from __future__ import annotations
 import pytest
 
 from g1_moveit.grasp_offsets import (
+    APPROACH_STAGING_BACK_M,
+    APPROACH_STAGING_RIGHT_M,
+    APPROACH_STAGING_UP_M,
     MAX_DESCENT_RETRACT_X_M,
     MAX_PRE_GRASP_RETRACT_X_M,
     MAX_TARGET_RETRACT_X_M,
+    approach_staging_target,
     descent_retract_targets,
     resolve_descent_retract,
     resolve_retractions,
@@ -80,3 +84,18 @@ def test_descent_retraction_is_bounded_and_mutually_exclusive():
         resolve_descent_retract(0.04, target_retract_x=0.02)
     with pytest.raises(ValueError, match="mutually exclusive"):
         resolve_descent_retract(0.04, pre_grasp_retract_x=0.05)
+
+
+def test_approach_staging_is_high_right_and_behind_the_pre_grasp():
+    pre = [0.365, -0.069, 0.316]
+    stage = approach_staging_target(pre)
+    assert stage.tolist() == pytest.approx([
+        pre[0] - APPROACH_STAGING_BACK_M,
+        pre[1] - APPROACH_STAGING_RIGHT_M,
+        pre[2] + APPROACH_STAGING_UP_M,
+    ])
+    # Right (pelvis -y), up, and back: the hand rises on the robot's right
+    # before moving over the table at height.
+    assert stage[0] < pre[0]
+    assert stage[1] < pre[1]
+    assert stage[2] > pre[2]

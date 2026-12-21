@@ -46,6 +46,16 @@ CLOSED_RIGHT = (-0.026, -0.983, -1.622, 1.536, 1.712, 1.541, 1.708)
 # gives ~24.6 mm table clearance and ~12.8 mm bottle clearance (open hand,
 # xdir=-Z) and the full approach+close rehearsal lifts ~72-77 mm (h=0.09/0.095
 # knocked it off the table in earlier runs).  MoveIt planning uses this target.
+#: Default grasp-link height above the table plane.  ``0.10`` was chosen for
+#: the open-hand table clearance in MuJoCo (~24.6 mm) and a ~72-77 mm lift;
+#: h=0.09/0.095 knocked the bottle off the table in earlier rehearsals.  The
+#: 2026-12-21 real forward run showed the arm tracking ~13 mm low at the low
+#: forward target, leaving only ~10 mm of table clearance and tripping the
+#: continuous 10 mm guard by 0.2 mm.  Planners may therefore raise this with
+#: ``--grasp-height-above-table`` (0.115 was validated offline: open hand
+#: 39 mm above the table at the plan target, MuJoCo lift 71.0 mm / tilt
+#: 18.3 deg; the ~13 mm real-arm sag then lands the closed hand near the
+#: nominal 10 cm height).  Raise the planning target, not kp/kd.
 GRASP_HEIGHT = 0.10      # m above the table plane
 APPROACH_DOWN = 30.0     # degrees below horizontal
 # Sign matters: the bottle centre ends up at -TARGET_DY along the grasp +y
@@ -158,12 +168,17 @@ def reset(model, data, pose, base, quat):
     mujoco.mj_forward(model, data)
 
 
-def grasp_pose(scene, base):
-    """Target for the open grasp frame: side grasp, palm clear of the bottle."""
+def grasp_pose(scene, base, height=None):
+    """Target for the open grasp frame: side grasp, palm clear of the bottle.
+
+    ``height`` overrides :data:`GRASP_HEIGHT` (metres above the table plane)
+    for sag-compensated plans; ``None`` keeps the default 0.10 m.
+    """
     n = np.asarray(scene["table"]["plane_normal"], float)
     n /= np.linalg.norm(n)
     table_z = (float(scene["table"]["plane_offset"]) - n[0] * scene["bottle"]["axis_base_xy"][0]
                - n[1] * scene["bottle"]["axis_base_xy"][1]) / n[2]
+    grasp_height = GRASP_HEIGHT if height is None else float(height)
     down = math.radians(APPROACH_DOWN)
     z_g = np.array([math.cos(down), 0.0, -math.sin(down)])
     # +x is the index/middle finger-spread axis and +y is the pinch axis.
@@ -176,7 +191,7 @@ def grasp_pose(scene, base):
     R = ik.rotation_from_axes(z_g, [0.0, 0.0, -1.0])
     up = n  # bottle axis
     obj = np.array([scene["bottle"]["axis_base_xy"][0], scene["bottle"]["axis_base_xy"][1],
-                    table_z]) + up * GRASP_HEIGHT
+                    table_z]) + up * grasp_height
     target = obj + TARGET_DY * R[:, 1]
     return target, R
 

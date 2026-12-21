@@ -474,5 +474,19 @@ def test_main_retrace_rejects_unusable_forward_plan(
 def test_return_script_defaults_to_retrace_forward_plan():
     script = (WS / "scripts" / "return_right_arm.sh").read_text(encoding="utf-8")
     assert 'RETRACE_PLAN_PATH="tools/fixtures/moveit_plan_staged.json"' in script
-    assert 'python3 tools/plan_return.py --retrace-plan "$RETRACE_PLAN_PATH" "$@"' in script
+    # I-56: --release-hand is consumed by the wrapper; remaining args pass through.
+    assert '--retrace-plan "$RETRACE_PLAN_PATH"' in script
+    assert 'PASSTHRU[@]' in script
+    assert "--release-hand" in script
+    assert "ros2 service call /g1_hand/right/grip" in script
     assert "--skip-live-scene-recovery" in script
+    # I-57: home_hands may fail (e.g. a faulted finger) after the arm itself
+    # reached rest; the fixtures must still be refreshed before returning its
+    # exit code, otherwise the next preflight sees stale non-rest fixtures.
+    assert "HAND_RC=0" in script
+    assert "python3 tools/home_hands.py --side right || HAND_RC=$?" in script
+    home = script.index("python3 tools/home_hands.py --side right || HAND_RC=$?")
+    pose = script.rindex("python3 tools/save_pose.py >/dev/null")
+    hands = script.rindex("python3 tools/save_hand_state.py >/dev/null")
+    hand_exit = script.rindex('exit "$HAND_RC"')
+    assert home < pose < hands < hand_exit

@@ -59,6 +59,8 @@ import time
 from pathlib import Path
 
 import numpy as np
+import mujoco
+from scipy.optimize import least_squares
 
 WS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WS / "tools"))
@@ -73,6 +75,7 @@ from g1_core.artifacts import (  # noqa: E402
 )
 from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE  # noqa: E402
 from g1_moveit.grasp_offsets import (  # noqa: E402
+    approach_staging_target,
     descent_retract_targets,
     retracted_targets,
     resolve_descent_retract,
@@ -292,6 +295,15 @@ def main(argv=None) -> int:
                         help="metres above the grasp target (default 0.15; "
                              "10 cm lets the closed hand touch the bottle)")
     parser.add_argument(
+        "--grasp-height-above-table", type=float, default=float(mb.GRASP_HEIGHT),
+        help="grasp-link height above the table plane in metres "
+             "(default 0.10).  Raise to about 0.115 to compensate the ~13 mm "
+             "real-arm sag seen in the 2026-12-21 forward run while keeping "
+             "the open hand clear of the continuous 10 mm table guard; the "
+             "closed hand then lands near the nominal 10 cm grasp height.  "
+             "Allowed range [0.10, 0.13] m.",
+    )
+    parser.add_argument(
         "--target-retract-x", type=float, default=0.0,
         help="retract the grasp target this many metres towards the robot "
              "(pelvis -x) so the open hand descends behind the bottle cap "
@@ -311,6 +323,46 @@ def main(argv=None) -> int:
              "both retracted), then move forward to the un-retracted grasp "
              "target and close there.  Mutually exclusive with "
              "--target-retract-x/--pre-grasp-retract-x; default 0; max 0.08",
+    )
+    parser.add_argument(
+        "--approach-staging", action="store_true",
+        help="I-51: plan the closed-hand approach via a high right-side "
+             "staging pose (back 0.16 m, right 0.30 m, up 0.08 m from the "
+             "pre-grasp) so the hand rises on the robot's right first and "
+             "then moves over the table at height.  Default off.",
+    )
+    parser.add_argument(
+        "--side-approach", action="store_true",
+        help="I-52 low side approach: the closed hand ends at a right-side "
+             "pre-grasp just above the 150 mm approach guard floor; the hand "
+             "opens there, descends at the right side to a low side waypoint "
+             "about 5 cm above the table, then moves laterally to the grasp "
+             "target and closes.  Requires --approach-table-top-margin 0.15; "
+             "mutually exclusive with retraction/approach-staging.",
+    )
+    parser.add_argument(
+        "--side-right", type=float, default=0.14,
+        help="I-52: how far right (pelvis -y) of the grasp target the side "
+             "pre-grasp and side-low waypoint sit (default 0.14 m)",
+    )
+    parser.add_argument(
+        "--side-up", type=float, default=0.10,
+        help="I-52: closed-hand side pre-grasp height above the grasp target "
+             "(default 0.10 m; closed-hand table clearance must meet the "
+             "approach guard floor)",
+    )
+    parser.add_argument(
+        "--side-low-up", type=float, default=0.03,
+        help="I-52: open-hand side-low waypoint height above the grasp target "
+             "(default 0.03 m, about 5 cm table clearance)",
+    )
+    parser.add_argument(
+        "--forward-approach", action="store_true",
+        help="I-53 forward/sagittal approach: choose the pre-grasp IK "
+             "branch closest to the current rest pose (largest joint-limit "
+             "margin, shoulder roll near rest) so the closed hand rises "
+             "forward (+X) to the pre-grasp instead of abducting to the "
+             "upper right.  Default off.",
     )
     parser.add_argument("--velocity-scale", type=float, default=0.1)
     parser.add_argument("--accel-scale", type=float, default=0.1)
@@ -354,6 +406,14 @@ def main(argv=None) -> int:
              "--table-top-margin",
     )
     parser.add_argument(
+        "--approach-back-x", type=float, default=0.0,
+        help="extend the raised approach table guard this many metres behind "
+             "the measured table edge (towards the robot), so the closed "
+             "hand cannot dip low behind the visible edge during the "
+             "approach; only the approach guard is extended, not the "
+             "descent guard (default 0)",
+    )
+    parser.add_argument(
         "--long-table-y", type=float, default=1.0,
         help="the guard table covers at least y in [-this, +this] (default 1.0 m)",
     )
@@ -381,8 +441,43 @@ def main(argv=None) -> int:
         # retracted.  The pre-grasp sits directly above the retract waypoint.
         target_retract_x = 0.0
         pre_grasp_retract_x = descent_retract_x
+    if args.side_approach:
+        if (
+            descent_retract_x > 0.0
+            or target_retract_x > 0.0
+            or pre_grasp_retract_x > 0.0
+            or args.approach_staging
+        ):
+            raise SystemExit(
+                "--side-approach is mutually exclusive with "
+                "--descent-retract-x/--target-retract-x/"
+                "--pre-grasp-retract-x/--approach-staging"
+            )
+        if args.side_right <= 0.0 or args.side_right > 0.30:
+            raise SystemExit("--side-right must be in (0, 0.30] m")
+        if args.side_up <= 0.0 or args.side_up > 0.30:
+            raise SystemExit("--side-up must be in (0, 0.30] m")
+        if args.side_low_up < 0.0 or args.side_low_up > args.side_up:
+            raise SystemExit("--side-low-up must be in [0, --side-up]")
+        if args.approach_table_top_margin < 0.15 - 1e-9:
+            raise SystemExit(
+                "--side-approach requires --approach-table-top-margin >= "
+                "0.15 m (the hard approach-guard floor)"
+            )
     if args.table_top_margin < 0.0:
         raise SystemExit("--table-top-margin must be >= 0")
+    if (
+        not np.isfinite(float(args.grasp_height_above_table))
+        or not 0.10 - 1e-9 <= float(args.grasp_height_above_table) <= 0.13 + 1e-9
+    ):
+        raise SystemExit(
+            "--grasp-height-above-table must be in [0.10, 0.13] m "
+            "(0.10 is the MuJoCo-validated default; values below 0.10 leave "
+            "too little open-hand table clearance, values above 0.13 leave "
+            "the bottle body)"
+        )
+    if args.approach_back_x < 0.0 or args.approach_back_x > 0.30:
+        raise SystemExit("--approach-back-x must be in [0, 0.30] m")
     if args.ompl_retries < 1:
         raise SystemExit("--ompl-retries must be >= 1")
     if args.long_table_y <= 0.0 or args.long_table_x_max <= 0.0:
@@ -475,10 +570,14 @@ def main(argv=None) -> int:
                     x_min = footprint_x_min
             except (KeyError, TypeError, ValueError, IndexError):
                 pass
-            def apply_table_guard(margin: float, label: str):
+            def apply_table_guard(margin: float, label: str,
+                                  x_min_override: float | None = None):
+                guard_x_min = (
+                    x_min if x_min_override is None else float(x_min_override)
+                )
                 guarded_table = make_table_object(
                     scene_for_guard,
-                    x_min=x_min,
+                    x_min=guard_x_min,
                     x_max=x_max,
                     y_min=y_min,
                     y_max=y_max,
@@ -520,7 +619,7 @@ def main(argv=None) -> int:
                         f"{label} was applied but the table is missing"
                     )
                 dims = table_objects[0].primitives[0].dimensions
-                expected = [x_max - x_min, y_max - y_min, 0.030]
+                expected = [x_max - guard_x_min, y_max - y_min, 0.030]
                 if len(dims) != 3 or any(
                     abs(a - b) > 1e-4 for a, b in zip(dims, expected)
                 ):
@@ -530,12 +629,13 @@ def main(argv=None) -> int:
                     )
                 print(
                     f"{label}: "
-                    f"x=[{x_min:.3f},{x_max:.3f}] y=[{y_min:.3f},{y_max:.3f}] "
+                    f"x=[{guard_x_min:.3f},{x_max:.3f}] "
+                    f"y=[{y_min:.3f},{y_max:.3f}] "
                     f"top +{margin * 1000:.0f} mm"
                 )
                 return {
                     "enabled": True,
-                    "x_min": x_min,
+                    "x_min": guard_x_min,
                     "x_max": x_max,
                     "y_min": y_min,
                     "y_max": y_max,
@@ -556,7 +656,8 @@ def main(argv=None) -> int:
                 float(args.table_top_margin),
             )
             approach_table_guard = apply_table_guard(
-                approach_margin, "approach table guard"
+                approach_margin, "approach table guard",
+                x_min_override=x_min - float(args.approach_back_x),
             )
             # Placeholder until the descent phase re-applies the normal guard.
             table_guard = dict(approach_table_guard)
@@ -594,9 +695,37 @@ def main(argv=None) -> int:
         # trajectory must follow the new geometry.  Re-solve the grasp/lift IK
         # from the old values as seeds.
         model, data, scene, base, quat = mb.build_scene()
-        base_target, R = mb.grasp_pose(scene, base)
+        base_target, R = mb.grasp_pose(
+            scene, base, height=float(args.grasp_height_above_table)
+        )
+        print(
+            "grasp height above table: "
+            f"{float(args.grasp_height_above_table) * 100:.1f} cm"
+            + (
+                " (sag-compensated; default is 10.0 cm)"
+                if abs(float(args.grasp_height_above_table) - 0.10) > 1e-9
+                else ""
+            )
+        )
         retract_waypoint = None
-        if descent_retract_x > 0.0:
+        side_low_target = None
+        if args.side_approach:
+            target = base_target
+            pre_target = base_target + np.array(
+                [0.0, -float(args.side_right), float(args.side_up)]
+            )
+            side_low_target = base_target + np.array(
+                [0.0, -float(args.side_right), float(args.side_low_up)]
+            )
+            print(
+                "low side approach: closed-hand pre-grasp right "
+                f"{args.side_right * 1000:.0f} mm / up "
+                f"{args.side_up * 1000:.0f} mm; open-hand side-low waypoint "
+                f"right {args.side_right * 1000:.0f} mm / up "
+                f"{args.side_low_up * 1000:.0f} mm above the grasp target; "
+                "then lateral move in to the target"
+            )
+        elif descent_retract_x > 0.0:
             target, pre_target, retract_waypoint = descent_retract_targets(
                 base_target, args.pre_grasp_height, descent_retract_x
             )
@@ -643,11 +772,107 @@ def main(argv=None) -> int:
         if lift_pos > 5e-4 or lift_rot > 2e-3:
             raise SystemExit("lift IK did not converge at the current waist")
 
-        q_pre, pre_pos, pre_rot = ik.solve(
-            model, data, pre_target, R, ARM, q_g, side="right", max_iter=600
-        )
-        print(f"pre-grasp {args.pre_grasp_height * 100:.1f} cm IK: "
-              f"pos {pre_pos * 1000:.2f} mm, rot {math.degrees(pre_rot):.2f} deg")
+        if args.forward_approach:
+            jids = [model.joint(n).id for n in ARM]
+            lo = model.jnt_range[jids, 0]
+            hi = model.jnt_range[jids, 1]
+            branches = []
+            rejected = 0
+            rng = np.random.default_rng(53)
+            seed_list = [
+                ("q_g", q_g), ("current_arm", current_arm), ("q_lift", q_lift),
+            ] + [
+                (f"random_{i}", rng.uniform(lo, hi))
+                for i in range(1, 161)
+            ]
+            for seed_label, seed in seed_list:
+                mb.reset(model, data, pose, base, quat)
+                qc, pc, rc = ik.solve(
+                    model, data, pre_target, R, ARM, seed,
+                    side="right", max_iter=1200,
+                )
+                if pc > 5e-4 or rc > 2e-3:
+                    rejected += 1
+                    continue
+                qc = np.asarray(qc, float)
+                margin = float(min(np.min(qc - lo), np.min(hi - qc)))
+                # Reject branches that swing the shoulder roll to the left /
+                # far outward; those are the upper-right/awkward postures.
+                if not (-0.90 <= float(qc[1]) <= 0.05):
+                    rejected += 1
+                    continue
+                if margin < 0.06:
+                    rejected += 1
+                    continue
+                # Keep the shoulder roll near the current rest value so the
+                # arm does not abduct to the upper right during the lift.
+                comfort = margin - 0.20 * abs(float(qc[1] - current_arm[1]))
+                if any(
+                    float(np.max(np.abs(qc - other[3]))) < 0.08
+                    for other in branches
+                ):
+                    continue
+                branches.append((comfort, margin, seed_label, qc, pc, rc))
+            if not branches:
+                raise SystemExit("forward pre-grasp IK did not converge")
+            print(
+                f"  pre-grasp IK search: {len(branches)} comfortable "
+                f"branch(es), {rejected} rejected (limits/shoulder roll)"
+            )
+            branches.sort(key=lambda item: item[0], reverse=True)
+            for comfort, margin, seed_label, qc, pc, rc in branches[:5]:
+                print(
+                    f"  pre-grasp IK branch seed={seed_label}: "
+                    f"comfort {comfort:.3f}, limit margin {margin:.3f}, "
+                    f"q={[round(float(v), 3) for v in qc]}"
+                )
+            selected = None
+            for candidate in branches[:20]:
+                comfort, margin, seed_label, qc, pc, rc = candidate
+                state_c = make_state(
+                    full_names, full_positions, qc, closed_right_hand,
+                    right_hand_names,
+                )
+                state_o = make_state(
+                    full_names, full_positions, qc,
+                    [0.0] * len(FINGERS), right_hand_names,
+                )
+                valid_c = state_validity(
+                    state_c, f"forward pre-grasp candidate {seed_label} closed"
+                )
+                valid_o = state_validity(
+                    state_o, f"forward pre-grasp candidate {seed_label} open"
+                )
+                if valid_c.valid and valid_o.valid:
+                    selected = candidate
+                    break
+            if selected is None:
+                raise SystemExit(
+                    "no collision-free forward pre-grasp IK branch found"
+                )
+            comfort, margin, seed_label, q_pre, pre_pos, pre_rot = selected
+            print(
+                "forward approach: selected pre-grasp branch seeded from "
+                f"{seed_label} (limit margin {margin:.3f}, comfort "
+                f"{comfort:.3f})"
+            )
+        else:
+            q_pre, pre_pos, pre_rot = ik.solve(
+                model, data, pre_target, R, ARM, q_g,
+                side="right", max_iter=600,
+            )
+        if args.side_approach:
+            print(
+                "side pre-grasp IK: "
+                f"pos {pre_pos * 1000:.2f} mm, rot "
+                f"{math.degrees(pre_rot):.2f} deg"
+            )
+        else:
+            print(
+                f"pre-grasp {args.pre_grasp_height * 100:.1f} cm IK: "
+                f"pos {pre_pos * 1000:.2f} mm, rot "
+                f"{math.degrees(pre_rot):.2f} deg"
+            )
         if pre_pos > 5e-4 or pre_rot > 2e-3:
             raise SystemExit("pre-grasp IK did not converge")
         pre_pos_err, pre_rot_err = pose_errors(
@@ -683,60 +908,288 @@ def main(argv=None) -> int:
         if not open_validity.valid:
             raise SystemExit("pre-grasp is invalid with the hand open; refusing")
 
-        # ---- OMPL with the hand closed
-        print("planning closed-hand approach ...")
-        request = GetMotionPlan.Request()
-        mpr = request.motion_plan_request
-        mpr.group_name = "right_arm"
-        mpr.num_planning_attempts = args.attempts
-        mpr.allowed_planning_time = args.plan_time
-        mpr.max_velocity_scaling_factor = args.velocity_scale
-        mpr.max_acceleration_scaling_factor = args.accel_scale
-        mpr.start_state = state_current_closed
-        goal = Constraints()
-        for name, value in zip(ARM, q_pre):
-            constraint = JointConstraint()
-            constraint.joint_name = name
-            constraint.position = float(value)
-            constraint.tolerance_above = 0.01
-            constraint.tolerance_below = 0.01
-            constraint.weight = 1.0
-            goal.joint_constraints.append(constraint)
-        mpr.goal_constraints = [goal]
-        response = None
-        code = None
-        for attempt in range(1, args.ompl_retries + 1):
-            response = call(plan_client, request, args.plan_time + 60.0,
-                            "plan_kinematic_path (closed-hand approach)")
-            code = response.motion_plan_response.error_code.val
-            if code == 1:
-                break
-            if attempt < args.ompl_retries:
-                print(
-                    f"  OMPL approach attempt {attempt}/{args.ompl_retries} "
-                    f"returned error_code={code}; retrying"
+        # ---- I-53: forward/sagittal lift stages (orientation-free positions)
+        forward_stages = []
+        if args.forward_approach:
+            grasp_body = model.body("right_grasp_link").id
+            jids = [model.joint(n).id for n in ARM]
+            lo = model.jnt_range[jids, 0]
+            hi = model.jnt_range[jids, 1]
+
+            def fk_stage(q):
+                mb.reset(model, data, pose, base, quat)
+                for n, v in zip(ARM, q):
+                    data.qpos[model.jnt_qposadr[model.joint(n).id]] = float(v)
+                for f, v in zip(FINGERS, closed_right_hand):
+                    data.qpos[model.jnt_qposadr[
+                        model.joint(f"right_hand_{f}_joint").id
+                    ]] = float(v)
+                mujoco.mj_forward(model, data)
+                return (
+                    data.xpos[grasp_body].copy(),
+                    data.xmat[grasp_body].reshape(3, 3).copy(),
                 )
-        if code != 1:
-            raise SystemExit(
-                f"plan_kinematic_path failed: error_code={code} "
-                f"after {args.ompl_retries} attempt(s)"
+
+            def solve_forward_stage(target_pos, seed, q_ref, orient_weight):
+                def residual(q):
+                    p, rq = fk_stage(q)
+                    parts = [p - target_pos]
+                    if orient_weight > 0.0:
+                        parts.append(
+                            orient_weight * ik._axis_angle(R @ rq.T)
+                        )
+                    parts.append(0.02 * (np.asarray(q) - np.asarray(q_ref)))
+                    return np.concatenate(parts)
+
+                out = least_squares(
+                    residual, np.asarray(seed, float), bounds=(lo, hi),
+                    max_nfev=500,
+                )
+                q = np.asarray(out.x, float)
+                p, rq = fk_stage(q)
+                err = float(np.linalg.norm(p - target_pos))
+                return q, p, rq, err
+
+            stage_specs = [
+                (
+                    "2/4 forward lift",
+                    target + np.array([-0.20, -0.02, 0.16]),
+                    0.0, current_arm, current_arm,
+                ),
+                (
+                    "3/4 rise above table",
+                    target + np.array([-0.10, 0.0, 0.18]),
+                    0.0, current_arm, current_arm,
+                ),
+            ]
+            # I-54: first step is a moderate wind-up like the reference image:
+            # elbow raised, hand pulled back near the right hip.  The exact
+            # picture needs the shoulder roll near its -2.25 rad limit; this
+            # pose uses -1.37 rad and keeps clear of the table/body.
+            windup_q = np.array(
+                [0.66, -1.37, 0.09, 0.45, 0.02, -0.54, 0.18], float
             )
-        tr = response.motion_plan_response.trajectory
-        names = list(tr.joint_trajectory.joint_names)
-        if set(names) != set(ARM):
-            raise SystemExit(f"OMPL joint mismatch: {names}")
-        points = canonical(trajectory_points(tr), names)
-        if len(points) < 2:
-            raise SystemExit("OMPL plan has no usable points")
-        start_dev = max(abs(a - b) for a, b in zip(points[0][1], current_arm))
-        end_dev = max(abs(a - b) for a, b in zip(points[-1][1], q_pre))
-        print(f"  OMPL: {len(points)} points, {points[-1][0]:.2f} s, "
-              f"start_dev {start_dev:.4f} rad, end_dev {end_dev:.4f} rad")
-        if start_dev > 0.05 or end_dev > 0.05:
-            raise SystemExit("OMPL start/end does not match the measured state/goal")
-        approach_points = [
-            {"t": float(t), "q": [float(v) for v in q]} for t, q in points
-        ]
+            p_w, _r_w = fk_stage(windup_q)
+            print(
+                "forward stage 1/4 wind-up (moderate): grasp pos "
+                f"{[round(float(v), 3) for v in p_w]}, q="
+                f"{[round(float(v), 3) for v in windup_q]}"
+            )
+            state_w = make_state(
+                full_names, full_positions, windup_q, closed_right_hand,
+                right_hand_names,
+            )
+            print("forward 1/4 wind-up collision check (hand closed):")
+            valid_w = state_validity(
+                state_w, "forward 1/4 wind-up (hand closed)"
+            )
+            if not valid_w.valid:
+                raise SystemExit(
+                    "forward wind-up pose is invalid with the hand closed; "
+                    "refusing"
+                )
+            forward_stages.append(
+                (windup_q, p_w, state_w, "1/4 wind-up: elbow up, hand at hip")
+            )
+            for label, stage_pos, orient_w, seed, q_ref in stage_specs:
+                q_s, p_s, r_s, err = solve_forward_stage(
+                    stage_pos, seed, q_ref, orient_w
+                )
+                print(
+                    f"forward stage {label}: target "
+                    f"{[round(float(v), 3) for v in stage_pos]}, pos err "
+                    f"{err * 1000:.1f} mm, q="
+                    f"{[round(float(v), 3) for v in q_s]}"
+                )
+                if err > 0.01:
+                    raise SystemExit(
+                        f"forward stage {label} position IK did not converge"
+                    )
+                state_s = make_state(
+                    full_names, full_positions, q_s, closed_right_hand,
+                    right_hand_names,
+                )
+                print(f"forward {label} collision check (hand closed):")
+                valid_s = state_validity(
+                    state_s, f"forward {label} (hand closed)"
+                )
+                if not valid_s.valid:
+                    raise SystemExit(
+                        f"forward {label} is invalid with the hand closed; "
+                        "refusing"
+                    )
+                forward_stages.append((q_s, p_s, state_s, label))
+
+        # ---- I-51: optional high right-side staging before moving over table
+        staging_target = None
+        q_stage = None
+        state_stage_closed = None
+        if args.approach_staging:
+            staging_target = approach_staging_target(pre_target)
+            q_stage, stage_pos_err, stage_rot_err = ik.solve(
+                model, data, staging_target, R, ARM, current_arm,
+                side="right", max_iter=1200,
+            )
+            q_stage = np.asarray(q_stage, float)
+            print(
+                "approach staging target (high/right): "
+                f"{[round(float(v), 4) for v in staging_target]}; IK pos "
+                f"{stage_pos_err * 1000:.2f} mm, rot "
+                f"{math.degrees(stage_rot_err):.2f} deg; q="
+                f"{[round(float(v), 3) for v in q_stage]}"
+            )
+            if stage_pos_err > 5e-4 or stage_rot_err > 2e-3:
+                raise SystemExit("approach staging IK did not converge")
+            state_stage_closed = make_state(
+                full_names, full_positions, q_stage, closed_right_hand,
+                right_hand_names,
+            )
+            print("staging-pose collision check (hand closed):")
+            stage_validity = state_validity(
+                state_stage_closed, "staging pose (hand closed)"
+            )
+            if not stage_validity.valid:
+                raise SystemExit(
+                    "high right-side staging pose is invalid with the hand "
+                    "closed; refusing (try --no-approach-staging or adjust "
+                    "the target)"
+                )
+
+        # ---- OMPL with the hand closed
+        def plan_approach_leg(start_state, start_q, goal_q, leg_label):
+            request = GetMotionPlan.Request()
+            mpr = request.motion_plan_request
+            mpr.group_name = "right_arm"
+            mpr.num_planning_attempts = args.attempts
+            mpr.allowed_planning_time = args.plan_time
+            mpr.max_velocity_scaling_factor = args.velocity_scale
+            mpr.max_acceleration_scaling_factor = args.accel_scale
+            mpr.start_state = start_state
+            goal = Constraints()
+            for name, value in zip(ARM, goal_q):
+                constraint = JointConstraint()
+                constraint.joint_name = name
+                constraint.position = float(value)
+                constraint.tolerance_above = 0.01
+                constraint.tolerance_below = 0.01
+                constraint.weight = 1.0
+                goal.joint_constraints.append(constraint)
+            mpr.goal_constraints = [goal]
+            response = None
+            code = None
+            for attempt in range(1, args.ompl_retries + 1):
+                response = call(
+                    plan_client, request, args.plan_time + 60.0,
+                    f"plan_kinematic_path (closed-hand {leg_label})",
+                )
+                code = response.motion_plan_response.error_code.val
+                if code == 1:
+                    break
+                if attempt < args.ompl_retries:
+                    print(
+                        f"  OMPL {leg_label} attempt {attempt}/"
+                        f"{args.ompl_retries} returned error_code={code}; "
+                        "retrying"
+                    )
+            if code != 1:
+                raise SystemExit(
+                    f"plan_kinematic_path ({leg_label}) failed: "
+                    f"error_code={code} after {args.ompl_retries} attempt(s)"
+                )
+            tr = response.motion_plan_response.trajectory
+            names = list(tr.joint_trajectory.joint_names)
+            if set(names) != set(ARM):
+                raise SystemExit(f"OMPL joint mismatch ({leg_label}): {names}")
+            points = canonical(trajectory_points(tr), names)
+            if len(points) < 2:
+                raise SystemExit(
+                    f"OMPL {leg_label} plan has no usable points"
+                )
+            start_dev = max(
+                abs(a - b) for a, b in zip(points[0][1], start_q)
+            )
+            end_dev = max(
+                abs(a - b) for a, b in zip(points[-1][1], goal_q)
+            )
+            print(
+                f"  OMPL {leg_label}: {len(points)} points, "
+                f"{points[-1][0]:.2f} s, start_dev {start_dev:.4f} rad, "
+                f"end_dev {end_dev:.4f} rad"
+            )
+            if start_dev > 0.05 or end_dev > 0.05:
+                raise SystemExit(
+                    f"OMPL {leg_label} start/end does not match the "
+                    "measured state/goal"
+                )
+            return points
+
+        if args.forward_approach:
+            print(
+                "planning closed-hand approach via forward sagittal stages "
+                "(+X lift, then palm over the table) ..."
+            )
+            legs = []
+            prev_state = state_current_closed
+            prev_q = current_arm
+            for q_s, _p_s, state_s, label in forward_stages:
+                legs.append(
+                    plan_approach_leg(prev_state, prev_q, q_s, label)
+                )
+                prev_state = state_s
+                prev_q = q_s
+            legs.append(
+                plan_approach_leg(
+                    prev_state, prev_q, q_pre, "4/4 palm over bottle"
+                )
+            )
+        elif args.approach_staging:
+            print(
+                "planning closed-hand approach via high right-side staging "
+                "pose ..."
+            )
+            legs = [
+                plan_approach_leg(
+                    state_current_closed, current_arm, q_stage, "staging"
+                ),
+                plan_approach_leg(
+                    state_stage_closed, q_stage, q_pre, "pre-grasp"
+                ),
+            ]
+        else:
+            print("planning closed-hand approach ...")
+            legs = [
+                plan_approach_leg(
+                    state_current_closed, current_arm, q_pre, "pre-grasp"
+                )
+            ]
+        # Keep an explicit segment boundary at each leg end so the live runner
+        # gets the staging pose as a checkpoint (it plans OMPL to checkpoints).
+        approach_points = []
+        approach_segments = []
+        time_offset = 0.0
+        for leg_index, leg in enumerate(legs):
+            leg_local = [
+                {"t": float(t), "q": [float(v) for v in q]} for t, q in leg
+            ]
+            leg_pieces = split_stage(
+                "approach_closed", leg_local,
+                max_excursion=args.max_segment_excursion,
+                max_duration=args.max_segment_duration,
+            )
+            for piece in leg_pieces:
+                renumbered = dict(piece)
+                renumbered["name"] = (
+                    f"approach_closed_{len(approach_segments) + 1}"
+                )
+                approach_segments.append(renumbered)
+            base_t = float(leg[0][0])
+            start_index = 0 if leg_index == 0 else 1
+            for t, q in leg[start_index:]:
+                approach_points.append({
+                    "t": time_offset + (float(t) - base_t),
+                    "q": [float(v) for v in q],
+                })
+            time_offset = approach_points[-1]["t"]
 
         # The high approach guard would reject the low grasp pose.  Switch the
         # planning scene to the normal descent guard only after the high
@@ -756,6 +1209,34 @@ def main(argv=None) -> int:
                     "descent table guard; refusing"
                 )
 
+        q_side_low = None
+        if side_low_target is not None:
+            q_side_low, side_pos, side_rot = ik.solve(
+                model, data, side_low_target, R, ARM, q_g,
+                side="right", max_iter=1000,
+            )
+            print(
+                "side-low waypoint IK: "
+                f"pos {side_pos * 1000:.2f} mm, rot "
+                f"{math.degrees(side_rot):.2f} deg; q="
+                f"{[round(float(v), 3) for v in q_side_low]}"
+            )
+            if side_pos > 5e-4 or side_rot > 2e-3:
+                raise SystemExit("side-low waypoint IK did not converge")
+            state_side_open = make_state(
+                full_names, full_positions, q_side_low, open_hand,
+                right_hand_names,
+            )
+            print("side-low waypoint collision check (hand open, descent guard):")
+            side_validity = state_validity(
+                state_side_open, "side-low waypoint (hand open)"
+            )
+            if not side_validity.valid:
+                raise SystemExit(
+                    "side-low waypoint is invalid with the hand open under "
+                    "the descent table guard; refusing"
+                )
+
         # ---- Cartesian descent with the hand open
         print("planning open-hand Cartesian descent ...")
         qx, qy, qz, qw = quat_xyzw_from_matrix(R)
@@ -764,7 +1245,21 @@ def main(argv=None) -> int:
             orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
         )
         waypoints = [pose_goal]
-        if retract_waypoint is not None:
+        if side_low_target is not None:
+            pose_side = Pose(
+                position=Point(
+                    x=float(side_low_target[0]),
+                    y=float(side_low_target[1]),
+                    z=float(side_low_target[2]),
+                ),
+                orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
+            )
+            waypoints = [pose_side, pose_goal]
+            print(
+                "open-hand descent: descend at the right side to the low "
+                "waypoint, then move laterally in to the grasp target"
+            )
+        elif retract_waypoint is not None:
             pose_retract = Pose(
                 position=Point(
                     x=float(retract_waypoint[0]),
@@ -849,11 +1344,14 @@ def main(argv=None) -> int:
             ("approach_closed", "joint_space", "closed", approach_points),
             ("descend_open", "cartesian", "open", descent_points),
         ):
-            pieces = split_stage(
-                name, pts,
-                max_excursion=args.max_segment_excursion,
-                max_duration=args.max_segment_duration,
-            )
+            if name == "approach_closed":
+                pieces = approach_segments
+            else:
+                pieces = split_stage(
+                    name, pts,
+                    max_excursion=args.max_segment_excursion,
+                    max_duration=args.max_segment_duration,
+                )
             stats = motion_stats(pts)
             stages.append({
                 "name": name,
@@ -883,11 +1381,48 @@ def main(argv=None) -> int:
             "domain": "isolated ROS_DOMAIN_ID (not 0)",
             "source_plan": str(args.source_plan),
             "target": {
-                "grasp_height_above_table": float(mb.GRASP_HEIGHT),
+                "grasp_height_above_table": float(args.grasp_height_above_table),
                 "target_dy": float(mb.TARGET_DY),
                 "target_retract_x_m": float(target_retract_x),
                 "pre_grasp_retract_x_m": float(pre_grasp_retract_x),
                 "descent_retract_x_m": float(descent_retract_x),
+                "approach_staging": bool(args.approach_staging),
+                "approach_staging_position_pelvis": (
+                    [float(v) for v in staging_target]
+                    if staging_target is not None else None
+                ),
+                "approach_staging_q": (
+                    [float(v) for v in q_stage]
+                    if q_stage is not None else None
+                ),
+                "side_approach": bool(args.side_approach),
+                "forward_approach": bool(args.forward_approach),
+                "forward_stage_positions_pelvis": [
+                    [float(v) for v in item[1]] for item in forward_stages
+                ],
+                "forward_stage_q": [
+                    [float(v) for v in item[0]] for item in forward_stages
+                ],
+                "forward_stage_labels": [
+                    str(item[3]) for item in forward_stages
+                ],
+                "side_approach_right_m": (
+                    float(args.side_right) if args.side_approach else None
+                ),
+                "side_approach_up_m": (
+                    float(args.side_up) if args.side_approach else None
+                ),
+                "side_approach_low_up_m": (
+                    float(args.side_low_up) if args.side_approach else None
+                ),
+                "side_approach_side_low_position_pelvis": (
+                    [float(v) for v in side_low_target]
+                    if side_low_target is not None else None
+                ),
+                "side_approach_side_low_q": (
+                    [float(v) for v in q_side_low]
+                    if q_side_low is not None else None
+                ),
                 "grasp_link_position_pelvis": [float(v) for v in target],
                 "grasp_link_orientation_xyzw": quat_xyzw_from_matrix(R),
                 "q_g": [float(v) for v in q_g],

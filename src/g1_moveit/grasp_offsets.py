@@ -29,6 +29,13 @@ MAX_TARGET_RETRACT_X_M = 0.080
 MAX_PRE_GRASP_RETRACT_X_M = 0.100
 #: Largest retract-then-forward descent offset (I-48).
 MAX_DESCENT_RETRACT_X_M = 0.080
+#: Approach staging offset from the pre-grasp target (I-51): move the closed
+#: hand up on the robot's right side first, then rotate/translate over the
+#: table at height.  The 2026-12-19 C40 approach swept low behind the visible
+#: table edge (palm z ~0.05 m) and the real arm touched the table there.
+APPROACH_STAGING_BACK_M = 0.16
+APPROACH_STAGING_RIGHT_M = 0.30
+APPROACH_STAGING_UP_M = 0.08
 
 
 def resolve_retractions(
@@ -148,3 +155,21 @@ def descent_retract_targets(
     pre = base + np.array([-retract, 0.0, height])
     waypoint = base + np.array([-retract, 0.0, 0.0])
     return grasp, pre, waypoint
+
+
+def approach_staging_target(pre_grasp_target: Sequence[float]) -> np.ndarray:
+    """Return the high, right-side staging pose for the closed-hand approach.
+
+    The hand rises on the robot's right side (pelvis -y) and slightly behind
+    the visible table edge (pelvis -x), then moves over the table at height to
+    the pre-grasp.  This is the user's 2026-12-19 instruction: "hand first
+    extends up on the right, then slowly rotates over the table".
+    """
+    pre = np.asarray(pre_grasp_target, float)
+    if pre.shape != (3,):
+        raise ValueError("pre-grasp target must have three coordinates")
+    return pre + np.array([
+        -APPROACH_STAGING_BACK_M,
+        -APPROACH_STAGING_RIGHT_M,
+        APPROACH_STAGING_UP_M,
+    ])

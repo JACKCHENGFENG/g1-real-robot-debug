@@ -97,6 +97,50 @@ def test_extract_returns_retract_then_forward_descent_offset():
         lp.extract_recipe(plan)
 
 
+def test_extract_returns_low_side_approach_recipe():
+    plan = _plan()
+    target = plan["target"]
+    target["side_approach"] = True
+    target["side_approach_right_m"] = 0.14
+    target["side_approach_up_m"] = 0.14
+    target["side_approach_low_up_m"] = 0.03
+    target["side_approach_side_low_position_pelvis"] = [
+        0.4, -0.05 - 0.14, 0.07 + 0.03,
+    ]
+    recipe = lp.extract_recipe(plan)
+    assert recipe["side_approach"] is True
+    assert recipe["side_approach_right_m"] == pytest.approx(0.14)
+    assert recipe["side_approach_low_up_m"] == pytest.approx(0.03)
+    assert recipe["side_approach_side_low_position_pelvis"] == pytest.approx(
+        [0.4, -0.19, 0.10]
+    )
+    # Old plans keep the side mode off.
+    assert lp.extract_recipe(_plan())["side_approach"] is False
+
+
+def test_extract_rejects_invalid_low_side_approach():
+    plan = _plan()
+    target = plan["target"]
+    target["side_approach"] = True
+    target["side_approach_right_m"] = 0.14
+    target["side_approach_up_m"] = 0.14
+    target["side_approach_low_up_m"] = 0.03
+    target["side_approach_side_low_position_pelvis"] = [0.4, -0.19, 0.10]
+    target["descent_retract_x_m"] = 0.04
+    with pytest.raises(lp.RecipeError, match="mutually exclusive"):
+        lp.extract_recipe(plan)
+
+    plan = _plan()
+    target = plan["target"]
+    target["side_approach"] = True
+    target["side_approach_right_m"] = 0.14
+    target["side_approach_up_m"] = 0.14
+    target["side_approach_low_up_m"] = 0.03
+    target["side_approach_side_low_position_pelvis"] = [0.4, -0.15, 0.10]
+    with pytest.raises(lp.RecipeError, match="does not match"):
+        lp.extract_recipe(plan)
+
+
 def test_extract_rejects_unexpected_stage():
     plan = _plan()
     plan["stages"].append({"name": "lift", "segments": []})

@@ -29,7 +29,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE as _SAFETY
 
@@ -113,6 +113,35 @@ def select_steps(steps: Sequence[dict], *, all_steps: bool,
             f"unknown step {through!r}; available: {', '.join(names)}"
         )
     return list(steps[:names.index(through) + 1])
+
+
+def hand_fault_tolerable_during_retrace(
+    plan: Mapping[str, Any],
+    step: Mapping[str, Any],
+    *,
+    success: bool,
+    message: str,
+) -> bool:
+    """Whether a failed hand close may be skipped while retracing to rest.
+
+    A retrace plan closes the right hand between the reverse descent and the
+    reverse approach (the approach was validated with a closed hand).  If a
+    finger motor has tripped its protection (I-57: ``thumb_2 mode=0
+    motorstate=512``), that close cannot complete.  Aborting the whole retrace
+    here would strand the arm in a non-rest pose, which is the more dangerous
+    failure.  Only a ``hand fault`` on a *close* step of a retrace plan is
+    tolerated; the arm segments still run under their normal validation and
+    the hand fault is reported again by ``tools/home_hands.py`` at the end of
+    ``return_right_arm.sh``.  Forward plans and ordinary object stalls still
+    fail.
+    """
+    if success:
+        return False
+    if step.get("kind") != "hand" or step.get("action") != "close":
+        return False
+    if not plan.get("retrace"):
+        return False
+    return "hand fault" in str(message).lower()
 
 
 def reverse_points(points: Sequence[dict]) -> List[dict]:
@@ -547,6 +576,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"hand {step['side']} {step['action']}: "
                       f"success={response.success} message={response.message!r}")
                 if not response.success:
+                    if hand_fault_tolerable_during_retrace(
+                        plan, step,
+                        success=bool(response.success),
+                        message=str(response.message),
+                    ):
+                        print(
+                            f"WARNING: {step['name']}: hand fault during retrace "
+                            f"({response.message}); continuing the arm retrace "
+                            "to rest.  The hand is NOT home: inspect the right "
+                            "hand before any next grasp."
+                        )
+                        continue
                     raise SystemExit(f"{step['name']}: grip command failed")
                 continue
 

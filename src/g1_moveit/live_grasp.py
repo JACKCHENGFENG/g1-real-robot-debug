@@ -93,6 +93,7 @@ from .arm_health import (
     from_lowstate,
     validate_thresholds,
 )
+from .hand_bridge import format_motor_faults, motor_faults
 from .arm_messages import (
     feedback_errors as _feedback_errors,
     to_trajectory as _to_trajectory,
@@ -137,6 +138,7 @@ ARM_SDK_TOPIC = "/arm_sdk"
 ARM_SDK_OWNER = "g1_trajectory"
 ACTION_NAME = "/g1_arm_controller/follow_joint_trajectory"
 GRIP_SERVICE = "/g1_hand/right/grip"
+RIGHT_HAND_STATE_TOPIC = "/dex3/right/state"
 WAIST_NAMES = ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")
 #: Hard cap for the per-run live table-angle gate override.  The default
 #: safety-profile limit stays 2.0 deg; this is a narrow, explicitly logged
@@ -561,6 +563,11 @@ class LiveGraspNode(Node):
         self._arm_health_sample = None
         self._arm_health_at: Optional[float] = None
         self._last_arm_warnings: Tuple[str, ...] = ()
+        self._right_hand_motor_modes: Tuple[int, ...] = ()
+        self._right_hand_motorstates: Tuple[int, ...] = ()
+        self._right_hand_faults: Tuple = ()
+        self._right_hand_motor_at: Optional[float] = None
+        self._last_right_hand_faults: Tuple = ()
         self._segment_limits = SegmentLimits(
             self.args.max_velocity,
             self.args.max_segment_duration,
@@ -572,6 +579,7 @@ class LiveGraspNode(Node):
             JointState, "/joint_states", self._on_state, 50
         )
         self._setup_arm_health_subscription()
+        self._setup_right_hand_motor_subscription()
         self.plan_client = self.create_client(GetMotionPlan, "/plan_kinematic_path")
         self.cart_client = self.create_client(GetCartesianPath,
                                               "/compute_cartesian_path")
@@ -603,6 +611,86 @@ class LiveGraspNode(Node):
         self._lowstate_subscription = self.create_subscription(
             LowState, "/lowstate", self._on_lowstate, qos
         )
+
+    def _setup_right_hand_motor_subscription(self) -> None:
+        """Subscribe to the raw Dex3 right-hand state for motor mode/faults.
+
+        ``/joint_states`` carries finger positions but not ``mode`` /
+        ``motorstate``; the raw ``/dex3/right/state`` topic does.  Without it a
+        protected thumb (``mode=0``) is invisible to the arm runner (I-57).
+        """
+        try:
+            from unitree_hg.msg import HandState
+        except Exception as exc:  # noqa: BLE001 - ROS env may be incomplete
+            raise LiveGraspError(
+                "cannot subscribe to right hand motor health "
+                f"(/dex3/right/state: ROS/unitree_hg import failed: {exc}); "
+                "refusing to run without hand motor fault monitoring"
+            ) from exc
+        self._hand_state_subscription = self.create_subscription(
+            HandState, RIGHT_HAND_STATE_TOPIC, self._on_right_hand_state, 10
+        )
+
+    def _on_right_hand_state(self, msg) -> None:
+        now = time.monotonic()
+        try:
+            modes = tuple(int(m.mode) for m in msg.motor_state)
+            motorstates = tuple(int(m.motorstate) for m in msg.motor_state)
+            faults = motor_faults(modes, motorstates)
+        except (AttributeError, TypeError, ValueError) as exc:
+            print(f"WARNING: could not parse right-hand motor state: {exc}")
+            return
+        self._right_hand_motor_modes = modes
+        self._right_hand_motorstates = motorstates
+        self._right_hand_faults = faults
+        self._right_hand_motor_at = now
+        if faults != getattr(self, "_last_right_hand_faults", ()):
+            if faults:
+                print(
+                    "WARNING: right hand motor fault: "
+                    f"{format_motor_faults(faults)}"
+                )
+            else:
+                print("right hand motor faults cleared")
+            self._last_right_hand_faults = faults
+
+    def _right_hand_motor_state_fresh(self, max_age: float = 1.0) -> bool:
+        at = getattr(self, "_right_hand_motor_at", None)
+        return at is not None and time.monotonic() - at <= max_age
+
+    def _wait_for_right_hand_motor_state(self, timeout: float = 5.0) -> None:
+        if not hasattr(self, "_right_hand_motor_at"):
+            return  # unit tests construct the node without the subscription
+        self._wait_until(
+            self._right_hand_motor_state_fresh,
+            timeout,
+            "fresh right-hand motor state (/dex3/right/state)",
+        )
+
+    def _right_hand_motor_fault_list(self) -> Tuple:
+        return tuple(getattr(self, "_right_hand_faults", ()) or ())
+
+    def check_right_hand_motor_health(self, label: str) -> None:
+        """Fail fast when any right-hand motor is disabled or faulted."""
+        if not hasattr(self, "_right_hand_motor_at"):
+            return  # unit tests construct the node without the subscription
+        self._wait_for_right_hand_motor_state()
+        faults = self._right_hand_motor_fault_list()
+        modes = getattr(self, "_right_hand_motor_modes", ())
+        motorstates = getattr(self, "_right_hand_motorstates", ())
+        print(
+            f"  right hand motors ({label}): "
+            f"modes={list(modes)} motorstates={list(motorstates)}"
+        )
+        if faults:
+            raise LiveGraspError(
+                f"right hand motor fault ({label}): "
+                f"{format_motor_faults(faults)}.  A hand motor with mode!=1 "
+                "or motorstate!=0 is disabled/protected and cannot close; "
+                "refusing to close the hand.  A latched protection (e.g. "
+                "thumb_2 mode=0 motorstate=512) needs a robot power cycle; "
+                "re-check mode/motorstate after reboot before any next grasp."
+            )
 
     def _on_lowstate(self, msg) -> None:
         now = time.monotonic()
@@ -1486,6 +1574,7 @@ class LiveGraspNode(Node):
 
     def check_hand_state(self, plan: Mapping) -> Mapping:
         self.wait_for_fresh_state(5.0)
+        self.check_right_hand_motor_health("startup")
         self.check_closed_hand()
         self.check_waist("startup")
         hint = live_scene_hint(plan["scene"])
@@ -1904,15 +1993,25 @@ class LiveGraspNode(Node):
             return self._grip(closing)
 
     def _grip(self, closing: bool) -> str:
-        self.require_arm_health(f"right hand {'close' if closing else 'open'}")
+        action = "close" if closing else "open"
+        label = f"right hand {action}"
+        self.require_arm_health(label)
+        if closing:
+            self.check_right_hand_motor_health(f"before {action}")
+        else:
+            # Opening is also the release path after a fault; allow it with a
+            # pre-existing faulted motor so the other fingers can free the
+            # object.  Still wait for a fresh motor state where available.
+            if hasattr(self, "_right_hand_motor_at"):
+                self._wait_for_right_hand_motor_state()
         request = SetBool.Request()
         request.data = bool(closing)
+        print(f"  right hand {action}: requesting {action} via {GRIP_SERVICE}")
         response = self._call(
             self.grip_client, request, self.args.hand_timeout,
-            f"right hand {'close' if closing else 'open'}",
+            label,
             deadline=self._planning_deadline(),
         )
-        action = "close" if closing else "open"
         print(f"  right hand {action}: success={response.success} "
               f"message={response.message!r}")
         if not response.success:
@@ -1921,6 +2020,10 @@ class LiveGraspNode(Node):
             )
         self._spin_for(0.2)
         self.wait_for_fresh_state(5.0)
+        if closing:
+            # Catch a motor protection trip that happened during the close but
+            # after the last hand-bridge tick, or a bridge that missed it.
+            self.check_right_hand_motor_health(f"after {action}")
         self._arm_health_guard.record_progress(time.monotonic())
         return str(response.message)
 
@@ -1935,6 +2038,7 @@ class LiveGraspNode(Node):
         self.require_arm_health("startup")
         print(f"  arm health (startup): {self._arm_health_summary()}")
         self.wait_for_fresh_state(5.0)
+        self.check_right_hand_motor_health("startup")
         self.check_closed_hand()
         self.check_waist("startup")
         hint = live_scene_hint(plan["scene"])
@@ -1959,6 +2063,7 @@ class LiveGraspNode(Node):
         self.require_arm_health("resume descent startup")
         print(f"  arm health (resume descent): {self._arm_health_summary()}")
         self.wait_for_fresh_state(5.0)
+        self.check_right_hand_motor_health("resume descent startup")
         self.check_open_hand()
         self.check_waist("resume descent")
         hint = live_scene_hint(plan["scene"])
@@ -2282,6 +2387,8 @@ class LiveGraspNode(Node):
         *,
         label: str,
         x_offset: float = 0.0,
+        y_offset: float = 0.0,
+        z_offset: float = 0.0,
         goal_q=None,
         segments_run: int = 0,
     ) -> int:
@@ -2289,8 +2396,9 @@ class LiveGraspNode(Node):
 
         ``goal_q`` is the final joint goal (``self.recipe["q_g"]``) for the
         normal descent; it is ``None`` for the retracted intermediate target
-        of a retract-then-forward descent, where completion means "the full
-        Cartesian path reached the target".
+        of a retract-then-forward descent or the low side waypoint of a
+        side approach, where completion means "the full Cartesian path
+        reached the target".
         """
         local_replans = 0
         correction_enabled = bool(
@@ -2346,6 +2454,12 @@ class LiveGraspNode(Node):
                     float(target_position[1]),
                     float(target_position[2]),
                 ]
+            if y_offset or z_offset:
+                target_position = [
+                    float(target_position[0]),
+                    float(target_position[1]) + float(y_offset),
+                    float(target_position[2]) + float(z_offset),
+                ]
             try:
                 payload = self._descent_diagnostic_payload()
                 payload["descent_target"] = {
@@ -2356,6 +2470,8 @@ class LiveGraspNode(Node):
                     "orientation": target_orientation,
                     "correction": correction,
                     "x_offset_m": float(x_offset),
+                    "y_offset_m": float(y_offset),
+                    "z_offset_m": float(z_offset),
                     "phase": label,
                 }
                 print(
@@ -2408,8 +2524,35 @@ class LiveGraspNode(Node):
         retract_x = float(
             self.recipe.get("descent_retract_x_m", 0.0) or 0.0
         )
+        side_approach = bool(self.recipe.get("side_approach", False))
+        side_right = float(
+            self.recipe.get("side_approach_right_m", 0.0) or 0.0
+        )
+        side_low_up = float(
+            self.recipe.get("side_approach_low_up_m", 0.0) or 0.0
+        )
         segments_run = 0
-        if retract_x > 0.0:
+        if side_approach:
+            # I-52: low side approach.  The closed hand ends at the right-side
+            # pre-grasp; after opening, lower at the right side to the side-low
+            # waypoint (about 5 cm above the table), then move laterally in to
+            # the grasp target and close there.
+            print(
+                "  low side approach descent: lower at the right side "
+                f"({side_right * 1000:.0f} mm right, "
+                f"{side_low_up * 1000:.0f} mm above the grasp target), "
+                "then move laterally in to the grasp target"
+            )
+            segments_run = self._descend_to(
+                plan,
+                hint,
+                label="descent_side",
+                y_offset=-side_right,
+                z_offset=side_low_up,
+                goal_q=None,
+                segments_run=segments_run,
+            )
+        elif retract_x > 0.0:
             # I-48: the 2026-12-19 real run showed that keeping the final close
             # point retracted lets the hand push the bottle and close behind
             # it.  Keep the open hand retracted while it descends past the cap,

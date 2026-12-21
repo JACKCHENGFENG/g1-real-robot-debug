@@ -51,6 +51,11 @@ def test_left_arm_gravity_torques_are_included():
     # fixture: a later plan may have been generated from a different left-arm
     # resting pose (the 21:19 plan's left arm was already slightly different).
     q[15:22] = [0.2919, 0.2057, -0.0219, 0.9825, 0.0657, 0.0521, -0.0076]
+    # The waist also drifts slightly between rest/boot sessions (the
+    # 2026-12-19 20:15 return moved it by ~2.8 deg and changed the shoulder
+    # roll gravity load from 1.73 to 2.05 N*m).  Pin the 20:06 boot waist too
+    # so this left-arm coverage regression does not fail on a valid new rest.
+    q[12:15] = [0.00146, 0.00179, -0.03503]
     torques = feed.torques(q)
     assert set(LEFT_ARM).issubset(torques)
     # At the boot left-arm pose the shoulder roll / elbow gravity loads are

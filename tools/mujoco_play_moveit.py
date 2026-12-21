@@ -47,8 +47,14 @@ def main(argv=None) -> int:
     plan = json.loads(args.plan.read_text())
     if list(plan["joint_names"]) != ARM:
         raise SystemExit(f"plan joint order {plan['joint_names']} != {ARM}")
-    if abs(float(plan["target"]["grasp_height_above_table"]) - mb.GRASP_HEIGHT) > 1e-6:
-        raise SystemExit("plan was made for a different GRASP_HEIGHT")
+    plan_grasp_height = float(
+        plan["target"].get("grasp_height_above_table", mb.GRASP_HEIGHT)
+    )
+    if not 0.10 - 1e-9 <= plan_grasp_height <= 0.13 + 1e-9:
+        raise SystemExit(
+            "plan was made for an unsupported grasp height "
+            f"{plan_grasp_height:.3f} m; allowed range is [0.10, 0.13]"
+        )
     pts = plan["points"]
     ts = np.array([p["t"] for p in pts], float)
     qs = np.array([p["q"] for p in pts], float)
@@ -56,7 +62,7 @@ def main(argv=None) -> int:
 
     model, data, scene, base, quat = mb.build_scene()
     pose = ik.load_pose()
-    target, R = mb.grasp_pose(scene, base)
+    target, R = mb.grasp_pose(scene, base, height=plan_grasp_height)
     mb.reset(model, data, pose, base, quat)
     current_arm = np.array([pose[n] for n in ARM])
     q_end = qs[-1]

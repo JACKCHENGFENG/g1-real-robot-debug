@@ -1,24 +1,31 @@
 {
- "prepared_at": "2026-12-19T20:10:24+09:00",
+ "prepared_at": "2026-12-21T19:49:12+09:00",
  "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
  "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
- "plan_sha256": "f88731a94a65c88d9f1d250c82f2ff791df6609452f67639bff14e97ae718ea2",
- "scene_sha256": "ac494729a81f3be8b30f37be7aa441e2e2ea82d1d4010d8dd1e4c30da74dad50",
- "plan_created_at": "2026-12-19T20:10:10+09:00",
- "scene_measured_at": "2026-12-19T20:09:20+09:00",
+ "plan_sha256": "35cc822e39551196ccdabfc9dbca71233c06797aa5d9e20a643499a95dea512b",
+ "scene_sha256": "3b6bdf8081d360167b16182716c4cd40bc561f2c8d881ec2e427024a11c11f1c",
+ "plan_created_at": "2026-12-21T19:48:55+09:00",
+ "scene_measured_at": "2026-12-21T19:48:03+09:00",
  "bottle_xy": [
-  0.4125953296479905,
-  -0.02241707465329652
+  0.40178467060226003,
+  -0.018119082050893076
  ],
  "table_guard_top_margin_m": 0.02,
  "approach_table_guard_top_margin_m": 0.2,
- "pre_grasp_height_m": 0.25,
+ "grasp_height_above_table_m": 0.115,
+ "pre_grasp_height_m": 0.2,
  "target_retract_x_m": 0.0,
- "pre_grasp_retract_x_m": 0.04,
- "descent_retract_x_m": 0.04,
- "plan_artifact_id": "8bf38bfc5389ccb5e4fb17da32541c59763496373ad427c25874c64b2773b1cd",
+ "pre_grasp_retract_x_m": 0.03,
+ "descent_retract_x_m": 0.03,
+ "approach_staging": false,
+ "side_approach": false,
+ "forward_approach": true,
+ "side_approach_right_m": null,
+ "side_approach_up_m": null,
+ "side_approach_low_up_m": null,
+ "plan_artifact_id": "9f8a87a8d74aab9f29a650844cc567283027853f3c809791b78e0b8891ebcd94",
  "plan_schema_version": 1,
- "scene_artifact_id": "b83a9c549f8a6a36a35928129627d967ccd7b8c88bfa013b6eff0ec5865c3841",
+ "scene_artifact_id": "b86116d8d4f58e8fe9ba309060688fce3ecb1e4be8521b18c76ae290eab4707e",
  "safety_profile": {
   "name": "real_default",
   "schema_version": 1,
@@ -27,12 +34,12 @@
  "provenance": {
   "code": {
    "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "7053cb4d507cc2bda31df8d0c1d233c92cb583fe",
+   "commit": "1ab47b355fca6c85bd0fb9f55e66395d83fa35c2",
    "dirty": true
   }
  },
  "schema_version": 1,
  "kind": "grasp_preview",
  "producer": "tools/grasp_session.py",
- "artifact_id": "3e6cd2af28960c48b271ac2cbe0e434246e30522d4833cbe4d9791ba231fd59b"
+ "artifact_id": "7e43d48bca80cd8af33c1e6e2a2723b06e76b9cdd6742e52d083490be41cd83a"
 }

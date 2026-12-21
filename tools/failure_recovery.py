@@ -868,10 +868,21 @@ def read_health(
 
 
 def run_return(
-    *, timeout_s: float = DEFAULT_RETURN_TIMEOUT_S, script: Path = RETURN_SCRIPT
+    *,
+    timeout_s: float = DEFAULT_RETURN_TIMEOUT_S,
+    script: Path = RETURN_SCRIPT,
+    release_hand: bool = False,
 ) -> CommandResult:
-    """Run ``scripts/return_right_arm.sh`` in the same engaged stack."""
-    return _run_command_group([str(script)], timeout_s=timeout_s)
+    """Run ``scripts/return_right_arm.sh`` in the same engaged stack.
+
+    ``release_hand=True`` passes ``--release-hand`` so the return script opens
+    the right hand before planning; required after a close because a closed
+    hand at the grasp pose overlaps the static bottle in the MoveIt scene.
+    """
+    argv = [str(script)]
+    if release_hand:
+        argv.append("--release-hand")
+    return _run_command_group(argv, timeout_s=timeout_s)
 
 
 def stop_stack(
@@ -986,6 +997,7 @@ def recover(
     stop_timeout_s: float = DEFAULT_STOP_TIMEOUT_S,
     status_timeout_s: float = DEFAULT_STATUS_TIMEOUT_S,
     rest_tolerance_rad: float = DEFAULT_REST_TOLERANCE_RAD,
+    release_hand: bool = False,
     read_stack_status_fn: Optional[Callable[[], StackStatus]] = None,
     read_health_fn: Optional[Callable[[], HealthReport]] = None,
     run_return_fn: Optional[Callable[[], CommandResult]] = None,
@@ -1015,6 +1027,7 @@ def recover(
     outcome = _base_outcome(
         dry_run=dry_run, rest_tolerance_rad=thresholds.rest_tolerance_rad
     )
+    outcome["release_hand"] = bool(release_hand)
 
     status_reader = read_stack_status_fn or (
         lambda: read_stack_status(timeout_s=status_timeout_s)
@@ -1026,7 +1039,9 @@ def recover(
         )
     )
     return_runner = run_return_fn or (
-        lambda: run_return(timeout_s=return_timeout_s)
+        lambda: run_return(
+            timeout_s=return_timeout_s, release_hand=bool(release_hand)
+        )
     )
     stop_runner = stop_stack_fn or (
         lambda: stop_stack(timeout_s=stop_timeout_s)
@@ -1401,6 +1416,15 @@ def build_parser() -> argparse.ArgumentParser:
              f"{DEFAULT_RETURN_RETRY_DELAY_S:g})",
     )
     parser.add_argument(
+        "--release-hand",
+        action="store_true",
+        help="open the right hand via /g1_hand/right/grip before planning the "
+             "retrace return (releases any held object at the grasp pose). "
+             "Required after a close because a closed hand at the grasp pose "
+             "overlaps the static bottle in MoveIt; used by execute "
+             "--return-after-close.",
+    )
+    parser.add_argument(
         "--stop-timeout",
         type=float,
         default=DEFAULT_STOP_TIMEOUT_S,
@@ -1540,6 +1564,7 @@ def main(argv=None) -> int:
             stop_timeout_s=stop_timeout,
             status_timeout_s=status_timeout,
             rest_tolerance_rad=thresholds.rest_tolerance_rad,
+            release_hand=bool(args.release_hand),
             log=emit,
         )
     except Exception as exc:  # noqa: BLE001 - operator safety net

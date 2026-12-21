@@ -98,3 +98,30 @@ def test_return_refuses_hand_actions():
     steps = se.build_steps(_plan())
     with pytest.raises(ValueError, match="arm-only"):
         se.with_return(steps[:3])
+
+
+def test_retrace_hand_fault_is_tolerated_but_forward_plan_is_not():
+    """I-57: a protected finger must not strand the arm in a non-rest pose."""
+    retrace_plan = {"retrace": {"enabled": True}}
+    close = {"kind": "hand", "action": "close", "side": "right"}
+    open_ = {"kind": "hand", "action": "open", "side": "right"}
+    fault = "hand fault: thumb_2 (index 2) mode=0 motorstate=512"
+    assert se.hand_fault_tolerable_during_retrace(
+        retrace_plan, close, success=False, message=fault
+    )
+    # A normal object stall is still a failure.
+    assert not se.hand_fault_tolerable_during_retrace(
+        retrace_plan, close, success=False,
+        message="grasped: fingers stalled 0.50 rad short",
+    )
+    # Only a close: an open failure is not silently skipped.
+    assert not se.hand_fault_tolerable_during_retrace(
+        retrace_plan, open_, success=False, message=fault
+    )
+    # A forward plan's close is a grasp attempt and must fail.
+    assert not se.hand_fault_tolerable_during_retrace(
+        {}, close, success=False, message=fault
+    )
+    assert not se.hand_fault_tolerable_during_retrace(
+        {"retrace": {"enabled": True}}, close, success=True, message=fault
+    )

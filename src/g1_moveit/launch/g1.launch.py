@@ -74,6 +74,8 @@ LAUNCH_ARGS = (
     ("arm_sdk_topic", "/arm_sdk", "unitree_hg/LowCmd topic for the arms"),
     ("trajectory_topic", "/g1_arm_trajectory", "trajectory_msgs/JointTrajectory input"),
     ("hand", "true", "start the Dex3 hand bridge"),
+    ("hand_close_velocity", "0.5",
+     "Dex3 finger closing speed, rad/s (opening stays at 1.0)"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
     ("max_velocity", str(_SAFETY.command_velocity_rad_s),
@@ -182,7 +184,10 @@ def _launch_setup(context: LaunchContext) -> list:
     )
 
     hand_bridge = ExecuteProcess(
-        cmd=_node("hand_bridge"),
+        cmd=_node("hand_bridge") + [
+            "--ros-args", "-p",
+            f"close_velocity:={arg['hand_close_velocity']}",
+        ],
         output="screen",
         emulate_tty=True,
         env=child_env,

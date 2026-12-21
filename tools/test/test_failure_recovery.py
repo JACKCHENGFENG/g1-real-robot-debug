@@ -1077,6 +1077,48 @@ def test_run_return_and_stop_wrappers_use_explicit_timeouts(monkeypatch):
     assert cwd == WS
 
 
+def test_run_return_release_hand_appends_flag_and_parser_accepts_it(monkeypatch):
+    calls = []
+
+    def fake_group(argv, *, timeout_s, cwd=WS):
+        calls.append(tuple(argv))
+        return _cmd(tuple(argv), returncode=0)
+
+    monkeypatch.setattr(fr, "_run_command_group", fake_group)
+    assert fr.run_return().argv == (str(fr.RETURN_SCRIPT),)
+    assert fr.run_return(release_hand=True).argv == (
+        str(fr.RETURN_SCRIPT),
+        "--release-hand",
+    )
+    assert calls == [
+        (str(fr.RETURN_SCRIPT),),
+        (str(fr.RETURN_SCRIPT), "--release-hand"),
+    ]
+    assert fr.build_parser().parse_args([]).release_hand is False
+    assert fr.build_parser().parse_args(["--release-hand"]).release_hand is True
+
+
+def test_recover_release_hand_reaches_the_default_return_runner(monkeypatch):
+    calls = []
+
+    def fake_run_return(*, timeout_s, script=fr.RETURN_SCRIPT, release_hand=False):
+        calls.append(release_hand)
+        return _cmd(("return_right_arm.sh",), returncode=0)
+
+    monkeypatch.setattr(fr, "run_return", fake_run_return)
+    health = iter([_healthy_non_rest(), _healthy_rest()])
+    outcome = fr.recover(
+        read_stack_status_fn=lambda: fr.StackStatus(running=True, raw="running"),
+        read_health_fn=lambda: next(health),
+        stop_stack_fn=lambda: _cmd(("stop",), returncode=0),
+        release_hand=True,
+        return_retry_delay_s=0.0,
+    )
+    assert calls == [True]
+    assert outcome["release_hand"] is True
+    assert outcome["status"] == "arm_at_rest"
+
+
 def test_group_command_kills_the_whole_group_on_timeout(monkeypatch):
     signals = []
 

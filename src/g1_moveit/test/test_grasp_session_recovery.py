@@ -179,6 +179,76 @@ def test_run_failure_recovery_reports_timeout_and_bad_output(monkeypatch):
     assert gs._run_failure_recovery(args)["outcome"] == "error"
 
 
+def test_run_failure_recovery_release_hand_flag(monkeypatch):
+    """I-56: the post-close return must ask failure_recovery to open the hand."""
+    monkeypatch.setattr(gs.time, "sleep", lambda _seconds: None)
+    captured = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append(list(cmd))
+        return SimpleNamespace(
+            stdout='{"outcome": "arm_at_rest"}\n', stderr="", returncode=0
+        )
+
+    monkeypatch.setattr(gs.subprocess, "run", fake_run)
+    args = SimpleNamespace(recovery_timeout=180.0)
+    gs._run_failure_recovery(args, release_hand=True)
+    assert "--release-hand" in captured[-1]
+    gs._run_failure_recovery(args)
+    assert "--release-hand" not in captured[-1]
+
+
+def test_live_hand_was_commanded_only_after_a_hand_phase_marker():
+    """I-57: release-hand is for failures at/below the hand-open pre-grasp."""
+    assert gs._live_hand_was_commanded(
+        "  right hand open: requesting open via /g1_hand/right/grip\n"
+    )
+    assert gs._live_hand_was_commanded(
+        "  right hand close: success=False message='hand fault: thumb_2'\n"
+    )
+    assert not gs._live_hand_was_commanded(
+        "  approach checkpoint 1/2: start_dev 10 mrad\n"
+    )
+    assert not gs._live_hand_was_commanded("")
+
+
+def test_run_timeout_keeps_partial_output_for_the_release_hand_decision():
+    """A timed-out live grasp must still show whether the hand was commanded."""
+    command = [
+        sys.executable, "-u", "-c",
+        "import time; "
+        "print('  right hand open: requesting open', flush=True); "
+        "time.sleep(5)",
+    ]
+    with pytest.raises(gs.SessionError) as info:
+        gs._run(command, timeout=1.0)
+    assert gs._live_hand_was_commanded(info.value.stdout)
+
+
+def test_prepare_hand_check_refuses_a_faulted_motor(tmp_path, monkeypatch):
+    """I-57: a protected finger must block prepare before any planning."""
+    from g1_moveit.hand_bridge import CLOSED
+
+    monkeypatch.setattr(gs, "FIXTURES", tmp_path)
+    hands = {
+        "right": list(CLOSED["right"]),
+        "motor_faults": {
+            "right": ["thumb_2 (index 2) mode=0 motorstate=512"]
+        },
+    }
+    (tmp_path / "current_hands.json").write_text(
+        json.dumps(hands), encoding="utf-8"
+    )
+    with pytest.raises(gs.SessionError, match="motor faults.*thumb_2"):
+        gs._check_closed_hand()
+
+    hands["motor_faults"]["right"] = []
+    (tmp_path / "current_hands.json").write_text(
+        json.dumps(hands), encoding="utf-8"
+    )
+    gs._check_closed_hand()  # healthy fixture passes
+
+
 def test_arm_health_prestart_is_required_before_stack_takeover(monkeypatch):
     healthy = SimpleNamespace(
         stdout=json.dumps({

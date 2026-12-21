@@ -119,7 +119,12 @@ PLAN_FALLBACK_CANDIDATES = (
 
 
 class SessionError(RuntimeError):
-    pass
+    """A session step failed; ``stdout``/``stderr`` hold captured output."""
+
+    def __init__(self, message, *, stdout: str = "", stderr: str = ""):
+        super().__init__(message)
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _now():
@@ -139,7 +144,24 @@ def _run(cmd, *, timeout: float, env=None, check: bool = True):
             capture_output=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise SessionError(f"timeout after {timeout:.0f}s: {shown}") from exc
+        def _text(value):
+            if value is None:
+                return ""
+            if isinstance(value, bytes):
+                return value.decode("utf-8", errors="replace")
+            return str(value)
+
+        stdout = _text(exc.stdout)
+        stderr = _text(exc.stderr)
+        if stdout.strip():
+            print(stdout.rstrip())
+        if stderr.strip():
+            print(stderr.rstrip(), file=sys.stderr)
+        raise SessionError(
+            f"timeout after {timeout:.0f}s: {shown}",
+            stdout=stdout,
+            stderr=stderr,
+        ) from exc
     if proc.stdout.strip():
         print(proc.stdout.rstrip())
     if proc.stderr.strip():
@@ -304,6 +326,16 @@ def _load_pose():
 
 def _check_closed_hand() -> None:
     hands = json.loads((FIXTURES / "current_hands.json").read_text(encoding="utf-8"))
+    faults = (hands.get("motor_faults") or {}).get("right") or []
+    if faults:
+        raise SessionError(
+            "the right hand reports motor faults: "
+            + "; ".join(str(fault) for fault in faults)
+            + ".  A motor with mode!=1 or motorstate!=0 is disabled/protected "
+            "(e.g. thumb_2 mode=0 motorstate=512 after a protection trip); "
+            "do not close this hand.  Power-cycle the robot to clear a latched "
+            "protection, then re-check mode/motorstate before preparing again."
+        )
     error = lp.max_abs_difference(hands["right"], CLOSED["right"])
     print(f"right hand vs measured closed rest: {error:.3f} rad max")
     if error > DEFAULT_SAFETY_PROFILE.live_hand_rest_tolerance_rad:
@@ -524,6 +556,14 @@ def _planner_command(
     target_retract_x: float = 0.0,
     pre_grasp_retract_x: float | None = None,
     descent_retract_x: float = 0.0,
+    approach_staging: bool = False,
+    side_approach: bool = False,
+    side_right: float = 0.14,
+    side_up: float = 0.14,
+    side_low_up: float = 0.03,
+    forward_approach: bool = False,
+    approach_back_x: float = 0.0,
+    grasp_height_above_table: float | None = None,
 ) -> list[str]:
     """Build the offline planner argv, including the retraction mode flags."""
     cmd = [
@@ -533,13 +573,30 @@ def _planner_command(
         "--attempts", str(attempts),
         "--plan-time", str(plan_time),
     ]
-    if descent_retract_x > 0.0:
+    if side_approach:
+        cmd += [
+            "--side-approach",
+            "--side-right", f"{side_right:.4f}",
+            "--side-up", f"{side_up:.4f}",
+            "--side-low-up", f"{side_low_up:.4f}",
+        ]
+    elif descent_retract_x > 0.0:
         cmd += ["--descent-retract-x", f"{descent_retract_x:.4f}"]
     else:
         pre = target_retract_x if pre_grasp_retract_x is None else pre_grasp_retract_x
         cmd += [
             "--target-retract-x", f"{target_retract_x:.4f}",
             "--pre-grasp-retract-x", f"{pre:.4f}",
+        ]
+    if approach_staging:
+        cmd.append("--approach-staging")
+    if forward_approach:
+        cmd.append("--forward-approach")
+    if approach_back_x > 0.0:
+        cmd += ["--approach-back-x", f"{approach_back_x:.4f}"]
+    if grasp_height_above_table is not None:
+        cmd += [
+            "--grasp-height-above-table", f"{float(grasp_height_above_table):.4f}"
         ]
     return cmd
 
@@ -549,6 +606,14 @@ def _generate_plan(
     target_retract_x: float = 0.0,
     pre_grasp_retract_x: float | None = None,
     descent_retract_x: float = 0.0,
+    approach_staging: bool = False,
+    side_approach: bool = False,
+    side_right: float = 0.14,
+    side_up: float = 0.14,
+    side_low_up: float = 0.03,
+    forward_approach: bool = False,
+    approach_back_x: float = 0.0,
+    grasp_height_above_table: float | None = None,
 ):
     env = _offline_env()
     log_path = Path("/tmp/g1_grasp_offline_plan.log")
@@ -567,7 +632,17 @@ def _generate_plan(
                     + log_path.read_text(errors="replace")[-4000:]
                 )
             _wait_offline_services(env)
-            candidates = _prepare_candidates(preferred_height)
+            if side_approach:
+                # I-52: the side pre-grasp must open the hand under the hard
+                # 150 mm approach guard floor, so the only sensible candidate
+                # is the lowest allowed approach guard.
+                height = (
+                    0.25 if preferred_height is None
+                    else float(preferred_height)
+                )
+                candidates = [(height, 200, 120.0, 0.15)]
+            else:
+                candidates = _prepare_candidates(preferred_height)
             for height, attempts, plan_time, approach_margin in candidates:
                 print(f"trying pre-grasp height {height * 100:.0f} cm "
                       f"(attempts={attempts}, plan_time={plan_time:.0f}s, "
@@ -582,6 +657,14 @@ def _generate_plan(
                         target_retract_x=target_retract_x,
                         pre_grasp_retract_x=pre_grasp_retract_x,
                         descent_retract_x=descent_retract_x,
+                        approach_staging=approach_staging,
+                        side_approach=side_approach,
+                        side_right=side_right,
+                        side_up=side_up,
+                        side_low_up=side_low_up,
+                        forward_approach=forward_approach,
+                        approach_back_x=approach_back_x,
+                        grasp_height_above_table=grasp_height_above_table,
                     ),
                     timeout=300.0, env=env, check=False,
                 )
@@ -631,14 +714,52 @@ def _print_plan(plan: dict, scene: dict) -> None:
           f"{plan.get('table_guard', {}).get('top_margin_m', 0.0) * 1000:.0f} mm guard")
     print(f"target grasp link position: "
           f"{[round(float(v), 4) for v in target['grasp_link_position_pelvis']]}")
-    print(f"pre-grasp height above grasp: "
-          f"{target.get('pre_grasp_height_above_grasp_m', 0.0) * 100:.0f} cm")
+    grasp_height = float(target.get("grasp_height_above_table", 0.10) or 0.10)
+    print(
+        f"grasp height above table: {grasp_height * 100:.1f} cm"
+        + (
+            " (sag-compensated; default 10.0 cm)"
+            if abs(grasp_height - 0.10) > 1e-9
+            else ""
+        )
+    )
+    side_approach = bool(target.get("side_approach", False))
+    if side_approach:
+        print(
+            "low side approach (I-52): closed-hand pre-grasp right "
+            f"{float(target.get('side_approach_right_m', 0.0)) * 1000:.0f} mm "
+            "/ up "
+            f"{float(target.get('side_approach_up_m', 0.0)) * 1000:.0f} mm "
+            "above the grasp target; open hand lowers at the right side to "
+            f"up {float(target.get('side_approach_low_up_m', 0.0)) * 1000:.0f} "
+            "mm above the grasp target, then moves laterally in"
+        )
+        print(
+            "side-low waypoint position: "
+            f"{[round(float(v), 4) for v in (target.get('side_approach_side_low_position_pelvis') or [])]}"
+        )
+    elif target.get("forward_approach"):
+        print(
+            "forward/sagittal approach (I-53): pre-grasp IK branch chosen "
+            "near the rest pose so the hand rises forward (+X), not upper-right"
+        )
+    else:
+        print(f"pre-grasp height above grasp: "
+              f"{target.get('pre_grasp_height_above_grasp_m', 0.0) * 100:.0f} cm")
     target_retract = float(target.get("target_retract_x_m", 0.0) or 0.0)
     pre_retract = float(
         target.get("pre_grasp_retract_x_m", target_retract) or 0.0
     )
     descent_retract = float(target.get("descent_retract_x_m", 0.0) or 0.0)
-    if descent_retract > 0.0:
+    if target.get("approach_staging"):
+        print(
+            "approach staging (high/right, then over table): "
+            f"target {target.get('approach_staging_position_pelvis')}, "
+            f"q {[round(float(v), 3) for v in target.get('approach_staging_q') or []]}"
+        )
+    if side_approach:
+        pass
+    elif descent_retract > 0.0:
         print(
             "retract-then-forward descent: descend vertically at x-"
             f"{descent_retract * 1000:.0f} mm, then move forward "
@@ -686,6 +807,9 @@ def _write_preview(plan: dict, scene: dict) -> None:
         "approach_table_guard_top_margin_m": plan.get(
             "approach_table_guard", {}
         ).get("top_margin_m"),
+        "grasp_height_above_table_m": plan.get("target", {}).get(
+            "grasp_height_above_table"
+        ),
         "pre_grasp_height_m": plan.get("target", {}).get(
             "pre_grasp_height_above_grasp_m"
         ),
@@ -697,6 +821,24 @@ def _write_preview(plan: dict, scene: dict) -> None:
         ),
         "descent_retract_x_m": plan.get("target", {}).get(
             "descent_retract_x_m", 0.0
+        ),
+        "approach_staging": plan.get("target", {}).get(
+            "approach_staging", False
+        ),
+        "side_approach": plan.get("target", {}).get(
+            "side_approach", False
+        ),
+        "forward_approach": plan.get("target", {}).get(
+            "forward_approach", False
+        ),
+        "side_approach_right_m": plan.get("target", {}).get(
+            "side_approach_right_m"
+        ),
+        "side_approach_up_m": plan.get("target", {}).get(
+            "side_approach_up_m"
+        ),
+        "side_approach_low_up_m": plan.get("target", {}).get(
+            "side_approach_low_up_m"
         ),
         "plan_artifact_id": plan.get("artifact_id"),
         "plan_schema_version": plan.get("schema_version"),
@@ -748,6 +890,14 @@ def prepare(args) -> int:
                 "--pre-grasp-height must be between 0.10 and 0.30 m, got "
                 f"{preferred_height:g}"
             )
+    grasp_height = getattr(args, "grasp_height_above_table", None)
+    if grasp_height is not None:
+        grasp_height = float(grasp_height)
+        if not 0.10 <= grasp_height <= 0.13:
+            raise SessionError(
+                "--grasp-height-above-table must be between 0.10 and 0.13 m, "
+                f"got {grasp_height:g}"
+            )
     try:
         target_retract_x, pre_grasp_retract_x = resolve_retractions(
             float(getattr(args, "target_retract_x", 0.0) or 0.0),
@@ -765,6 +915,14 @@ def prepare(args) -> int:
         target_retract_x,
         pre_grasp_retract_x,
         descent_retract_x,
+        bool(getattr(args, "approach_staging", False)),
+        bool(getattr(args, "side_approach", False)),
+        float(getattr(args, "side_right", 0.14)),
+        float(getattr(args, "side_up", 0.14)),
+        float(getattr(args, "side_low_up", 0.03)),
+        bool(getattr(args, "forward_approach", False)),
+        float(getattr(args, "approach_back_x", 0.0)),
+        grasp_height,
     )
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
     try:
@@ -776,7 +934,12 @@ def prepare(args) -> int:
     if args.sim_verify:
         _sim_verify()
     _print_plan(plan, scene)
-    print(f"selected pre-grasp height: {selected_height * 100:.0f} cm")
+    if getattr(args, "side_approach", False):
+        print("selected mode: low side approach (I-52)")
+    elif getattr(args, "forward_approach", False):
+        print("selected mode: forward/sagittal approach (I-53)")
+    else:
+        print(f"selected pre-grasp height: {selected_height * 100:.0f} cm")
     _write_preview(plan, scene)
     print()
     print("PREPARE_READY")
@@ -936,14 +1099,23 @@ def _check_arm_health_before_start(rest_tolerance: float | None = None) -> dict:
     return document
 
 
-def _run_failure_recovery(args) -> dict:
+def _run_failure_recovery(args, *, release_hand: bool = False) -> dict:
     """Try to return the arm safely after a failed live run.
 
     ``tools/failure_recovery.py`` is deliberately conservative: it only uses
     the already-engaged stack, never commands an unhealthy arm, and leaves the
     stack holding if the return plan fails.
+
+    ``release_hand=True`` (I-56, post-close return) makes failure_recovery pass
+    ``--release-hand`` to ``return_right_arm.sh``, which opens the right hand
+    with the hand bridge before planning the retrace.  A closed hand at the
+    grasp pose overlaps the static bottle in the MoveIt scene, so retrace could
+    not be planned at all without releasing first.  The held object is released
+    at the grasp pose, not carried.
     """
     cmd = [sys.executable, str(FAILURE_RECOVERY), "--json"]
+    if release_hand:
+        cmd.append("--release-hand")
     if getattr(args, "return_attempts", None) is not None:
         cmd += ["--return-attempts", str(int(args.return_attempts))]
     if getattr(args, "return_retry_delay", None) is not None:
@@ -997,6 +1169,21 @@ def _run_failure_recovery(args) -> dict:
     if message and str(message) not in (proc.stderr or ""):
         print(str(message))
     return document
+
+
+def _live_hand_was_commanded(output: str) -> bool:
+    """True when ``run_live_grasp`` reached an open/close hand request.
+
+    ``--release-hand`` is needed before retracing when the hand may be closed
+    at the grasp pose (it would overlap the static bottle and block planning),
+    and it is safe there because the arm is already at/below the high
+    pre-grasp where opening is part of the normal sequence.  Failures before
+    the first hand request (approach, self-check) keep the hand closed at a
+    high pose, so ``return_right_arm.sh`` is called without ``--release-hand``
+    (opening near rest can contact the hip; see retrace.py I-22).
+    """
+    text = output or ""
+    return "right hand open:" in text or "right hand close:" in text
 
 
 def _policy_flag_warnings(args, field: str, policy_value, label: str) -> None:
@@ -1373,6 +1560,7 @@ def execute(args) -> int:
     motion_session = MotionSession()
     success = False
     rc = 1
+    failure_release_hand = False
     post_close_return_outcome = None
     post_close_cleanup = None
     try:
@@ -1474,11 +1662,23 @@ def execute(args) -> int:
         live_command += _live_extra_flags(args)
         if live_session_report is not None:
             live_command += ["--session-report", str(live_session_report)]
-        live = _run(
-            live_command,
-            timeout=args.live_timeout,
-        )
+        # Unbuffered output so a timeout still leaves the phase markers needed
+        # to decide whether the hand was already at/below the pre-grasp.
+        live_env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        try:
+            live = _run(
+                live_command,
+                timeout=args.live_timeout,
+                env=live_env,
+                check=False,
+            )
+        except SessionError as exc:
+            failure_release_hand = _live_hand_was_commanded(
+                getattr(exc, "stdout", "")
+            )
+            raise
         if live.returncode != 0 or "grasp sequence complete" not in live.stdout:
+            failure_release_hand = _live_hand_was_commanded(live.stdout)
             raise SessionError("live grasp did not complete")
 
         record_live_session()
@@ -1492,11 +1692,11 @@ def execute(args) -> int:
             time.sleep(args.post_run_hold_s)
         if getattr(args, "return_after_close", False):
             print(
-                "post-close return: returning right arm to handover rest in "
-                "the same engaged stack; any held object will be carried "
-                "along the reverse path"
+                "post-close return: opening the right hand to release any "
+                "held object at the grasp pose, then returning the right arm "
+                "to handover rest in the same engaged stack"
             )
-            recovery = _run_failure_recovery(args)
+            recovery = _run_failure_recovery(args, release_hand=True)
             post_close_return_outcome = str(
                 recovery.get("outcome") or "unknown"
             )
@@ -1528,7 +1728,9 @@ def execute(args) -> int:
                 and motion_session.stack_running
                 and not args.no_auto_return
             ):
-                recovery = _run_failure_recovery(args)
+                recovery = _run_failure_recovery(
+                    args, release_hand=failure_release_hand
+                )
                 outcome = str(recovery.get("outcome") or "unknown")
                 record("failure_recovery", outcome=outcome, detail=recovery)
                 print(f"failure recovery outcome: {outcome}")
@@ -1685,6 +1887,69 @@ def build_parser() -> argparse.ArgumentParser:
              "grasp_x - this many metres, then move forward to the normal "
              "grasp target and close there; default 0; max 0.08",
     )
+    prep.add_argument(
+        "--approach-staging",
+        action="store_true",
+        help="I-51: approach via a high right-side staging pose first, then "
+             "move over the table at height to the pre-grasp (default off)",
+    )
+    prep.add_argument(
+        "--side-approach",
+        action="store_true",
+        help="I-52: low side approach: closed hand ends at a right-side "
+             "pre-grasp, opens there, lowers at the right side to about 5 cm "
+             "above the table, then moves laterally in to the bottle body. "
+             "Uses the 150 mm approach guard floor (default off)",
+    )
+    prep.add_argument(
+        "--side-right",
+        type=float,
+        default=0.14,
+        help="I-52: right offset (pelvis -y) of the side pre-grasp and "
+             "side-low waypoint (default 0.14 m)",
+    )
+    prep.add_argument(
+        "--side-up",
+        type=float,
+        default=0.14,
+        help="I-52: closed-hand side pre-grasp height above the grasp target; "
+             "must let the open hand clear the 150 mm approach guard "
+             "(default 0.14 m)",
+    )
+    prep.add_argument(
+        "--side-low-up",
+        type=float,
+        default=0.03,
+        help="I-52: open-hand side-low waypoint height above the grasp target "
+             "(default 0.03 m, about 5 cm table clearance)",
+    )
+    prep.add_argument(
+        "--forward-approach",
+        action="store_true",
+        help="I-53: forward/sagittal approach: select the pre-grasp IK branch "
+             "closest to the rest pose so the closed hand rises forward (+X) "
+             "to the pre-grasp instead of abducting to the upper right "
+             "(default off)",
+    )
+    prep.add_argument(
+        "--approach-back-x",
+        type=float,
+        default=0.0,
+        help="extend the raised approach table guard this many metres behind "
+             "the measured table edge so the closed hand cannot dip low "
+             "behind the visible edge (default 0; approach only)",
+    )
+    prep.add_argument(
+        "--grasp-height-above-table",
+        type=float,
+        default=None,
+        help="I-55: grasp-link height above the table plane in metres "
+             "(default: planner default 0.10).  Raise to about 0.115 to "
+             "compensate the ~13 mm real-arm sag at the low forward target "
+             "while keeping the open hand above the 10 mm table clearance "
+             "guard; the closed hand then lands near the nominal 10 cm grasp "
+             "height.  Allowed range [0.10, 0.13].",
+    )
 
     exe = sub.add_parser("execute")
     common(exe)
@@ -1716,10 +1981,13 @@ def build_parser() -> argparse.ArgumentParser:
     exe.add_argument(
         "--return-after-close",
         action="store_true",
-        help="after a successful close, return the right arm to handover rest "
-             "in the same engaged stack before stopping it (opt-in; any held "
-             "object is carried along the reverse path).  Default is the "
-             "historical stop-at-grasp-pose cleanup.",
+        help="after a successful close, open the right hand to release any "
+             "held object at the grasp pose, then return the right arm to "
+             "handover rest in the same engaged stack before stopping it "
+             "(opt-in; the object is released, not carried).  Opening first "
+             "is required because a closed hand at the grasp pose overlaps "
+             "the static bottle and MoveIt rejects the retrace start state "
+             "(I-56).  Default is the historical stop-at-grasp-pose cleanup.",
     )
     exe.add_argument("--post-run-hold-s", type=float, default=2.0)
     exe.add_argument("--live-timeout", type=float, default=600.0)

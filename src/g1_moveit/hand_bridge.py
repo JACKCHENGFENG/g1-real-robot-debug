@@ -29,6 +29,23 @@ Why a bridge instead of letting the caller publish directly:
   closing, if ``q`` stops following the command the fingers are on an object.
   That is more reliable here than ``press_sensor_state``, which is present but
   uncalibrated on this unit.
+* **Motor fault detection.** ``HandState.motor_state[i]`` also reports the
+  motor ``mode`` and ``motorstate``.  A healthy Dex3 motor has ``mode == 1``
+  and ``motorstate == 0``.  In the 2026-12-21 run the right thumb motor tripped
+  its protection while closing (``mode=0, motorstate=512``): the thumb could
+  not move, but the position-only stall test still reported ``grasped`` and
+  the arm stack treated the close as a success.  A fault that appears during a
+  motion now aborts it with a ``hand fault:`` message, and a close that ends
+  with any motor not in ``mode=1 / motorstate=0`` reports ``hand fault:`` with
+  ``success=False`` even if the healthy fingers reached the target.  That
+  keeps a fault from being counted as a grasp while still letting a retrace
+  close the healthy fingers before the reverse approach.  A close *before*
+  a grasp is additionally refused by ``run_live_grasp`` when a fault is
+  already present.
+* **Gentle closing.** ``close_velocity`` (default 0.5 rad/s) is separate from
+  ``max_velocity`` (1.0 rad/s, used for opening).  Lowering the closing speed
+  reduces the impact when the fingers meet the bottle; the thumb protection
+  above occurred while closing at 1.0 rad/s.
 * **Bounded motion.** Every service call has a timeout, and nothing is ever
   published while idle -- a dead node leaves the hand where it was, which is the
   safe failure for a hand that is holding an object.
@@ -188,12 +205,77 @@ class Motion:
     closing: bool
     deadline: float
     commanded: Tuple[float, ...]
+    max_velocity: float = 1.0
+    faults_at_start: Tuple["MotorFault", ...] = ()
     still_since: Optional[float] = None
     stall_since: Optional[float] = None
     done: threading.Event = field(default_factory=threading.Event)
     grasped: bool = False
     message: str = ""
     ever_stalled: bool = False
+
+
+@dataclass(frozen=True)
+class MotorFault:
+    """A hand motor that is not in the healthy ``mode=1, motorstate=0`` state."""
+
+    index: int
+    name: str
+    mode: int
+    motorstate: int
+
+    def describe(self) -> str:
+        return (
+            f"{self.name} (index {self.index}) mode={self.mode} "
+            f"motorstate={self.motorstate}"
+        )
+
+
+def motor_faults(
+    modes: Sequence[int], motorstates: Sequence[int]
+) -> Tuple[MotorFault, ...]:
+    """Return the hand motors that are not enabled and fault-free.
+
+    ``HandState.motor_state`` is in :data:`FINGERS` order; a healthy motor has
+    ``mode == 1`` and ``motorstate == 0`` (same convention as ``arm_health``).
+    """
+    modes = tuple(int(value) for value in modes)
+    motorstates = tuple(int(value) for value in motorstates)
+    if len(modes) != len(FINGERS) or len(motorstates) != len(FINGERS):
+        raise ValueError(
+            f"expected {len(FINGERS)} hand motors, got {len(modes)} modes and "
+            f"{len(motorstates)} motorstates"
+        )
+    faults = []
+    for index, name in enumerate(FINGERS):
+        mode = modes[index]
+        motorstate = motorstates[index]
+        if mode != 1 or motorstate != 0:
+            faults.append(
+                MotorFault(
+                    index=index, name=name, mode=mode, motorstate=motorstate
+                )
+            )
+    return tuple(faults)
+
+
+def format_motor_faults(faults: Sequence[MotorFault]) -> str:
+    """Human-readable one-line summary; ``none`` when the hand is healthy."""
+    if not faults:
+        return "none"
+    return "; ".join(fault.describe() for fault in faults)
+
+
+def grip_succeeded(message: str) -> bool:
+    """Whether a grip service message counts as a completed motion.
+
+    ``hand fault:`` and ``timeout`` are failures.  ``grasped``, ``closed
+    without contact`` and ``open (...)`` are completed motions; an open with a
+    pre-existing fault still starts with ``open`` so ``--release-hand`` can
+    free the healthy fingers, while the fault remains visible in the message.
+    """
+    text = str(message or "")
+    return bool(text) and not text.startswith(("timeout", "hand fault"))
 
 
 # --------------------------------------------------------------------------
@@ -223,6 +305,7 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.declare_parameter("kp", 1.5)
             self.declare_parameter("kd", 0.1)
             self.declare_parameter("max_velocity", 1.0)      # rad/s per joint
+            self.declare_parameter("close_velocity", 0.5)    # rad/s per joint
             self.declare_parameter("stall_error", 0.20)      # rad
             self.declare_parameter("stall_velocity", 0.15)   # rad/s
             self.declare_parameter("stall_time", 0.25)       # s
@@ -237,6 +320,13 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.kp = float(gp("kp").value)
             self.kd = float(gp("kd").value)
             self.max_velocity = float(gp("max_velocity").value)
+            self.close_velocity = float(gp("close_velocity").value)
+            for name, value in (
+                ("max_velocity", self.max_velocity),
+                ("close_velocity", self.close_velocity),
+            ):
+                if not math.isfinite(value) or value <= 0.0:
+                    raise ValueError(f"{name} must be positive, got {value!r}")
             self.stall_error = float(gp("stall_error").value)
             self.stall_velocity = float(gp("stall_velocity").value)
             self.stall_time = float(gp("stall_time").value)
@@ -254,6 +344,12 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.motions: Dict[str, Motion] = {}
             self.measured: Dict[str, Optional[Tuple[float, ...]]] = {s: None for s in SIDES}
             self.velocities: Dict[str, Tuple[float, ...]] = {s: (0.0,) * 7 for s in SIDES}
+            self.motor_faults: Dict[str, Tuple[MotorFault, ...]] = {
+                s: () for s in SIDES
+            }
+            self._logged_faults: Dict[str, Tuple[MotorFault, ...]] = {
+                s: () for s in SIDES
+            }
             self.cmd_pub = {}
             self.state_pub = {}
             self._lock = threading.Lock()
@@ -304,7 +400,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.create_timer(1.0 / rate, self._tick, callback_group=self.group)
             self.get_logger().info(
                 f"Dex3 bridge ready: kp={self.kp} kd={self.kd} "
-                f"vmax={self.max_velocity} rad/s, stall>{self.stall_error} rad "
+                f"vmax={self.max_velocity} rad/s, close_v={self.close_velocity} "
+                f"rad/s, stall>{self.stall_error} rad "
                 f"@{self.stall_time}s"
             )
 
@@ -313,8 +410,28 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             def cb(msg: HandState) -> None:
                 q = tuple(float(m.q) for m in msg.motor_state)
                 v = tuple(float(m.dq) for m in msg.motor_state)
+                modes = tuple(int(m.mode) for m in msg.motor_state)
+                motorstates = tuple(int(m.motorstate) for m in msg.motor_state)
+                try:
+                    faults = motor_faults(modes, motorstates)
+                except ValueError as exc:
+                    self.get_logger().warn(
+                        f"{side}: ignoring malformed hand motor state: {exc}"
+                    )
+                    return
                 self.measured[side] = q
                 self.velocities[side] = v
+                self.motor_faults[side] = faults
+                if faults != self._logged_faults[side]:
+                    if faults:
+                        self.get_logger().warn(
+                            f"{side}: HAND FAULT: {format_motor_faults(faults)}"
+                        )
+                    else:
+                        self.get_logger().info(
+                            f"{side}: hand motor faults cleared"
+                        )
+                    self._logged_faults[side] = faults
 
             return cb
 
@@ -386,11 +503,28 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                         response.message = f"no {side} hand state yet"
                         return response
                     target = clamp(CLOSED[side] if request.data else OPEN[side], side)
+                    existing = self.motor_faults[side]
+                    if request.data and existing:
+                        # Do NOT refuse outright: retrace still needs the
+                        # healthy fingers closed before the reverse approach
+                        # (an open hand can contact the hip near rest).  The
+                        # close runs, but ends with a ``hand fault:`` message
+                        # and success=False, so it can never be counted as a
+                        # grasp or a verified hand home.
+                        self.get_logger().warn(
+                            f"{side}: closing with a pre-existing hand fault "
+                            f"({format_motor_faults(existing)}); the faulted "
+                            "motor will not move and the result will not be "
+                            "reported as a grasp"
+                        )
+                    velocity = (
+                        self.close_velocity if request.data else self.max_velocity
+                    )
                     # Budget the time from the distance actually to travel: a
                     # fixed timeout is either too tight for a full sweep or too
                     # loose to catch a stuck finger.
                     travel = max(abs(t - m) for t, m in zip(target, measured))
-                    budget = travel / self.max_velocity + self.still_time + 1.0
+                    budget = travel / velocity + self.still_time + 1.0
                     budget = min(max(budget, 2.0), self.grasp_timeout)
                     motion = Motion(
                         side=side,
@@ -398,14 +532,17 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                         closing=bool(request.data),
                         deadline=time.monotonic() + budget,
                         commanded=measured,
+                        max_velocity=velocity,
+                        faults_at_start=existing,
                     )
                     self.motions[side] = motion
                 self.get_logger().info(
                     f"{side}: {'closing' if motion.closing else 'opening'} "
-                    f"from {tuple(round(v, 3) for v in measured)}"
+                    f"from {tuple(round(v, 3) for v in measured)} at "
+                    f"{motion.max_velocity:.2f} rad/s"
                 )
                 motion.done.wait(budget + 1.0)
-                response.success = bool(motion.message) and not motion.message.startswith("timeout")
+                response.success = grip_succeeded(motion.message)
                 response.message = motion.message or "no result (waited too long)"
                 return response
 
@@ -433,6 +570,13 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     if measured is None:
                         self.get_logger().warn(f"no {side} hand state yet")
                         return
+                    existing = self.motor_faults[side]
+                    if existing:
+                        self.get_logger().warn(
+                            f"{side}: hand fault present "
+                            f"({format_motor_faults(existing)}); moving only "
+                            "the healthy motors to the target"
+                        )
                     travel = max(abs(t - m) for t, m in zip(target, measured))
                     budget = travel / self.max_velocity + self.still_time + 1.0
                     budget = min(max(budget, 2.0), self.grasp_timeout)
@@ -442,6 +586,8 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                         closing=False,
                         deadline=time.monotonic() + budget,
                         commanded=measured,
+                        max_velocity=self.max_velocity,
+                        faults_at_start=existing,
                     )
                 self.get_logger().info(
                     f"{side}: moving to {tuple(round(v, 2) for v in target)}"
@@ -452,7 +598,6 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
         # -- control loop -----------------------------------------------
         def _tick(self) -> None:
             period = 1.0 / float(self.get_parameter("rate_hz").value)
-            max_step = self.max_velocity * period
             for side in SIDES:
                 self._publish_state(side)
             self._publish_joint_states()
@@ -464,16 +609,41 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 if measured is None:
                     continue
                 now = time.monotonic()
-                motion.commanded = slew(motion.commanded, motion.target, max_step)
+                motion.commanded = slew(
+                    motion.commanded, motion.target, motion.max_velocity * period
+                )
                 self._send(side, motion.commanded)
 
                 err = max_error(measured, motion.commanded)
                 speed = max(abs(v) for v in self.velocities[side])
                 at_target = motion.commanded == motion.target
 
+                # A motor that drops out of mode=1 / motorstate=0 (protected,
+                # disabled, or faulted) must never be reported as a grasp.
+                # Check this before stall detection: after a protection trip
+                # the faulted finger also stops moving and looks "stalled".
+                # Faults already present when the motion started are ignored
+                # here: release-hand must still open the healthy fingers, and
+                # retrace must still close them before the reverse approach.
+                # A close that ends with a pre-existing fault is reported as a
+                # hand fault at settle instead of as a grasp.
+                new_faults = tuple(
+                    fault
+                    for fault in self.motor_faults[side]
+                    if fault not in motion.faults_at_start
+                )
+                if new_faults:
+                    motion.message = (
+                        f"hand fault: {format_motor_faults(new_faults)}"
+                    )
+                    self._finish(motion)
+                    continue
+
                 # A finger on an object keeps a large error while its velocity
-                # goes to zero. Only meaningful while closing.
-                if motion.closing and stalled(
+                # goes to zero. Only meaningful while closing, and only when
+                # the hand started fault-free: a faulted finger also looks
+                # "stalled", and must be reported as a hand fault instead.
+                if motion.closing and not motion.faults_at_start and stalled(
                     measured, motion.commanded, self.velocities[side],
                     self.stall_error, self.stall_velocity,
                 ):
@@ -506,26 +676,59 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 still_for = 0.0 if motion.still_since is None else now - motion.still_since
                 if settled(at_target, err, speed, self.settle_error,
                            self.stall_velocity, still_for, self.still_time):
-                    motion.message = (
-                        f"closed without contact (err {err:.2f} rad)"
-                        if motion.closing
-                        else f"open (err {err:.2f} rad)"
-                    )
+                    present = self.motor_faults[side]
+                    if motion.closing and present:
+                        # Healthy fingers reached the closed target, but at
+                        # least one motor is disabled/faulted (either from the
+                        # start or since the last tick).  Never report this as
+                        # a grasp or a clean close.
+                        motion.message = (
+                            f"hand fault: {format_motor_faults(present)}; "
+                            f"closed the remaining fingers (err {err:.2f} rad)"
+                        )
+                    elif motion.closing:
+                        motion.message = (
+                            f"closed without contact (err {err:.2f} rad)"
+                        )
+                    else:
+                        motion.message = f"open (err {err:.2f} rad)"
+                        if present:
+                            # A pre-existing fault does not block opening:
+                            # the working fingers still release the object.
+                            motion.message += (
+                                "; hand fault present: "
+                                f"{format_motor_faults(present)}"
+                            )
                     self._finish(motion)
                     continue
 
                 if time.monotonic() > motion.deadline:
-                    motion.message = (
-                        f"timeout after {self.grasp_timeout:.1f}s "
-                        f"(err {err:.2f} rad, commanded "
-                        f"{tuple(round(v, 2) for v in motion.commanded)})"
-                    )
+                    current_faults = self.motor_faults[side]
+                    if motion.closing and current_faults:
+                        # Keep the hand-fault marker so a retrace close can
+                        # still be identified as a protection fault rather
+                        # than a generic timeout (see staged_executor).
+                        motion.message = (
+                            f"hand fault: {format_motor_faults(current_faults)}; "
+                            f"timeout after {self.grasp_timeout:.1f}s "
+                            f"(err {err:.2f} rad, commanded "
+                            f"{tuple(round(v, 2) for v in motion.commanded)})"
+                        )
+                    else:
+                        motion.message = (
+                            f"timeout after {self.grasp_timeout:.1f}s "
+                            f"(err {err:.2f} rad, commanded "
+                            f"{tuple(round(v, 2) for v in motion.commanded)})"
+                        )
                     self._finish(motion)
 
         def _finish(self, motion: Motion) -> None:
             with self._lock:
                 self.motions.pop(motion.side, None)
-            self.get_logger().info(f"{motion.side}: {motion.message}")
+            if "fault" in motion.message.lower():
+                self.get_logger().warn(f"{motion.side}: {motion.message}")
+            else:
+                self.get_logger().info(f"{motion.side}: {motion.message}")
             motion.done.set()
 
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Save both Dex3-1 hands' current 7 joint angles to tools/fixtures/current_hands.json.
+"""Save both Dex3-1 hands' current pose and motor health to current_hands.json.
 
 The hands are not part of /lowstate; the real values come from the robot's
 ``/dex3/{left,right}/state`` topics (the same ones hand_bridge subscribes to and
 re-publishes to /joint_states for RViz).
+
+Besides the 7 joint angles, the file records each motor's ``mode`` /
+``motorstate`` and any ``motor_faults`` (a healthy motor is ``mode=1,
+motorstate=0``).  ``prepare``, preflight and ``home_hands`` use this to refuse
+a hand whose motor has tripped its protection (e.g. thumb_2 mode=0
+motorstate=512, I-57).
 
     set +u
     source /opt/ros/humble/setup.bash
@@ -23,11 +29,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
 WS = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = WS / "tools/fixtures/current_hands.json"
+if str(WS / "src") not in sys.path:
+    sys.path.insert(0, str(WS / "src"))
+
+from g1_moveit.hand_bridge import motor_faults  # noqa: E402
 
 #: unitree_hg/HandState.motor_state order, same as hand_bridge's FINGERS
 FINGERS = ("thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1")
@@ -53,7 +64,18 @@ def main(argv=None) -> int:
     def make_cb(side):
         def cb(msg):
             if side not in got:
-                got[side] = [float(m.q) for m in msg.motor_state]
+                got[side] = {
+                    "q": [float(m.q) for m in msg.motor_state],
+                    "modes": [int(m.mode) for m in msg.motor_state],
+                    "motorstates": [int(m.motorstate) for m in msg.motor_state],
+                    "faults": [
+                        fault.describe()
+                        for fault in motor_faults(
+                            [int(m.mode) for m in msg.motor_state],
+                            [int(m.motorstate) for m in msg.motor_state],
+                        )
+                    ],
+                }
         return cb
 
     node.create_subscription(HandState, args.left_topic, make_cb("left"), 10)
@@ -72,8 +94,13 @@ def main(argv=None) -> int:
         "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "source": f"{args.left_topic}, {args.right_topic} (DDS HandState.motor_state[i].q)",
         "fingers": list(FINGERS),
-        "left": [round(v, 6) for v in got["left"]],
-        "right": [round(v, 6) for v in got["right"]],
+        "left": [round(v, 6) for v in got["left"]["q"]],
+        "right": [round(v, 6) for v in got["right"]["q"]],
+        "motor_modes": {side: got[side]["modes"] for side in ("left", "right")},
+        "motorstates": {
+            side: got[side]["motorstates"] for side in ("left", "right")
+        },
+        "motor_faults": {side: got[side]["faults"] for side in ("left", "right")},
         "note": "measured rest pose; the hands are not in /lowstate, so this file is the "
                 "hand counterpart of current_pose.json",
     }

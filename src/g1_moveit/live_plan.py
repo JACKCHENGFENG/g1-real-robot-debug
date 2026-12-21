@@ -239,6 +239,48 @@ def extract_recipe(plan: Mapping) -> Dict:
         target.get("grasp_link_orientation_xyzw"), 4,
         "target.grasp_link_orientation_xyzw",
     )
+    side_approach = bool(target.get("side_approach", False))
+    side_right_m = float(target.get("side_approach_right_m") or 0.0)
+    side_up_m = float(target.get("side_approach_up_m") or 0.0)
+    side_low_up_m = float(target.get("side_approach_low_up_m") or 0.0)
+    side_low_position = None
+    if side_approach:
+        if descent_retract_x_m != 0.0:
+            raise RecipeError(
+                "target.side_approach is mutually exclusive with "
+                "target.descent_retract_x_m"
+            )
+        if not (
+            math.isfinite(side_right_m) and 0.0 < side_right_m <= 0.30
+        ):
+            raise RecipeError(
+                "target.side_approach_right_m must be in (0, 0.30] m"
+            )
+        if not (math.isfinite(side_up_m) and 0.0 < side_up_m <= 0.30):
+            raise RecipeError(
+                "target.side_approach_up_m must be in (0, 0.30] m"
+            )
+        if not (
+            math.isfinite(side_low_up_m)
+            and 0.0 <= side_low_up_m <= side_up_m
+        ):
+            raise RecipeError(
+                "target.side_approach_low_up_m must be in [0, side_up]"
+            )
+        side_low_position = _vector(
+            target.get("side_approach_side_low_position_pelvis"), 3,
+            "target.side_approach_side_low_position_pelvis",
+        )
+        expected_side_low = [
+            grasp_position[0],
+            grasp_position[1] - side_right_m,
+            grasp_position[2] + side_low_up_m,
+        ]
+        if max_abs_difference(side_low_position, expected_side_low) > 1e-3:
+            raise RecipeError(
+                "target.side_approach_side_low_position_pelvis does not "
+                "match grasp_position + [0, -right, +low_up]"
+            )
 
     approach = _stage(plan, APPROACH_STAGE)
     descent = _stage(plan, DESCENT_STAGE)
@@ -321,6 +363,11 @@ def extract_recipe(plan: Mapping) -> Dict:
         "q_pre": q_pre,
         "q_g": q_g,
         "descent_retract_x_m": descent_retract_x_m,
+        "side_approach": side_approach,
+        "side_approach_right_m": side_right_m,
+        "side_approach_up_m": side_up_m,
+        "side_approach_low_up_m": side_low_up_m,
+        "side_approach_side_low_position_pelvis": side_low_position,
         "grasp_position": grasp_position,
         "grasp_orientation_xyzw": grasp_orientation,
         "approach_hand_q": approach_hand_q,

@@ -13,6 +13,15 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
+> **最新（2026-12-21 20:20，I-51..I-57；761 passed）**：前向 `h=0.115` 真机
+> 已走到合手，但右手 `thumb_2` 触发保护（`mode=0, motorstate=512`）、中/食指
+> 合空，未夹住瓶子；保护锁存需断电重启。现已加入手电机 `mode/motorstate`
+> 故障检测（不再把故障报成 `grasped`）、合手 0.5 rad/s、`home_hands` fault
+> exit 3、`return_right_arm.sh` 先刷新夹具再退出。**`--return-after-close`
+> 已改为先开手释放再同栈 retrace，不携带物体**。开机后先只读确认右手 7 指
+> `mode=1/motorstate=0`，再无接触开合自检、重新 `prepare`、展示数字并等明确
+> 确认。详见 I-57 与 [hand-integration.md](hand-integration.md)。
+
 > **最新（2026-12-19 20:15，I-49/I-50 复核）**：17:54 无回撤失败、同栈自动
 > 回位成功；19:18 加 20 mm 目标回撤后两段下探成功但只推未抓（主因最终合手
 > 点被回撤 20 mm）。已实现 `prepare --descent-retract-x`（回撤竖直下降 →

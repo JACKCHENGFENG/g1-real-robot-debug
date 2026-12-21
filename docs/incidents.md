@@ -2433,6 +2433,85 @@ I-16 的执行在接近 checkpoint 2 后用 18.5 mm 的实际桌面余量被 20 
 
 ---
 
+## I-57｜合手把拇指保护误报成 `grasped`：手电机故障检测、0.5 rad/s 合手、失败回位 `--release-hand` 与夹具刷新
+
+**2026-12-21 19:48–20:20（真机一次 + 离线修复/测试；未提高 kp/kd）**
+
+背景（同日早先的真机结论，详见 `log/g1_agent/evidence_2026-12-21_forward*/`）：
+
+- 14:01 前向 `h=0.10` 走到 11/11 检查点、`q_pre`、张手和下探，最后 30 mm 被
+  桌面 clearance guard 拦下（指尖离桌 9.8 mm < 10 mm）；未合手。→ 增加
+  `--grasp-height-above-table`，选 **0.115 m**（I-55）。
+- 14:29 `h=0.115`：合手报 `grasped: fingers stalled 0.96 rad short`、`EXECUTE_OK`，
+  但用户看到**瓶子滑落**；`--return-after-close` 带闭手回位时 MoveIt 报
+  当前状态与静态瓶子碰撞（index/middle 0.2–4.0 mm），无法规划，j22 升到 85 °C
+  后停栈。→ 新增 `--release-hand`：先开手释放，再同栈 retrace（I-56）。
+- 触觉探针确认可用（9 模块/33 路原始计数，未标定）。
+
+**本次真机（第三次 h=0.115，19:48 prepare / 19:54 execute，新场景）**
+
+- 新场景瓶子 `(0.40178,-0.01812)`，比 14:26 靠近 36.3 mm；计划 artifact
+  `9f8a87a8d74aab9f`；live scene 下探修正 `xy(+7.4,+7.5) mm, dz(+13.4) mm`；
+  **接近/回撤下降/最后 30 mm 前移全部成功**，桌面 guard 未触发；右臂峰值 61 °C。
+- 合手返回 `grasped: fingers stalled 1.07 rad short`、`EXECUTE_OK`、保持 5 s；
+  但**右手 `thumb_2` 电机保护停机**：`mode=0, motorstate=512, q=-0.153`
+  （闭合目标 `-1.622`），其余 6 指 `mode=1, motorstate=0`，中/食指已完全闭合
+  （1.498/1.496），手是空的；用户确认**右手没有异物**。
+- 触觉 watch（200 s、1985 样本）：合手瞬间只有 `module 1 ch3` 约 +480 → −608
+  （t≈135–138 s），其余仅慢漂移；5 s 保持期间无持续接触压力。→ 支持“拇指被
+  顶到保护锁存、未形成夹持”，不是触觉/异物问题。
+- 回位：`--release-hand` 先开手（`open err 0.15`）→ retrace；`q_pre` 处再合手
+  失败（`grasped: fingers stalled 1.47 rad short`，因 `thumb_2` 已保护）；
+  retrace approach 仍安全完成；**手臂回到 rest 9.5 mrad**；`home_hands` 因拇指
+  未闭合返回 2，导致 `return_right_arm.sh` 在刷新夹具前退出（fix 见下）。
+- 20:02 只读复核 `thumb_2` 仍 `mode=0, motorstate=512`；保护锁存不会自恢复，
+  需断电重启清锁存。**开机后先只读检查 `mode/motorstate`，不要用 mode=0 的手
+  发命令或硬掰。**
+
+**代码修复（离线；全部测试 761 passed；已 `colcon build --packages-select g1_moveit`）**
+
+- `src/g1_moveit/hand_bridge.py`：
+  - 新增 `MotorFault` / `motor_faults` / `format_motor_faults`：`mode!=1` 或
+    `motorstate!=0` 即 fault；`HandState` 回调记录并打印故障变化。
+  - 动作中**新出现** fault 立即中止，消息 `hand fault: …`、`success=False`，
+    且先于 stall 检测，绝不报 `grasped`。
+  - 带**既有** fault 合拢时仍驱动健康手指（retrace 在反向接近前需要中/食指
+    合上，张手近 rest 可能碰髋），但结束时报 `hand fault: …`、`success=False`；
+    张开允许带既有 fault（`success=True` + 消息注明），供 `--release-hand`。
+  - 新增 `close_velocity`（默认 **0.5 rad/s**，launch 参数
+    `hand_close_velocity`）；张开仍 `max_velocity=1.0 rad/s`。
+- `src/g1_moveit/live_grasp.py`：订阅 `/dex3/right/state`；startup 检查右手
+  电机健康；合手前/后检查，合手前已有 fault 直接拒绝发送。失败输出保留
+  `right hand open:/close:` 阶段标记。
+- `tools/grasp_session.py`：`_run` 超时保留部分 stdout；execute 失败回位按
+  阶段标记决定是否给 `failure_recovery` 传 `--release-hand`（手在低位开/合过
+  才先开手释放；早期接近失败仍闭手 retrace）；`_check_closed_hand` 拒绝
+  `current_hands.json` 中的 `motor_faults`（prepare 阶段即挡住坏手）。
+- `tools/home_hands.py`：读 `mode/motorstate`；有 fault 拒绝发合手命令并返回
+  **exit 3**（普通未 home/stall 为 exit 2）；合手过程中出现 fault 同样 exit 3。
+- `scripts/return_right_arm.sh`：捕获 `home_hands` 退出码，**先刷新**
+  `current_pose.json`/`current_hands.json` 再以该码退出；明确提示“臂可能已
+  rest，但手未 home”。
+- `src/g1_moveit/staged_executor.py`：`hand_fault_tolerable_during_retrace`：
+  retrace 计划的 `close` 步遇 `hand fault` 只告警并继续 retrace 回 rest
+  （避免把臂留在非 rest）；前进计划/普通 stall 仍失败。
+- `tools/save_hand_state.py`：写入 `motor_modes`/`motorstates`/`motor_faults`；
+  `tools/ai_preflight.py` 把非空右手/左手 `motor_faults` 列为 blocker。
+- 测试：`test_hand_bridge.py`（fault 解析/格式/close 速度）、
+  `test_live_grasp_session.py`（合手前拒绝、release 开手允许、startup 健康）、
+  `test_grasp_session_recovery.py`（阶段标记、超时部分输出、prepare 拒绝
+  fault）、`test_staged_executor.py`（retrace 容错边界）、
+  `test_plan_return_retrace.py`（回位脚本先刷新后带码退出）。
+- 文档：`docs/hand-integration.md` §5/§8/§9 更新；本 I-57。
+
+**机器人状态/下一步**：20:02 时栈停、`g1_arm_example off`、`video_hub_pc4 on`、
+电池 81%、臂 rest 健康；右手 `thumb_2` 仍保护。待用户断电重启清锁存 → 只读
+确认 7 指 `mode=1/motorstate=0` 且手回闭合 rest → 无接触手开合自检 → 重新
+`prepare`（瓶子位置可能已变；h=0.115，展示新数字并等明确确认）→ execute。
+触觉实时判据与模块↔手指映射仍未接入。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

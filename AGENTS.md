@@ -10,6 +10,34 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
+> **最新（2026-12-21 20:20，I-51..I-57：前向 `h=0.115` 真机到合手、`--release-hand` 回位、触觉探针、右手拇指保护与手故障防线；761 passed）**：
+> - **真机进展**：`--grasp-height-above-table 0.115` 使前向接近/回撤下降/最后
+>   30 mm 全部成功（前两次 14:01 `h=0.10` 被桌面 guard 拦、14:29 `h=0.115` 合手
+>   后瓶子滑落且闭手回位撞静态瓶子）；19:54 第三次合手报
+>   `grasped: fingers stalled 1.07 rad short`、`EXECUTE_OK`，但**右手 `thumb_2`
+>   电机保护停机**（`mode=0, motorstate=512, q=-0.153`），中/食指合空、瓶子未
+>   夹住；用户确认无异物，触觉 watch 只有瞬间小变化、无持续接触。保护锁存需
+>   **断电重启**清除；重启后先只读查 `mode/motorstate`，`mode=0` 时不要发手命令
+>   或硬掰。
+> - **手故障防线（I-57）**：`hand_bridge` 读 `HandState.motor_state[].mode/
+>   motorstate`，动作中新 fault 立即 `hand fault: …`（`success=False`），不再误报
+>   `grasped`；`run_live_grasp` startup/合手前后检查右手电机，合手前已有 fault 拒绝
+>   发送；`close_velocity` 默认 **0.5 rad/s**（张开仍 1.0，launch 参数
+>   `hand_close_velocity`）。`home_hands` 有 fault 时拒绝发命令并 **exit 3**；
+>   `return_right_arm.sh` 先刷新 `current_pose/current_hands` 再带退出码结束；
+>   `save_hand_state` 写 `motor_faults`，`prepare`/`ai_preflight` 将其列为 blocker；
+>   retrace 的 `close` 步遇 hand fault 只告警并继续回 rest（避免臂停在非 rest）。
+> - **回位语义（I-56）**：`--return-after-close` **不再带物体**：先 `--release-hand`
+>   开手释放，再同栈 retrace 回 rest；`execute` 失败回位在 live 输出出现
+>   `right hand open:/close:` 阶段标记时也先开手释放，早期接近失败仍闭手 retrace。
+>   旧 banner 里“带物体回位需执行前确认”已过时。
+> - **触觉**：`tools/read_hand_tactile.py` 只读探针可用；9 模块/每手 33 路有效原始
+>   计数（未标定），模块↔手指映射与实时抓取判据仍未接入。
+> - **机器人状态（20:20）**：SSH 不可达（正在断电/重启）；此前 20:02 栈停、
+>   `g1_arm_example off`、`video_hub_pc4 on`、电池 81%、臂 rest 健康。下一步：
+>   开机后只读确认右手 7 指 `mode=1/motorstate=0` 且闭手 rest → 无接触手开合自检
+>   → 重新 `prepare`（瓶位可能变化；`h=0.115`，展示新数字并等明确确认）→ execute；
+>   合手前/中用触觉确认接触。详见 I-57、[docs/hand-integration.md](docs/hand-integration.md)。
 > **最新（2026-12-19 20:15，I-49/I-50 复核：另一 AI 离线收口 + 复核修正；731 passed）**：
 > 另一 AI 做了 freeze 首测修正（`--freeze-descent-correction`，opt-in）、
 > C40 证据自检、promotion blocker 判据与 C40 清单，未起栈/未发机器人命令，

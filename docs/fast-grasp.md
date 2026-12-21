@@ -4,6 +4,16 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
+> **2026-12-21 20:20 状态（I-51..I-57；761 passed）**：`--grasp-height-above-table
+> 0.115` 使前向 `h=0.115` 的接近/张手/回撤下降/最后 30 mm 前移全部成功；
+> 19:54 第三次合手报 `grasped: fingers stalled 1.07 rad short`、`EXECUTE_OK`，
+> 但右手 `thumb_2` 电机保护停机（`mode=0, motorstate=512`），中/食指合空，
+> 瓶子未夹住。`hand_bridge`/`run_live_grasp` 现已检测 `mode/motorstate`，
+> 故障不再报成 `grasped`；合手速度默认 0.5 rad/s；`home_hands` 有故障时
+> exit 3；`return_right_arm.sh` 失败也会先刷新夹具。**`--return-after-close`
+> 语义已改为先 `--release-hand` 开手释放，再同栈 retrace 回 rest，不再携带
+> 物体**。详见 I-57、[hand-integration.md](hand-integration.md)。
+
 > **2026-12-19 20:10 状态（I-47/I-48/I-49 复核后）**：17:54 无回撤 25 cm 在
 > 下探第 2 段 `settle timeout 0.062 rad`（`-5`）中止；同栈自动回位首次成功
 > （rest 0.0046 rad）。19:18 加 **20 mm 目标回撤**后两段下探全部成功（end
@@ -352,9 +362,10 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
     `/arm_sdk` 节点；前置门禁直接比较 `right_rest_deviation_rad` 与本次容差
     （`arm_health` 自己的 0.10 rad 上限不放松；execute 上限 0.20）。
   - `execute --return-after-close`（opt-in）：合手成功后**在同一 engaged 栈**
-    先回 handover rest，确认 rest 才停栈；回位失败则保留 engaged 栈 holding。
-    默认仍是合手后在抓取位停栈。**若真的抓住物体，回位会沿反向路径带着
-    物体移动**，需要事先确认。
+    **先开手释放物体**，再沿反向路径 retrace 回 handover rest，确认 rest 才
+    停栈；回位失败则保留 engaged 栈 holding。默认仍是合手后在抓取位停栈。
+    I-56 起**不携带物体回位**（闭手在抓取位会与静态瓶子碰撞，MoveIt 无法
+    规划；先开手释放才可 retrace）。
 - `--direct-approach`：尝试直接规划 q_pre；17:04 首次真机测试在第 1 片因
   right_wrist_pitch 估计力矩 3.66 N·m > 3.00 N·m 被 MotionGuard 停止，
   **未验证可行**，仍优先用 checkpoint 接近。
@@ -396,9 +407,11 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
   （悬空/自碰撞/mode 或温度异常），不得执行，先处理回 rest。
 - `--return-after-close`（opt-in）：合手成功后，在 `--post-run-hold-s`（默认
   2 s）后于**同一 engaged 栈**回 rest；回位失败会保留 engaged 栈 holding。
-  **若真的抓住物体，回位会把物体沿反向路径带回**，可能碰倒/掉落。想保留
-  抓取姿态目视检查就不要加它；但成功后停栈会留下非 rest 手臂（I-47 教训：
-  内置 `g1_arm_example`/`release_arm` 不能可靠把它带回）。
+  I-56 起回位**先 `--release-hand` 开手释放**（`/g1_hand/right/grip {data:
+  false}`），再沿反向 retrace 路径回 rest，**不携带物体**（I-57 起若释放时
+  仍有电机保护，会报 hand fault 并继续回 rest，随后 `home_hands` 报错）。
+  想保留抓取姿态目视检查就不要加它；但成功后停栈会留下非 rest 手臂（I-47
+  教训：内置 `g1_arm_example`/`release_arm` 不能可靠把它带回）。
 - **`--freeze-descent-correction` 默认不要用**：19:18 手在瓶后 26 mm 的主因
   是 A20 把最终合手点回撤了 20 mm，而不是 live correction“追瓶子”；C40 的
   最终目标未回撤，瓶子真被推走时跟随修正才保持正确相对偏移。冻结首测只在

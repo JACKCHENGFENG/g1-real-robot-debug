@@ -124,3 +124,71 @@ def test_settled_waits_out_a_steady_state_error():
     assert not hb.settled(at_target=True, err=0.15, speed=0.5,
                           settle_error=0.06, stall_velocity=0.1,
                           still_for=5.0, still_time=0.3)
+
+
+def test_motor_faults_accepts_a_healthy_hand():
+    modes = (1,) * len(hb.FINGERS)
+    motorstates = (0,) * len(hb.FINGERS)
+    assert hb.motor_faults(modes, motorstates) == ()
+    assert hb.format_motor_faults(()) == "none"
+
+
+def test_motor_faults_reports_disabled_and_faulted_motors():
+    # Reproduces the 2026-12-21 right hand: only thumb_2 dropped out.
+    modes = [1] * len(hb.FINGERS)
+    motorstates = [0] * len(hb.FINGERS)
+    modes[2] = 0
+    motorstates[2] = 512
+    faults = hb.motor_faults(modes, motorstates)
+    assert len(faults) == 1
+    fault = faults[0]
+    assert fault.index == 2
+    assert fault.name == "thumb_2"
+    assert fault.mode == 0
+    assert fault.motorstate == 512
+    assert hb.format_motor_faults(faults) == (
+        "thumb_2 (index 2) mode=0 motorstate=512"
+    )
+
+    # mode=1 with a non-zero motorstate is a fault too.
+    modes[2] = 1
+    motorstates[2] = 1
+    assert [f.name for f in hb.motor_faults(modes, motorstates)] == ["thumb_2"]
+
+
+def test_motor_faults_rejects_a_state_with_the_wrong_number_of_motors():
+    with pytest.raises(ValueError, match="expected 7 hand motors"):
+        hb.motor_faults([1] * 6, [0] * 6)
+    with pytest.raises(ValueError, match="expected 7 hand motors"):
+        hb.motor_faults([1] * 7, [0] * 6)
+
+
+def test_close_velocity_default_is_gentler_than_opening():
+    """I-57: closing defaults to 0.5 rad/s; opening stays at 1.0 rad/s."""
+    import inspect
+
+    source = inspect.getsource(hb._ros_main)
+    assert 'declare_parameter("max_velocity", 1.0)' in source
+    assert 'declare_parameter("close_velocity", 0.5)' in source
+    assert 'self.close_velocity if request.data else self.max_velocity' in source
+
+
+def test_grip_succeeded_never_counts_a_hand_fault_or_timeout():
+    assert hb.grip_succeeded("grasped: fingers stalled 0.42 rad short")
+    assert hb.grip_succeeded("closed without contact (err 0.06 rad)")
+    assert hb.grip_succeeded("open (err 0.15 rad)")
+    # release-hand: opening is allowed with a pre-existing fault, but the
+    # message still carries the fault.
+    assert hb.grip_succeeded(
+        "open (err 0.15 rad); hand fault present: "
+        "thumb_2 (index 2) mode=0 motorstate=512"
+    )
+    assert not hb.grip_succeeded(
+        "hand fault: thumb_2 (index 2) mode=0 motorstate=512"
+    )
+    assert not hb.grip_succeeded(
+        "hand fault: thumb_2 (index 2) mode=0 motorstate=512; "
+        "closed the remaining fingers (err 1.47 rad)"
+    )
+    assert not hb.grip_succeeded("timeout after 8.0s (err 0.20 rad)")
+    assert not hb.grip_succeeded("")

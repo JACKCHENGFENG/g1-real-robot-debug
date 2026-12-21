@@ -1274,6 +1274,78 @@ def test_retract_then_forward_descend_keeps_final_target_and_two_phases():
     assert current[0] == pytest.approx(0.40)
 
 
+def test_low_side_descend_lowers_right_then_moves_in():
+    """I-52: open hand goes down at the right side, then laterally in."""
+    node = object.__new__(LiveGraspNode)
+    node.recipe = {
+        "q_g": [0.40] * 7,
+        "grasp_position": [0.40, -0.05, 0.06],
+        "grasp_orientation_xyzw": [0.0, 0.866, 0.0, 0.5],
+        "descent_retract_x_m": 0.0,
+        "side_approach": True,
+        "side_approach_right_m": 0.14,
+        "side_approach_low_up_m": 0.03,
+    }
+    node.args = SimpleNamespace(
+        checkpoint_tolerance=0.08,
+        max_replans=8,
+        max_total_segments=20,
+        live_target_correction=True,
+        plan_table_fallback_margin=0.01,
+        start_tolerance=0.05,
+    )
+    current = [0.0] * 7
+    events = []
+
+    node.wait_for_fresh_state = lambda timeout=5.0: None
+    node.require_arm_health = lambda label: None
+    node.check_waist = lambda label: None
+    node._arm_vector = lambda: list(current)
+    node.refresh_scene = lambda plan, hint, label: None
+    node._enforce_descent_scene_gate = lambda plan: None
+    node.ensure_state_valid = lambda label: None
+    node.prepare_planning_guard = lambda label, preferred_margin=None: 0.01
+    node._descent_target = lambda label: (
+        [0.40, -0.05, 0.06], [0.0, 0.866, 0.0, 0.5], None
+    )
+    node._descent_diagnostic_payload = lambda: {"arm_q": list(current)}
+    node._write_diagnostics = lambda name, payload: None
+
+    def plan_cartesian(label, target):
+        position, _orientation = target
+        events.append(("plan", label, tuple(position)))
+        endpoint_q = [position[0]] * 7
+        return [
+            {"t": 0.0, "q": list(current)},
+            {"t": 0.1, "q": endpoint_q},
+        ]
+
+    node._plan_cartesian = plan_cartesian
+    node._split_pieces = lambda points, label: [{
+        "points": points,
+        "duration_s": 0.1,
+        "validation": {"max_excursion_rad": 0.1},
+    }]
+
+    def execute_segment(points, label, plan, hint):
+        events.append(("execute", label, tuple(points[-1]["q"])))
+        current[:] = points[-1]["q"]
+
+    node.execute_segment = execute_segment
+
+    total = node.descend({}, (0.4, -0.01, 0.05))
+    assert total == 2
+    assert [event[1] for event in events if event[0] == "plan"] == [
+        "descent_side", "descent",
+    ]
+    side_plan = next(e for e in events if e[0] == "plan" and e[1] == "descent_side")
+    in_plan = next(e for e in events if e[0] == "plan" and e[1] == "descent")
+    # Side-low waypoint: 140 mm right and 30 mm above the grasp target.
+    assert side_plan[2] == pytest.approx((0.40, -0.19, 0.09))
+    assert in_plan[2] == pytest.approx((0.40, -0.05, 0.06))
+    assert current[0] == pytest.approx(0.40)
+
+
 def test_plain_descend_stays_single_phase_without_retract_field():
     node = object.__new__(LiveGraspNode)
     node.recipe = {
@@ -1318,3 +1390,99 @@ def test_plain_descend_stays_single_phase_without_retract_field():
     # Already at q_g with correction disabled: the existing fast path prints
     # "reached grasp pose" and performs no scene check or motion.
     assert plans == []
+
+
+def _right_hand_motor_msg(*, thumb_mode=1, thumb_motorstate=0):
+    motors = [
+        SimpleNamespace(mode=1, motorstate=0, q=0.0, dq=0.0)
+        for _ in range(7)
+    ]
+    motors[2] = SimpleNamespace(
+        mode=thumb_mode, motorstate=thumb_motorstate, q=-0.153, dq=0.0
+    )
+    return SimpleNamespace(motor_state=motors)
+
+
+def test_right_hand_motor_state_records_a_protection_fault():
+    """I-57: /dex3/right/state mode/motorstate must reach the runner."""
+    node = object.__new__(LiveGraspNode)
+    node._right_hand_motor_at = None
+    node._last_right_hand_faults = ()
+    node._on_right_hand_state(
+        _right_hand_motor_msg(thumb_mode=0, thumb_motorstate=512)
+    )
+    faults = node._right_hand_motor_fault_list()
+    assert [(f.name, f.mode, f.motorstate) for f in faults] == [
+        ("thumb_2", 0, 512)
+    ]
+    assert node._right_hand_motor_state_fresh()
+
+    node._on_right_hand_state(_right_hand_motor_msg())
+    assert node._right_hand_motor_fault_list() == ()
+
+
+def test_check_right_hand_motor_health_refuses_a_faulted_hand():
+    node = object.__new__(LiveGraspNode)
+    node._right_hand_motor_at = time.monotonic()
+    node._right_hand_motor_modes = (1, 1, 0, 1, 1, 1, 1)
+    node._right_hand_motorstates = (0, 0, 512, 0, 0, 0, 0)
+    node._right_hand_faults = ()
+    node._wait_for_right_hand_motor_state = lambda: None
+    node._on_right_hand_state(
+        _right_hand_motor_msg(thumb_mode=0, thumb_motorstate=512)
+    )
+    with pytest.raises(LiveGraspError, match="thumb_2.*motorstate=512"):
+        node.check_right_hand_motor_health("startup")
+
+
+def _grip_test_node():
+    node = object.__new__(LiveGraspNode)
+    node.motion_session = _attached_session()
+    node.args = SimpleNamespace(hand_timeout=10.0)
+    node.grip_client = object()
+    node._arm_health_guard = SimpleNamespace(record_progress=lambda *a: None)
+    node._planning_deadline = lambda: None
+    node.require_arm_health = lambda label: None
+    return node
+
+
+def test_grip_close_is_refused_before_sending_when_a_motor_is_faulted():
+    node = _grip_test_node()
+    checks = []
+
+    def fault(label):
+        checks.append(label)
+        raise LiveGraspError("right hand motor fault (before close): thumb_2")
+
+    def must_not_send(*args, **kwargs):
+        raise AssertionError("close must not be sent to a faulted hand")
+
+    node.check_right_hand_motor_health = fault
+    node._call = must_not_send
+    with pytest.raises(LiveGraspError, match="motor fault"):
+        node._grip(True)
+    assert checks == ["before close"]
+
+
+def test_grip_open_is_allowed_with_a_preexisting_fault_for_release():
+    """release-hand must still be able to open the healthy fingers."""
+    node = _grip_test_node()
+    node._right_hand_motor_at = 0.0
+    waits = []
+    node._wait_for_right_hand_motor_state = lambda: waits.append(1)
+    node.check_right_hand_motor_health = lambda label: (_ for _ in ()).throw(
+        AssertionError("open must not run the close-only motor gate")
+    )
+    node._spin_for = lambda seconds: None
+    node.wait_for_fresh_state = lambda timeout: None
+    node._call = lambda *args, **kwargs: SimpleNamespace(
+        success=True,
+        message=(
+            "open (err 0.15 rad); hand fault present: "
+            "thumb_2 (index 2) mode=0 motorstate=512"
+        ),
+    )
+    message = node._grip(False)
+    assert message.startswith("open")
+    assert "hand fault present" in message
+    assert waits

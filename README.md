@@ -233,10 +233,26 @@ blocker 判据；复核后已重建 `g1_moveit`、补全 execute 参数、修正
 展示数字并等明确确认后执行。详见 [docs/incidents.md](docs/incidents.md)
 I-47–I-50。
 
+**2026-12-21 真机进展（I-51..I-57）**：`--grasp-height-above-table 0.115`
+让前向接近、张手、回撤下降和最后 30 mm 前移全部成功（`h=0.10` 时指尖离桌
+9.8 mm 触发 10 mm 桌面 guard）。19:54 第三次合手报 `grasped: fingers stalled
+1.07 rad short`、`EXECUTE_OK`，但右手 `thumb_2` 电机保护停机
+（`mode=0, motorstate=512`），中/食指合空、瓶子未夹住；保护锁存需断电重启。
+已修复：`hand_bridge`/`run_live_grasp` 检测 `mode/motorstate`，故障不再被报成
+`grasped`；合手速度降到 **0.5 rad/s**；`--return-after-close` 与失败回位改为
+**先 `--release-hand` 开手释放，再同栈 retrace 回 rest**（不携带物体）；
+`home_hands` 有电机故障时 exit 3，`return_right_arm.sh` 先刷新夹具再退出。
+触觉探针 `tools/read_hand_tactile.py` 已真机确认可用（未标定）。全仓当前
+**761 passed**；机器人已断电/重启中（20:20 SSH 不可达）。下一次：开机后先
+只读确认右手 7 指 `mode=1/motorstate=0` 且闭手 rest，再无接触开合自检、
+重新 `prepare`、展示数字并等明确确认后执行。详见
+[docs/incidents.md](docs/incidents.md) I-57 与
+[docs/hand-integration.md](docs/hand-integration.md)。
+
 ## 6.8 自进化（有界 RSI）架构评估
 
-仓库已有确定性执行/安全内核、版本化 artifact、运行记录、42 条事故记录、
-731 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-57 的事故记录、
+761 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
 **P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、

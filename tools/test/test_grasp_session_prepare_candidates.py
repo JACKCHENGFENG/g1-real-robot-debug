@@ -67,6 +67,9 @@ def test_prepare_cli_accepts_retract_then_forward_descent():
     )
     assert args.descent_retract_x == 0.04
     assert gs.build_parser().parse_args(["prepare"]).descent_retract_x == 0.0
+    staged = gs.build_parser().parse_args(["prepare", "--approach-staging"])
+    assert staged.approach_staging is True
+    assert gs.build_parser().parse_args(["prepare"]).approach_staging is False
 
 
 def test_planner_command_uses_exactly_one_retraction_mode():
@@ -93,3 +96,77 @@ def test_planner_command_uses_exactly_one_retraction_mode():
     assert c40[c40.index("--descent-retract-x") + 1] == "0.0400"
     assert "--target-retract-x" not in c40
     assert "--pre-grasp-retract-x" not in c40
+    assert "--approach-staging" not in c40
+
+    staged = gs._planner_command(
+        0.25, 200, 120.0, 0.20,
+        descent_retract_x=0.04, approach_staging=True,
+    )
+    assert "--approach-staging" in staged
+
+
+def test_prepare_cli_and_command_support_low_side_approach():
+    args = gs.build_parser().parse_args([
+        "prepare", "--side-approach", "--side-right", "0.14",
+        "--side-up", "0.14", "--side-low-up", "0.03",
+    ])
+    assert args.side_approach is True
+    assert args.side_right == 0.14
+    assert args.side_up == 0.14
+    assert args.side_low_up == 0.03
+    default = gs.build_parser().parse_args(["prepare"])
+    assert default.side_approach is False
+    assert default.side_right == 0.14
+
+    cmd = gs._planner_command(
+        0.25, 200, 120.0, 0.15,
+        side_approach=True, side_right=0.14, side_up=0.14,
+        side_low_up=0.03,
+    )
+    assert isinstance(cmd, list)
+    assert "--side-approach" in cmd
+    assert cmd[cmd.index("--side-right") + 1] == "0.1400"
+    assert cmd[cmd.index("--side-up") + 1] == "0.1400"
+    assert cmd[cmd.index("--side-low-up") + 1] == "0.0300"
+    assert "--target-retract-x" not in cmd
+    assert "--descent-retract-x" not in cmd
+    assert "--approach-staging" not in cmd
+
+
+def test_prepare_cli_and_command_support_forward_approach():
+    args = gs.build_parser().parse_args(["prepare", "--forward-approach"])
+    assert args.forward_approach is True
+    assert gs.build_parser().parse_args(["prepare"]).forward_approach is False
+    cmd = gs._planner_command(
+        0.20, 200, 120.0, 0.20,
+        descent_retract_x=0.03, forward_approach=True,
+    )
+    assert "--forward-approach" in cmd
+    assert cmd[cmd.index("--descent-retract-x") + 1] == "0.0300"
+    assert "--side-approach" not in cmd
+
+
+def test_prepare_cli_and_command_support_sag_compensated_grasp_height():
+    """I-55: raise the target above the table to absorb the measured ~13 mm
+    real-arm sag without touching kp/kd or relaxing the 10 mm table guard."""
+    default = gs.build_parser().parse_args(["prepare"])
+    assert default.grasp_height_above_table is None
+    args = gs.build_parser().parse_args(
+        ["prepare", "--grasp-height-above-table", "0.11"]
+    )
+    assert args.grasp_height_above_table == 0.11
+
+    # Omitted when unset: the planner keeps its MuJoCo-validated default 0.10.
+    plain = gs._planner_command(
+        0.20, 200, 120.0, 0.20,
+        descent_retract_x=0.03, forward_approach=True,
+    )
+    assert "--grasp-height-above-table" not in plain
+
+    cmd = gs._planner_command(
+        0.20, 200, 120.0, 0.20,
+        descent_retract_x=0.03, forward_approach=True,
+        grasp_height_above_table=0.11,
+    )
+    assert isinstance(cmd, list)
+    assert cmd[cmd.index("--grasp-height-above-table") + 1] == "0.1100"

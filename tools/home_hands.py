@@ -7,6 +7,16 @@ only if needed, and verifies the measured result against the hand's closed-rest
 target.  A stall (the service says ``grasped``) is reported as a failure:
 for an empty hand that means the fingers are blocked by an object or a jam and
 must not be forced further.
+
+It also reads each finger motor's ``mode`` and ``motorstate`` from the same
+``HandState``.  A healthy motor has ``mode=1, motorstate=0``; a motor that has
+tripped its protection (``mode=0``) cannot move and must not be mistaken for a
+successful close.  Such a hand is reported as a motor fault (exit 3), no close
+command is sent, and the robot needs a power cycle to clear a latched
+protection before it is used again.
+
+Exit codes: 0 home, 2 not home / close failed / object stall, 3 hand motor
+fault (no close command sent, or a fault appeared during the close).
 """
 
 from __future__ import annotations
@@ -14,7 +24,12 @@ from __future__ import annotations
 import argparse
 import time
 
-from g1_moveit.hand_bridge import CLOSED, FINGERS
+from g1_moveit.hand_bridge import (
+    CLOSED,
+    FINGERS,
+    format_motor_faults,
+    motor_faults,
+)
 
 
 def main(argv=None) -> int:
@@ -42,6 +57,9 @@ def main(argv=None) -> int:
         def __init__(self):
             super().__init__("g1_home_hands")
             self.measured = {}
+            self.modes = {}
+            self.motorstates = {}
+            self.faults = {}
             self.stamp = {}
             for side in sides:
                 self.create_subscription(
@@ -50,7 +68,17 @@ def main(argv=None) -> int:
                 )
 
         def _on_state(self, side, msg):
+            modes = [int(m.mode) for m in msg.motor_state]
+            motorstates = [int(m.motorstate) for m in msg.motor_state]
+            try:
+                faults = motor_faults(modes, motorstates)
+            except ValueError as exc:
+                print(f"{side} hand: malformed motor state ({exc})")
+                return
             self.measured[side] = [float(m.q) for m in msg.motor_state]
+            self.modes[side] = modes
+            self.motorstates[side] = motorstates
+            self.faults[side] = faults
             self.stamp[side] = time.monotonic()
 
         def wait_for_states(self):
@@ -83,9 +111,21 @@ def main(argv=None) -> int:
             current = list(node.measured[side])
             target = list(CLOSED[side])
             error = max((abs(a - b) for a, b in zip(current, target)), default=0.0)
+            faults = node.faults.get(side, ())
             print(f"{side} hand current: {[round(v, 3) for v in current]}")
             print(f"{side} hand closed target: {[round(v, 3) for v in target]}")
+            print(f"{side} hand motor modes: {node.modes.get(side)}")
+            print(f"{side} hand motor motorstates: {node.motorstates.get(side)}")
+            print(f"{side} hand motor faults: {format_motor_faults(faults)}")
             print(f"{side} hand max error vs closed rest: {error:.3f} rad")
+            if faults:
+                print(f"{side} hand: MOTOR FAULT ({format_motor_faults(faults)}); "
+                      "the motor is disabled/protected, so the hand cannot be "
+                      "closed.  No command was sent.  A latched protection "
+                      "needs a robot power cycle; re-check mode/motorstate "
+                      "after reboot before using the hand.")
+                rc = max(rc, 3)
+                continue
             if error <= args.tolerance:
                 print(f"{side} hand: already home "
                       f"(<= {args.tolerance:.3f} rad)")
@@ -114,17 +154,31 @@ def main(argv=None) -> int:
             print(f"{side} hand close: success={response.success} "
                   f"message={response.message!r}")
             if not response.success:
-                rc = max(rc, 2)
+                if "hand fault" in str(response.message).lower():
+                    print(f"{side} hand: MOTOR FAULT during close "
+                          f"({response.message}); the hand is not home.")
+                    rc = max(rc, 3)
+                else:
+                    rc = max(rc, 2)
                 continue
 
             time.sleep(0.3)
             node.fresh(side)
             current = list(node.measured[side])
+            faults = node.faults.get(side, ())
             error = max(
                 (abs(a - b) for a, b in zip(current, target)), default=0.0
             )
             print(f"{side} hand after close: {[round(v, 3) for v in current]}")
-            if error > args.tolerance or "grasped" in response.message.lower():
+            print(f"{side} hand motor faults after close: "
+                  f"{format_motor_faults(faults)}")
+            if faults:
+                print(f"{side} hand: MOTOR FAULT after close "
+                      f"({format_motor_faults(faults)}); this is not a "
+                      "successful hand home.  Inspect/power-cycle the robot "
+                      "before using the hand again.")
+                rc = max(rc, 3)
+            elif error > args.tolerance or "grasped" in response.message.lower():
                 print(f"{side} hand: fingers did not reach the closed rest "
                       f"(max error {error:.3f} rad; service reported "
                       f"{response.message!r}).  This is an object/jam stall, "

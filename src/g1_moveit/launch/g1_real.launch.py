@@ -91,6 +91,8 @@ LAUNCH_ARGS = (
     ("gravity_waist", "false", "with gravity_ff, also feed gravity torque at waist joints 12-14"),
     ("gravity_scale", "1.0", "scale in (0, 1] on the model gravity feed-forward"),
     ("hand", "true", "start the Dex3 hand bridge"),
+    ("hand_close_velocity", "0.5",
+     "Dex3 finger closing speed, rad/s (opening stays at 1.0)"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
 )
@@ -192,7 +194,10 @@ def _launch_setup(context: LaunchContext) -> list:
     )
 
     hand_bridge = ExecuteProcess(
-        cmd=_node("hand_bridge"),
+        cmd=_node("hand_bridge") + [
+            "--ros-args", "-p",
+            f"close_velocity:={arg['hand_close_velocity']}",
+        ],
         output="screen",
         emulate_tty=True,
         env=child_env,

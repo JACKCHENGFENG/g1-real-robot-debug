@@ -12,7 +12,7 @@
 | 型号 | Dex3-1，每只手 **7 个电机**（三指：拇指 3 + 中指 3? 实际是 2+2+3） |
 | 关节 | `thumb_0/1/2`、`middle_0/1`、`index_0/1` |
 | 控制方式 | 位置控制（`q` + `kp`/`kd`），无力矩接口 |
-| 触觉 | `press_sensor_state`：12 通道压力 + 12 通道温度 + `lost` 标志 |
+| 触觉 | `press_sensor_state`：9 个模块 ×（12 通道压力 + 12 通道温度 + `lost`）；每手 33 路有效压力通道（其余 75 路恒 30000） |
 | 在手不在 `/lowstate` 里 | `/lowstate` 有 **35** 个电机槽，只有 **0–28** 是真的；29–34 全是 0 且 `mode=0` |
 
 > **这一点最容易搞错**：手是独立的 DDS 设备，不是 `/lowstate` 的第 29–35 号电机。
@@ -112,18 +112,21 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | `grasped: fingers stalled 0.42 rad short of the closed pose` | **夹到了**，且被挡住 |
 | `closed without contact (err 0.06 rad)` | 合拢到底，手是空的 |
 | `open (err 0.15 rad)` | 张开完成（残留误差见下） |
+| `open (err 0.15 rad); hand fault present: thumb_2 (index 2) mode=0 motorstate=512` | 张开完成，但仍有电机处于保护/禁用（`success=True`，用于 `--release-hand` 先释放其余手指） |
+| `hand fault: thumb_2 (index 2) mode=0 motorstate=512` | **电机保护/禁用**：`success=False`，不算夹住，也不算合手完成 |
 | `timeout after …` | 没在预算时间内收敛，`success=False` |
 
 ### 安全设计
 
 | 机制 | 行为 |
 |---|---|
-| 斜坡限速 | `max_velocity=1.0 rad/s`，每拍最多走 `v/rate` |
+| 斜坡限速 | 张开 `max_velocity=1.0 rad/s`；合拢默认 `close_velocity=0.5 rad/s`（launch 参数 `hand_close_velocity`，I-57 降低合拢冲击） |
 | 起点从实测 | 第一条命令用**实测 q**，不会跳 |
 | 限位钳制 | 所有目标按 URDF 限位裁剪 |
-| 超时预算 | `行程 / vmax + still_time + 1s`，上限 `grasp_timeout=8s` |
+| 超时预算 | `行程 / 当前动作速度 + still_time + 1s`，上限 `grasp_timeout=8s` |
 | 空闲不发布 | 不动的时候**一条命令都不发**，节点挂了手就停在原地 |
 | 单发独占 | 一次只能有一个动作，重复调用返回 `busy` |
+| 电机故障检测 | 读 `motor_state[i].mode/motorstate`；`mode!=1` 或 `motorstate!=0` 即 fault。动作中**新出现**故障立即中止并报 `hand fault: …`（`success=False`），不会报 `grasped`；带既有故障合拢时仍会合健康手指（供 retrace 用），但结束时按 hand fault 报失败 |
 
 ### 夹住检测（重要）
 
@@ -136,6 +139,49 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 > 并且要**持续** `stall_time=0.25 s` 才算数。
 
 两个条件都要，且要持续 —— 只判误差会把“起步时指令跑在前面”误判成夹住。
+
+### 电机保护 / 手故障（I-57，2026-12-21 真机）
+
+2026-12-21 第三次前向真机合手时，右手 `thumb_2` 被触发保护：
+`mode=0, motorstate=512`，`q` 停在约 `-0.15`（闭合目标是 `-1.622`），其余 6 指
+仍 `mode=1, motorstate=0` 且合到闭合位。旧版 `hand_bridge` 只看位置 stall，
+因此把这次合手报成 `grasped: fingers stalled 1.07 rad short`；`grasp_session`
+也把它当成 `EXECUTE_OK`。实际中/食指已合空、拇指没有参与，瓶子没有被夹住。
+
+- **健康判据**：`HandState.motor_state[i].mode == 1` 且 `motorstate == 0`
+  （与 `arm_health` 对臂电机的约定一致）；任何其他值都视为 fault。
+  `motor_state` 顺序同 `FINGERS`（`thumb_0, thumb_1, thumb_2, middle_0,
+  middle_1, index_0, index_1`）。
+- **保护锁存不会自恢复**：`mode=0/motorstate=512` 在后续 open/close 命令后
+  仍保持；`HandState.error`、`power_v/a` 都是 0，`tau_est` 是无效值，
+  不能靠它们判断。需要**断电重启**清锁存；重启后先只读检查
+  `mode/motorstate`，`thumb_2` 回到 `mode=1, motorstate=0` 才可继续。
+- **代码防线**：
+  1. `hand_bridge`：动作中检测到新 fault 立即以 `hand fault: …` 中止
+     （`success=False`）；若合拢结束时仍有 fault（包括动作开始前就存在），
+     同样报 `hand fault: …` 且 `success=False`，绝不报 `grasped`。
+     带既有 fault 时仍会驱动健康手指到目标——这是 retrace 在反向接近前
+     把中/食指合上的需要（张着手接近 rest 可能碰到髋，I-22）。
+     张开允许带既有 fault（`success=True` + 消息注明），供 `--release-hand`
+     释放物体。
+  2. `run_live_grasp`：订阅 `/dex3/right/state`，startup 和每次合手前/后检查
+     `mode/motorstate`；合手前已有 fault 直接拒绝发送，startup 有 fault
+     直接失败（不会先走接近再合手）。
+  3. `tools/home_hands.py`：读同一状态；有 fault 时拒绝发合手命令，
+     返回 **exit 3**（普通未 home / stall 是 exit 2）。`return_right_arm.sh`
+     即使 `home_hands` 失败也会先刷新 `current_pose.json`/`current_hands.json`
+     再以该退出码结束（避免下次 preflight 夹具过期）。
+  4. `tools/save_hand_state.py` 把 `motor_modes`、`motorstates`、`motor_faults`
+     写入 `current_hands.json`；`prepare` 的 `_check_closed_hand` 与
+     `tools/ai_preflight.py` 会把非空 `motor_faults` 当作 blocker。
+  5. `staged_executor`：retrace 计划里 `close` 步遇到 `hand fault` 时只告警并
+     继续把臂沿原路 retrace 回 rest（`hand_fault_tolerable_during_retrace`），
+     因为在此中止会把臂留在非 rest；前进计划或普通 stall 仍失败。
+  6. `grasp_session.execute`：live 失败时根据输出里的 `right hand open:` /
+     `right hand close:` 阶段标记决定失败回位是否带 `--release-hand`
+     （手已在低位开/合过才先开手释放；早期接近失败仍用闭手 retrace）。
+- **合手更温和**：`close_velocity` 默认由 `1.0` 降到 `0.5 rad/s`（张开仍
+  `1.0 rad/s`），减少手指/拇指撞上瓶子的冲击；触觉仍用于确认实际接触。
 
 ---
 
@@ -199,3 +245,48 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | 动作 1 ms 就返回 `closed without contact` | 旧版本 bug：第一拍 `commanded == measured` 使误差为 0。已有回归测试 `test_settled_never_fires_before_the_ramp_finishes` |
 | `timeout` 但手指其实动了 | `grasp_timeout` 太小；现在是按行程动态预算 |
 | 手不动但没报错 | 检查 `mode` 位域是否为 `i | 0x10` |
+| 某指不动、`q` 停在半路、`grasped` 仍出现 | 查 `/dex3/<side>/state` 的 `motor_state[i].mode/motorstate`；`mode=0`/`motorstate=512` 是保护锁存。断电重启清锁存；`mode=0` 时不要发合手命令或硬掰（I-57） |
+| 合手后 `hand_bridge` 返回 `hand fault: …` | 保护触发，`success=False`；`run_live_grasp` 会按失败处理并触发同栈回位；先只读确认电机状态，必要时断电重启 |
+| `home_hands` 退出码 3 | 手电机 fault（不是普通 stall/未 home）；看输出里的 `motor faults:`；先断电重启并复核 `mode/motorstate` |
+| 回位后 `current_pose/current_hands` 仍是旧值 | 旧版 `return_right_arm.sh` 在 `home_hands` 失败时会提前退出；I-57 已改为先刷新夹具再退出，必要时手动 `save_pose.py`/`save_hand_state.py` |
+
+---
+
+## 9. 触觉阵列（`press_sensor_state`，2026-12-21 补充）
+
+- 触觉在 `HandState.press_sensor_state` 里，随 `/dex3/{left,right}/state` 一起发布：
+  **9 个模块 ×（12 路压力 + 12 路温度 + `lost` 标志）**。外部资料称 Dex3-1 触觉版
+  单手有 33 个压感点（指尖/指腹/掌）；本机实测也是 **每手 33 路有效**（活跃通道
+  约 101,800–103,500 原始计数，其余 75 路恒为 30000），温度 20–24 °C，
+  `lost` 约 1612 且基本不增长。**数据是未标定的原始计数，不是 N/Pa**。
+- **2026-12-21 真机验证**：手在 rest 闭手姿势时从外面按手指，压力只有约 +100 计数
+  的缓慢漂移（触觉垫朝内、没被加载）；把食指/中指**轻轻掰开**、再按压拇指/食指
+  指腹或掌心时，压力明显响应：20 个通道变化 ≥100，最大
+  **module 6 ch0 +17,400**（101,920→119,320）、module 6 ch2 +10,664、
+  module 3 ch6 +8,568、module 8 ch9 +2,928、module 7 ch11 +2,328，松开后回到基线；
+  同期电机 q 也对应变化（index_0/1、middle_0/1 约 14.5–16 s 被掰开，thumb_1 约
+  18.3 s 移动）。`lost` 25 s 内只 +1。**结论：触觉可用，可做接触/滑脱检测**；但
+  模块↔手指的精确映射还要逐个手指单独按一次确认，且要用相对基线的变化量而不是绝对值。
+- 当前 `hand_bridge` **只读 `motor_state`**，不读也不记录 `press_sensor_state`；
+  合手判断仍是位置误差 + 速度归零的 stall。2026-12-21 真机合手时返回
+  `grasped: fingers stalled 0.96 rad short`，但用户观察到**瓶子在手指闭合时滑落**：
+  stall 只说明手指被挡住，不等于夹稳；闭合后的实测手态也显示并非所有手指都合到
+  闭合目标。
+- 只读探针：`tools/read_hand_tactile.py`（订阅 `/dex3/{left,right}/state`，不发任何
+  命令，不需要起臂栈；`--watch 25` 可录一段 10 Hz 压力时间线，输出变化最大的通道）：
+
+  ```bash
+  python3 tools/read_hand_tactile.py --side right --samples 3 \
+      --out log/g1_agent/hand_tactile_baseline.json
+  ```
+
+  先在手臂静止时抓一次 baseline，再用手轻压指尖/指腹（或空合一次）再抓一次，比较
+  哪些通道的压力变化、`lost` 是否增长，即可判断这台机器的触觉是否可用。注意闭手时
+  指腹朝内，从外面按手指可能加载不到传感器；掰开手指或按压指腹/掌心才会明显响应。
+- 待办：确认触觉可用后，在合手过程中连续记录压力（可给探针加 watch 模式），用压力
+  上升/跌落判断接触与滑脱；同时回位逻辑在手里有物体或瓶子滑落时不能用静态瓶子做
+  碰撞校验（先开手释放再 retrace，或加受限的带物体回位模式）。
+  2026-12-21 已实现 `--release-hand`（先开手释放再同栈 retrace，不携带物体）和
+  触觉 watch；尚未把触觉实时接入合手成功判据，也未做模块↔手指的精确映射。
+  下一次真机合手前应先用触觉确认接触，并结合 `motor_state` 判据避免再次触发
+  拇指保护（I-57：合手速度已降到 0.5 rad/s）。

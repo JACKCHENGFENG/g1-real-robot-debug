@@ -275,6 +275,19 @@ def main(argv=None) -> int:
                     live_all[n] = v
         saved_pose = json.loads((FIXTURES / "current_pose.json").read_text())["q"]
         saved_hands = json.loads((FIXTURES / "current_hands.json").read_text())
+        saved_motor_faults = saved_hands.get("motor_faults") or {}
+        for side in ("left", "right"):
+            faults = saved_motor_faults.get(side) or []
+            if faults:
+                blockers.append(
+                    f"{side} hand motor fault(s) in current_hands.json: "
+                    + "; ".join(str(fault) for fault in faults)
+                    + ".  A motor with mode!=1 or motorstate!=0 is "
+                    "disabled/protected and cannot close; do not use or close "
+                    "the hand.  Power-cycle the robot to clear a latched "
+                    "protection, then refresh current_hands.json and re-check "
+                    "mode/motorstate."
+                )
         deviation, joint = _compare(
             list(ik.ORDER), saved_pose, live_all, "current_pose.json"
         )
