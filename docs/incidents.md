@@ -2636,6 +2636,51 @@ wind-up 第一步与 200 mm guard，又保持 98 mm 接近间隙与侧向可见�
 
 ---
 
+## I-60｜标准混合方案复验：瓶位更近时 `side_up=0.18`，用户确认“夹住并保持稳定”
+
+**2026-12-21 21:46–21:52（真机；标准混合方案第二次完整执行，首次得到操作者“夹住了”确认）**
+
+- 场景（21:46:51）：瓶心 `(0.35807,-0.03622)`，表 z `-0.03462`。
+- 因瓶位比 21:12 又近约 17 mm，`side_up=0.20` 时前向 pre-grasp IK 无解；
+  改用 **`side_up=0.18`**，其余同标准（前向 staging wind-up、200 mm guard、
+  右侧横移 140 mm、`side_low_up=0`）。`grasp_session.side_approach_margin`
+  仍取 200 mm（`forward_approach=True`）。
+- 计划 artifact `9bd7551db555`；目标 `[0.3496,-0.0814,0.0801]`；q_pre
+  `[-0.799,-0.785,-0.282,-0.052,1.332,1.550,-0.650]`；q_g
+  `[-0.353,-0.227,0.319,-0.054,0.660,0.783,-0.612]`；侧低位
+  `[0.3496,-0.2214,0.0801]`；第一步 wind-up
+  `q=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]`。
+- 规划：接近 13 段 / 34.92 s；下探+横移 3 段 / 9.96 s；MuJoCo 闭手接近
+  最小桌隙 **109.6 mm**、开手下探 38.5 mm；回放 **lift 73.5 mm / tilt 14.8°**，
+  三指接触、最大穿透 1.7 mm。
+- 真机执行（同标准 flags，`--post-run-hold-s 5`）：
+  - 接近 19 臂段 / 92.8 s，右臂峰值 **68 °C**；q_pre 残差 78.3 mrad（≤0.08
+    容差）；张手 `open (err 0.05)`；右侧下降 + 横移全部成功（末端误差 20.3 mrad）。
+    期间 live scene 橙盖始终可读，桌面/瓶心修正正常。
+  - 合手：`grasped: fingers stalled 0.35 rad short; backing off to contact +
+    0.25 rad preload`；5 s 保持时手态 `thumb_1 −0.155, thumb_2 −0.503,
+    middle_0 0.537, middle_1 0.687, index_0 0.798, index_1 0.918`（稳定 5 s）；
+    合手前/后/保持后 7 指全 `mode=1, motorstate=0`，**无 thumb fault**；
+    `EXECUTE_OK` 在保持完成后打印。
+  - 用户目视确认：**“夹住了，保持稳定”**（首次确认的稳定夹持；本次仍无抬升）。
+  - 回位：`--release-hand` 开手（err 0.06）→ retrace 成功 → `return_right_arm.sh`
+    **exit 0**；右臂 rest **9.1 mrad**、手回闭合 rest；`home_hands` 通过；
+    preflight 无 blocker；栈停、视频恢复；右臂 52 °C。
+- 触觉：合手/保持窗口（21:51–21:52）**无明显压力变化**（所有相关通道 <100
+  counts）；在 21:49:07（wind-up 初、手还在 rest 附近）`module 7` 出现一次
+  异常跳变（多个恒 30000 通道瞬间到 340k–426k、`lost` +1410，随后恢复，q 无
+  变化），更像该模块传感器/遥测瞬时异常，不是接触。**触觉仍不能作为夹持
+  判据**；module 7 异常待后续单独排查。
+- 现场记录：本次 execute 的 `current_hands/current_pose` 已刷新；失败回位脚本
+  刷新 `right_return_*`；当前 `tools/fixtures/moveit_plan_staged.json` 是本次
+  计划 `9bd7551db555`（瓶位已可能被推近，下次必须重新 prepare）。
+
+**证据**：`log/g1_agent/evidence_2026-12-21_hybrid_grasp2_confirmed/`
+（plan/scene/preview/live_session/execute.log/prepare.log/触觉）；
+run `log/runs/20261221T124843Z-grasp_execute-126040-f1993b`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

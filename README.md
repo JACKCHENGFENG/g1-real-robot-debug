@@ -249,24 +249,30 @@ I-47–I-50。
 [docs/incidents.md](docs/incidents.md) I-57 与
 [docs/hand-integration.md](docs/hand-integration.md)。
 
-**2026-12-21 晚间进展（I-58/I-59；当前抓取标准 = 混合方案）**：手部控制新增
+**2026-12-21 晚间进展（I-58/I-59/I-60；当前抓取标准 = 混合方案）**：手部控制新增
 接触限力 `close_max_lead=0.35 rad`、`grasped` 后回退 `grasp_hold_preload=0.25 rad`，
 并把 `--post-run-hold-s` 移入 `run_live_grasp` 做保持期手电机监控。21:17
 混合方案（前向 wind-up 上桌 + 右侧高位 pre-grasp + 右侧低位横移）真机完整
 跑通：合手报 `grasped ... 0.35 rad short; backing off to contact + 0.25 rad
 preload`，5 s 保持期 7 指全 `mode=1/motorstate=0`、无 thumb fault；
-`return_right_arm.sh` exit 0、rest 9.5 mrad；右臂峰值 70 °C。**没有抬升**，
-瓶子被推近约 19 mm（是否夹稳需目视/后续抬升确认）。纯前向两次尝试均安全
+`return_right_arm.sh` exit 0、rest 9.5 mrad；右臂峰值 70 °C。21:51 标准复验
+（瓶位更近，`side_up` 0.20→0.18；仍 200 mm guard、wind-up 第一步）：接近
+19 臂段 / 92.8 s、右臂峰值 68 °C；合手保持 5 s 手态稳定、7 指全健康无
+thumb fault；**用户目视确认“夹住了，保持稳定”**；回位 exit 0、rest 9.1 mrad、
+preflight 无 blocker。**没有抬升**；合手保持窗口触觉无变化，21:49:07
+`module 7` 出现一次异常跳变（30k→340–426k、lost +1410，随后恢复），疑为
+该模块瞬时异常，待查。纯前向两次尝试均安全
 中止、未到合手（① `/lowstate` stale 1 s；② 手掌遮挡橙盖使 descent pre-plan
 失败），**不再真机测试**；右臂第二次峰值 78 °C。标准 prepare 命令见
-[docs/incidents.md](docs/incidents.md) I-58/I-59。全仓 **770 passed**；
-机器人当前栈停、右手健康闭合、右臂 rest 8.8 mrad、最高 51 °C、视频 on。
-证据：`log/g1_agent/evidence_2026-12-21_hybrid_grasp/`、
-`log/g1_agent/evidence_2026-12-21_forward_attempts/`。
+[docs/incidents.md](docs/incidents.md) I-58/I-59/I-60。全仓 **770 passed**；
+机器人当前栈停、右手健康闭合、右臂 rest 9.1 mrad、最高 52 °C、视频 on。
+证据：`log/g1_agent/evidence_2026-12-21_hybrid_grasp2_confirmed/`（21:51 确认
+成功）、`evidence_2026-12-21_hybrid_grasp/`（21:17 首次）、
+`evidence_2026-12-21_forward_attempts/`。
 
 ## 6.8 自进化（有界 RSI）架构评估
 
-仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-59 的事故记录、
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-60 的事故记录、
 770 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。

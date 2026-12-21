@@ -10,7 +10,7 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-21 21:45，I-58/I-59：混合方案真机合手 + 5 s 保持无故障；纯前向两次安全中止；标准定为混合方案；770 passed）**：
+> **最新（2026-12-21 21:55，I-58/I-59/I-60：标准混合方案复验，用户确认“夹住了，保持稳定”；770 passed）**：
 > - **标准抓取方案 = 混合**：前向 staging（第一步 wind-up
 >   `q=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]`）→ 右侧高位 pre-grasp
 >   （右 140 mm、上 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度，
@@ -19,7 +19,17 @@
 >   backing off to contact + 0.25 rad preload`、5 s 保持期 7 指全
 >   `mode=1/motorstate=0`、**无 thumb fault**、`return_right_arm.sh` exit 0、
 >   rest 9.5 mrad。**没有抬升**；瓶子被推近约 19 mm（21:12 `(0.3746,-0.0260)`
->   → 21:30 `(0.3592,-0.0399)`）；是否夹稳需目视/后续抬升确认。
+>   → 21:30 `(0.3592,-0.0399)`）。
+> - **21:51 标准复验（I-60，成功）**：瓶位更近 `(0.3581,-0.0362)`，`side_up=0.20`
+>   时前向 pre-grasp IK 无解 → 用 **`side_up=0.18`**（其余同标准，仍 200 mm
+>   guard、wind-up 第一步）；计划 `9bd7551db555`；接近 19 臂段 / 92.8 s、右臂峰值
+>   68 °C；合手 `0.35 rad short; backing off to 0.25 rad preload`；5 s 保持手态
+>   `thumb_1 −0.155 / thumb_2 −0.503 / middle_0 0.537 / middle_1 0.687 /
+>   index_0 0.798 / index_1 0.918`，7 指全 `mode=1/motorstate=0`、无 fault；
+>   **用户目视确认“夹住了，保持稳定”**（首次确认的稳定夹持；仍无抬升）；
+>   回位 exit 0、rest 9.1 mrad、手 home、preflight 无 blocker。触觉在合手/保持
+>   窗口无变化；21:49:07 `module 7` 出现一次异常跳变（30k→340–426k、lost +1410，
+>   随后恢复、q 不变），疑为该模块瞬时异常，待查。
 > - **手控制（I-58）**：`hand_bridge` 现有 `close_velocity=0.5`、
 >   `close_max_lead=0.35`、`grasp_hold_preload=0.25`；`grasped` 后回退到
 >   “接触位 + 0.25 rad 预压”；`run_live_grasp --post-grasp-hold-s` 在保持期持续
@@ -31,16 +41,16 @@
 >   （实际桌面间隙 104.8 mm）；右臂峰值 78 °C。
 > - **标准 prepare/execute**：见 [docs/incidents.md](docs/incidents.md) I-58/I-59；
 >   prepare 必须用 `--forward-approach --side-approach --side-right 0.14
->   --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.115`；每次瓶位
->   变化重新 prepare/展示/确认。当前 `tools/fixtures/moveit_plan_staged.json`
->   是 21:30 的前向尝试计划（非标准），标准计划在
->   `log/g1_agent/evidence_2026-12-21_hybrid_grasp/`。
-> - **机器人状态（21:41）**：已停止真机尝试；栈停、`g1_arm_example off`、
+>   --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.115`；瓶位较近
+>   导致 0.20 的 pre-grasp IK 无解时改用 `--side-up 0.18`（I-60）；每次瓶位变化
+>   重新 prepare/展示/确认。当前 `tools/fixtures/moveit_plan_staged.json` 是
+>   21:51 的 `9bd7551db555` 计划（瓶位可能已被推近，下次必须重测重规划）。
+> - **机器人状态（21:54）**：已停止真机尝试；栈停、`g1_arm_example off`、
 >   `video_hub_pc4 on`、`ai_sport on`；右手健康闭合（误差 0.018 rad、无故障）、
->   右臂 rest 8.8 mrad、最高 51 °C；无需断电。全仓 **770 passed**，
->   `g1_moveit` 已重建；证据在
->   `log/g1_agent/evidence_2026-12-21_hybrid_grasp/` 与
->   `log/g1_agent/evidence_2026-12-21_forward_attempts/`。
+>   右臂 rest 9.1 mrad、最高 52 °C；无需断电。全仓 **770 passed**，`g1_moveit`
+>   已重建；证据在 `log/g1_agent/evidence_2026-12-21_hybrid_grasp2_confirmed/`
+>   （21:51 确认成功）、`evidence_2026-12-21_hybrid_grasp/`（21:17 首次）与
+>   `evidence_2026-12-21_forward_attempts/`。
 > **此前（2026-12-21 20:20，I-51..I-57：前向 `h=0.115` 真机到合手、`--release-hand` 回位、触觉探针、右手拇指保护与手故障防线；761 passed）**：
 > - **真机进展**：`--grasp-height-above-table 0.115` 使前向接近/回撤下降/最后
 >   30 mm 全部成功（前两次 14:01 `h=0.10` 被桌面 guard 拦、14:29 `h=0.115` 合手
