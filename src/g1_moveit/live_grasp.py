@@ -122,6 +122,7 @@ from .runtime_guard import (
     fetch_live_scene,
     is_anchor_occlusion_error,
     is_bottle_outlier_error,
+    is_live_scene_timeout_error,
     live_scene_hint,
     table_guard_candidates,
     validate_live_scene,
@@ -407,6 +408,16 @@ def build_parser() -> argparse.ArgumentParser:
              "saved intermediate checkpoints; all table guards, segment "
              "limits, live-scene gates and motion guards stay active",
     )
+    p.add_argument(
+        "--forward-stage-checkpoints", action="store_true",
+        help="use only the forward-approach staging poses (wind-up, forward "
+             "lift, rise above table) plus q_pre as approach checkpoints "
+             "instead of every saved segment endpoint.  Keeps the plan's four "
+             "approach legs, all table guards, segment limits, live-scene "
+             "gates and motion guards; requires a plan prepared with "
+             "--forward-approach and is mutually exclusive with "
+             "--direct-approach",
+    )
     p.add_argument("--hand-tolerance", type=float,
                    default=_SAFETY.live_hand_rest_tolerance_rad,
                    help="max rad the live right hand may differ from the "
@@ -507,10 +518,17 @@ def build_parser() -> argparse.ArgumentParser:
 def _print_recipe(plan: Mapping, recipe: Mapping) -> None:
     target = plan["target"]
     checkpoints = recipe["approach_checkpoints"]
+    checkpoint_labels = list(recipe.get("approach_checkpoint_labels") or [])
     print(f"arm recipe: {len(checkpoints)} approach checkpoint(s), "
           f"right hand closed")
     for index, q in enumerate(checkpoints):
         label = "q_pre" if index == len(checkpoints) - 1 else f"checkpoint {index + 1}"
+        if (
+            index < len(checkpoint_labels)
+            and checkpoint_labels[index]
+            and checkpoint_labels[index] != label
+        ):
+            label = f"{label} ({checkpoint_labels[index]})"
         print(f"  {label}: {[round(float(v), 3) for v in q]}")
     print(f"  q_g:      {[round(float(v), 3) for v in recipe['q_g']]}")
     print(f"  grasp pose xyz: "
@@ -1253,6 +1271,7 @@ class LiveGraspNode(Node):
         live = None
         metrics = None
         scene = None
+        timeout_retried = False
         for attempt in range(attempts):
             try:
                 live = fetch_live_scene(
@@ -1279,9 +1298,24 @@ class LiveGraspNode(Node):
                     _is_descent_label(label)
                     and is_bottle_outlier_error(exc)
                 )
+                timeout_error = is_live_scene_timeout_error(exc)
                 retryable = (
                     is_anchor_occlusion_error(exc) or descent_outlier
                 )
+                if timeout_error and not timeout_retried and attempt + 1 < attempts:
+                    # A slow/occluded measurement or a request queued behind
+                    # the during-motion watcher can exceed one timeout.  Try
+                    # the same measurement once more; every gate still runs on
+                    # the returned scene and a second timeout still fails.
+                    timeout_retried = True
+                    print(
+                        f"  live scene ({label}): request timed out; retrying "
+                        f"once after {retry_delay:.2f}s"
+                    )
+                    self._refresh_arm_health_after_blocking(label)
+                    if retry_delay > 0.0:
+                        time.sleep(retry_delay)
+                    continue
                 if (
                     attempt + 1 < attempts
                     and retryable
@@ -2689,6 +2723,43 @@ def direct_approach_recipe(recipe: Mapping) -> Dict:
     return patched
 
 
+def forward_stage_recipe(recipe: Mapping) -> Dict:
+    """Return a recipe copy using the forward staging poses as checkpoints.
+
+    The prepared plan's four approach legs are rest -> wind-up -> forward
+    lift -> rise above table -> q_pre.  Using only those leg endpoints as fixed
+    checkpoints removes the many per-<=0.45 rad planning holds while the live
+    runner still plans each leg from the measured pose, splits every plan into
+    the same bounded pieces, and re-checks the scene/guard/start before every
+    piece.
+    """
+    stages = [list(q) for q in recipe.get("forward_stage_checkpoints") or []]
+    labels = [str(label) for label in recipe.get("forward_stage_labels") or []]
+    if not stages:
+        raise LiveGraspError(
+            "plan has no forward stage poses; use a plan prepared with "
+            "--forward-approach or keep the saved checkpoints"
+        )
+    q_pre = list(recipe["q_pre"])
+    checkpoints: List[List[float]] = []
+    checkpoint_labels: List[str] = []
+    for index, q in enumerate(stages):
+        if lp.max_abs_difference(q, q_pre) <= 1e-3:
+            continue
+        if checkpoints and lp.max_abs_difference(checkpoints[-1], q) <= 1e-3:
+            continue
+        checkpoints.append(q)
+        checkpoint_labels.append(
+            labels[index] if index < len(labels) else f"forward stage {index + 1}"
+        )
+    checkpoints.append(q_pre)
+    checkpoint_labels.append("q_pre")
+    patched = dict(recipe)
+    patched["approach_checkpoints"] = checkpoints
+    patched["approach_checkpoint_labels"] = checkpoint_labels
+    return patched
+
+
 def _print_session_summary(session: MotionSession) -> None:
     snapshot = session.snapshot()
     print(
@@ -2715,6 +2786,13 @@ def _write_session_report(path: Path, session: MotionSession) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.direct_approach and args.forward_stage_checkpoints:
+        print(
+            "--direct-approach and --forward-stage-checkpoints are mutually "
+            "exclusive",
+            file=sys.stderr,
+        )
+        return 2
     if args.live_table_margin < DEFAULT_TABLE_MARGIN_M - 1e-9:
         print(
             "live table safety floor must be at least "
@@ -2837,6 +2915,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     if args.direct_approach:
         recipe = direct_approach_recipe(recipe)
+    elif args.forward_stage_checkpoints:
+        try:
+            recipe = forward_stage_recipe(recipe)
+        except LiveGraspError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
 
     print(f"plan: {args.plan}")
     print(f"scene gate: scene_age={report['scene_age_s']:.1f}s, "
@@ -2876,6 +2960,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.direct_approach:
         print("direct approach mode: saved intermediate checkpoints skipped; "
               "target is q_pre only (all guards unchanged)")
+    elif args.forward_stage_checkpoints:
+        print(
+            "forward-stage checkpoint mode: "
+            f"{len(recipe['approach_checkpoints'])} checkpoint(s) = forward "
+            "staging poses + q_pre; saved per-segment checkpoints skipped; "
+            "all guards and per-piece limits unchanged"
+        )
     if not args.yes:
         print("DRY RUN -- no arm or hand command was sent.")
         return 0

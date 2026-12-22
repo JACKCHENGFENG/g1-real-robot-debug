@@ -13,7 +13,23 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-> **最新（2026-12-21 21:55，I-58/I-59/I-60；770 passed）**：**当前抓取标准 = 混合
+> **最新（2026-12-22 13:45，I-61；783 passed）**：新增
+> `execute --forward-stage-checkpoints`（接近只用前向 4 阶段点：wind-up →
+> forward lift → rise above table → `q_pre`，不再逐段端点重规划；所有
+> live scene/guard/start/片段限制/MotionGuard/温度/手电机门禁不变）。13:27
+> 新场景瓶心 `(0.43073, 0.04988)`（较 21:46 移动约 113 mm），计划
+> `29384bf006a6`；13:30 真机（用户确认 4 检查点 + `--handover-rest-tolerance
+> 0.14`）：**接近 11 段 / 62.6 s**（21:51 为 19 段 / 92.8 s），右臂峰值
+> 59 °C，到达 `q_pre` 残差 40.5 mrad，张手 + `descent_side` 两片成功；
+> **随后 `descent pre-plan` live scene 5 s 超时中止**，未合手/未夹持；
+> 自动回位成功（rest 9.8 mrad、右 44 °C、栈停、视频恢复）。已加
+> `execute --scene-timeout`（2–30 s）和 live scene 超时一次重试；下次建议
+> `--forward-stage-checkpoints --scene-timeout 10`。**4 检查点接近已真机验证，
+> 完整抓取待重试**；机器人约 13:40 起有线不可达（控制 PC `enp7s0f1`
+> DOWN/NO-CARRIER），先检查电源/网线；上线后按需重新 `prepare` 并重新展示
+> 数字、等明确确认。详见 `docs/incidents.md` I-61。
+>
+> **此前（2026-12-21 21:55，I-58/I-59/I-60；770 passed）**：**当前抓取标准 = 混合
 > 方案**（前向 wind-up 上桌 + 右侧高位 pre-grasp + 右侧低位横移）。21:17
 > 真机完整跑到合手+5 s 保持：`grasped ... 0.35 rad short; backing off to
 > contact + 0.25 rad preload`，保持期 7 指全 `mode=1/motorstate=0`、无 thumb

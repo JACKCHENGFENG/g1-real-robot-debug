@@ -191,6 +191,65 @@ def _segment_checkpoints(stage: Mapping, label: str) -> List[List[float]]:
     return checkpoints
 
 
+def _forward_stage_checkpoints(
+    target: Mapping,
+    saved_checkpoints: Sequence[Sequence[float]],
+    q_pre: Sequence[float],
+) -> tuple[List[List[float]], List[str]]:
+    """Extract the forward-approach staging poses as optional coarse checkpoints.
+
+    ``moveit_plan_staged.py --forward-approach`` records three leg targets in
+    ``target.forward_stage_q`` (wind-up, forward lift, rise above table); the
+    fourth leg ends at ``q_pre``.  Those poses are the intended phase
+    boundaries of the prepared path.  Keeping them lets the live runner plan
+    one OMPL leg per phase instead of replanning to every <=0.45 rad segment
+    endpoint, without changing any guard or segment limit.
+
+    Only poses that are actually on the saved approach path are accepted: a
+    stage target that is farther than 50 mrad from every saved checkpoint (or
+    from ``q_pre``) would be an unchecked new target.
+    """
+    raw = target.get("forward_stage_q")
+    if raw is None:
+        return [], []
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise RecipeError("target.forward_stage_q is not a list")
+    raw_labels = target.get("forward_stage_labels")
+    if raw_labels is None:
+        raw_labels = [f"forward stage {i + 1}" for i in range(len(raw))]
+    if (
+        not isinstance(raw_labels, Sequence)
+        or isinstance(raw_labels, (str, bytes))
+        or len(raw_labels) != len(raw)
+    ):
+        raise RecipeError(
+            "target.forward_stage_labels must be a list matching "
+            "target.forward_stage_q"
+        )
+    if not raw:
+        return [], []
+    candidates = [list(q) for q in saved_checkpoints] + [list(q_pre)]
+    stages: List[List[float]] = []
+    labels: List[str] = []
+    for index, item in enumerate(raw):
+        q = _vector(
+            item, len(RIGHT_ARM_JOINTS), f"target.forward_stage_q[{index}]"
+        )
+        nearest = min(max_abs_difference(q, c) for c in candidates)
+        if nearest > 0.05 + 1e-9:
+            raise RecipeError(
+                f"target.forward_stage_q[{index}] is {nearest:.3f} rad off "
+                "the saved approach path; refusing to use it as a checkpoint"
+            )
+        if stages and max_abs_difference(stages[-1], q) <= 1e-3:
+            continue
+        if max_abs_difference(q, q_pre) <= 1e-3:
+            continue
+        stages.append(q)
+        labels.append(str(raw_labels[index]))
+    return stages, labels
+
+
 def extract_recipe(plan: Mapping) -> Dict:
     """Validate the saved plan and return everything the live runner needs.
 
@@ -295,6 +354,11 @@ def extract_recipe(plan: Mapping) -> Dict:
     # point.  Use earlier segment ends as intermediate checkpoints and the IK
     # solution as the final checkpoint so the loop converges on q_pre.
     approach_checkpoints = approach_ends[:-1] + [q_pre]
+    forward_stage_checkpoints, forward_stage_labels = (
+        _forward_stage_checkpoints(
+            target, approach_ends, q_pre
+        )
+    )
 
     hand_actions = plan.get("hand_actions")
     if not isinstance(hand_actions, Sequence) or len(hand_actions) != 2:
@@ -360,6 +424,8 @@ def extract_recipe(plan: Mapping) -> Dict:
     return {
         "joint_names": list(RIGHT_ARM_JOINTS),
         "approach_checkpoints": approach_checkpoints,
+        "forward_stage_checkpoints": forward_stage_checkpoints,
+        "forward_stage_labels": forward_stage_labels,
         "q_pre": q_pre,
         "q_g": q_g,
         "descent_retract_x_m": descent_retract_x_m,

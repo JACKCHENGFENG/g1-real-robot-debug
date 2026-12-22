@@ -18,6 +18,26 @@ def _exec_args(*extra):
     return gs.build_parser().parse_args(["execute", "--yes", *extra])
 
 
+def test_forward_stage_checkpoints_is_an_opt_in_execute_flag():
+    assert _exec_args().forward_stage_checkpoints is False
+    assert _exec_args().direct_approach is False
+    assert _exec_args("--forward-stage-checkpoints").forward_stage_checkpoints is True
+
+
+def test_scene_timeout_override_is_optional_and_bounded():
+    assert _exec_args().scene_timeout is None
+    assert _exec_args("--scene-timeout", "12").scene_timeout == 12.0
+    assert gs.validate_scene_timeout(None) is None
+    assert gs.validate_scene_timeout(10.5) == 10.5
+    for bad in (1.9, 30.1, float("nan"), float("inf")):
+        try:
+            gs.validate_scene_timeout(bad)
+        except gs.SessionError as exc:
+            assert "--scene-timeout must be in [2, 30] s" in str(exc)
+        else:  # pragma: no cover
+            raise AssertionError(f"scene timeout {bad!r} must be rejected")
+
+
 def test_candidate_policy_fills_unset_execute_and_recovery_flags(capsys):
     args = _exec_args("--policy-bundle", "policies/grasp/candidate_grace20.yaml")
     meta = gs._apply_policy_bundle_to_execute(args)

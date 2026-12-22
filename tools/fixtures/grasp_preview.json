@@ -1,14 +1,14 @@
 {
- "prepared_at": "2026-12-21T21:48:15+09:00",
+ "prepared_at": "2026-12-22T13:28:41+09:00",
  "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
  "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
- "plan_sha256": "f1f754ed55cd074f39db0b962d7aac07401443a49c7618a23515651ee4339c41",
- "scene_sha256": "5c06873e8d0427888ef1fc13b8f9a09077cf9512f38571f7098d8d44ab42e245",
- "plan_created_at": "2026-12-21T21:47:53+09:00",
- "scene_measured_at": "2026-12-21T21:46:51+09:00",
+ "plan_sha256": "ea804dddc19dfbda817e241557abefb7fbdd023e5cb554a74fd081414f0fd361",
+ "scene_sha256": "7fa8803f6b477953ac55af5b800f8cf89f84ad53f7d971762102c8499bfe2edc",
+ "plan_created_at": "2026-12-22T13:28:22+09:00",
+ "scene_measured_at": "2026-12-22T13:27:09+09:00",
  "bottle_xy": [
-  0.35807410628097636,
-  -0.03622070799312879
+  0.4307341800905813,
+  0.04988355023072506
  ],
  "table_guard_top_margin_m": 0.02,
  "approach_table_guard_top_margin_m": 0.2,
@@ -21,11 +21,11 @@
  "side_approach": true,
  "forward_approach": true,
  "side_approach_right_m": 0.14,
- "side_approach_up_m": 0.18,
+ "side_approach_up_m": 0.2,
  "side_approach_low_up_m": 0.0,
- "plan_artifact_id": "9bd7551db5550c31f4b06788afb0c393e1f83de1f1eccd05270ace1f6545c6e0",
+ "plan_artifact_id": "29384bf006a675cbea3162fce2f3391e6eabb73d390dcf14cef031526171df83",
  "plan_schema_version": 1,
- "scene_artifact_id": "ea45808583dbc374c8839169ef4893dc8e04663fd7a568d27b95b70ea19f5035",
+ "scene_artifact_id": "36e24277050cafd7d2781094f969e3b622dce80669e79211183ffe7976efc6c5",
  "safety_profile": {
   "name": "real_default",
   "schema_version": 1,
@@ -34,12 +34,12 @@
  "provenance": {
   "code": {
    "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "056412cbf4c82ecc940f828f11ac3e7f752e0d66",
+   "commit": "60a8114528b778e70bd796b818cf79cc7dd7b31e",
    "dirty": true
   }
  },
  "schema_version": 1,
  "kind": "grasp_preview",
  "producer": "tools/grasp_session.py",
- "artifact_id": "0cc34d32e9a8f0bd9c1d3571841b53798710ef79c64934a16d67449e5cc5766a"
+ "artifact_id": "ff915333316ee361f66d8594516ef579cbec171b1b1b6562fb3f6fb005259346"
 }

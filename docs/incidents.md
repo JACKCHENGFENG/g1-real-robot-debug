@@ -2681,6 +2681,115 @@ run `log/runs/20261221T124843Z-grasp_execute-126040-f1993b`。
 
 ---
 
+## I-61｜减少接近检查点（`--forward-stage-checkpoints`）：4 个前向阶段点替代逐段端点；真机接近 62.6 s（-30 s），下探前 live scene 超时中止并自动回位
+
+**2026-12-22 13:18–13:45（亚洲/东京）**
+
+- **用户要求**：检查点少一点，让整个动作执行时间短一点。21:51 标准混合
+  （I-60）接近 13 个固定检查点、19 个臂段 / 92.8 s，其中每个检查点都要一次
+  OMPL 重规划与场景刷新，约 3 s/次保持；实际运动只有约 48 s。
+- **实现（默认行为不变，opt-in）**：
+  - `live_plan.extract_recipe` 增加从计划 `target.forward_stage_q` /
+    `forward_stage_labels` 提取前向阶段点（wind-up、forward lift、rise above
+    table；第 4 腿终点为 `q_pre`），并要求每个阶段点与已保存接近路径
+    （任一段端点或 `q_pre`）相差 ≤50 mrad，拒绝路径外的新目标。
+  - `live_grasp.forward_stage_recipe` 只保留“阶段点 + `q_pre`”；新增
+    `run_live_grasp --forward-stage-checkpoints` 与
+    `grasp_session execute --forward-stage-checkpoints`（与
+    `--direct-approach` 互斥）。`execute` 会打印
+    `approach checkpoints: 12 saved -> 4 forward-stage checkpoints (...)`；
+    runner 日志打印 4 个检查点及阶段标签。
+  - **未放宽任何门禁**：每个阶段仍由 live runner 从实测状态 OMPL 重规划，
+    每个规划仍按 ≤0.45 rad / ≤8 s 切片；每片前仍刷新 live scene、检查
+    start、应用 200/180/150 mm guard 阶梯；`MotionGuard`、连续桌隙、温度、
+    手电机监控全部不变。
+- **离线验证**：全仓 **783 passed**（含新增检查点/超时测试）；
+  `g1_moveit` 已重建。用 `20 attempts / 10 s per leg`（与 live runner 默认
+  一致）离线规划 4 条前向腿：旧场景（21:51 夹具、`side_up=0.18`）planner
+  20.1 s 完成全部 4 腿，approach 35.14 s / 13 片；新场景（13:27 夹具、
+  `side_up=0.20`）planner 22.0 s，approach 35.71 s / 12 片；新场景在
+  `prepare` 的 200/120 预算下为 32.09 s / 12 片。说明 4 个阶段检查点不是把
+  规划难度堆到 live 超时。
+- **新场景/计划（2026-12-22 13:27:09 测量，13:28:22 计划）**：
+  - 瓶心 `(0.43073, 0.04988)`，较 21:46 的 `(0.3581,-0.0362)` 移动约
+    **113 mm**（更靠前、更靠左）；桌面 z `-0.02876`（21:46 为 `-0.03462`）。
+  - `side_up=0.20`（IK 成功，未用 0.18）；200 mm approach guard；grasp
+    height 11.5 cm；`q_pre=[-1.272,-0.701,0.410,0.457,1.451,1.079,-0.725]`、
+    `q_g=[-0.983,0.017,0.691,1.002,0.957,0.264,-0.595]`；计划
+    `29384bf006a6`；approach 12 段 / 32.09 s，descent 3 段 / 9.49 s；MuJoCo
+    抬升 73.0 mm、tilt 19.8°、三指接触（index_1/middle_1/thumb_2）、最大
+    穿透 0.8 mm。
+  - 4 个检查点：`wind-up=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]` →
+    `forward lift=[0.028,-0.014,0.365,-0.117,-0.192,-0.792,0.016]` →
+    `rise=[-0.379,0.098,0.230,0.146,-0.193,-0.466,-0.013]` → `q_pre`。
+- **真机执行（用户确认 4 检查点 + `--handover-rest-tolerance 0.14`）**：
+  run `log/runs/20261222T043027Z-grasp_execute-13053-53d5e3`，
+  13:30:27–13:33:30。
+  - 启动前：双臂健康（右 43 °C / 左 42 °C，mode=1、motorstate=0）；右腕
+    roll boot rest 偏置 125.6 mrad、左腕 103.8 mrad；按 AGENTS/清单约定显式
+    用 `--handover-rest-tolerance 0.14`（非 I-26）；右手闭合 rest 健康；
+    `g1_arm_example`/`video_hub_pc4` 由 execute 切换，live scene protocol 2
+    代码哈希通过。
+  - 栈启动、右肘 0.1 rad 自检（去/回 `error_code=0`）通过。
+  - **接近：11 臂段 / 62.6 s wall**（21:51 为 19 段 / 92.8 s；4 个检查点替代
+    13 个，节省约 30 s）。顺序：checkpoint 1/4（3 片）→ 2/4（3 片）→ 3/4
+    （1 片）→ `q_pre`（4 片）；每片 `error_code=0`；`q_pre` 残差 40.5 mrad；
+    右臂峰值 59 °C（predescent 63 °C）/左 40 °C；MotionGuard 最大跟踪
+    0.056 rad、速度 0.362 rad/s、|tau| 10.5 N·m。
+  - 张手成功（`err 0.06 rad`）；`descent_side` 两片成功（右侧 140 mm 低位，
+    table tilt 2.54–2.57°、bottle dxy 10.8–11.5 mm；有界修正
+    xy −8.1/+7.2 mm、dz +15.7 mm；整条 Cartesian 侧向路径到达，末端关节
+    误差 7.6 mrad）。
+  - **随后在 `descent pre-plan` 的 live scene 请求 5 s 超时中止**：
+    `LiveGraspError: live scene (descent pre-plan): live scene service
+    unreachable: timed out`。**未执行主下探、未合手、未夹持、未接触确认**。
+    服务进程当时仍在（cleanup 的 `/shutdown` 成功），`/home/unitree/live_scene_server.log`
+    只有启动行，无服务端错误日志。
+  - **自动回位成功**：`failure_recovery --json --release-hand
+    --return-attempts 2` → `return_right_arm.sh` exit 0（曾到 side-low、非
+    rest，回位后 rest 9.8 mrad）；随后栈停、live scene 停、视频恢复；右臂
+    44 °C / 左 41 °C、手无故障、无需断电。
+- **超时根因分析/缓解（部分推断，无服务端耗时日志）**：
+  - `prepare` 的 live scene 客户端超时是 20 s，而 `run_live_grasp` 默认是
+    **5 s**。机器人 rest 下实测：5 帧 `/scene` 请求 1.03–1.36 s；两个并发
+    5 帧请求 2.11/1.14 s（相机锁串行）。
+  - 每个臂段运动期间 `LiveSceneWatcher` 持续以 5 帧轮询（interval 0.2 s，
+    `stop()` 只 join 0.3 s，在途请求可继续）；动作结束后紧接着的 pre-plan
+    请求可能排队在 watcher 的在途请求后；侧低位手/臂遮挡橙盖时测量更慢，
+    排队 + 两次测量超过 5 s 客户端超时。这与 I-24 的“慢 RANSAC/5 s 超时”
+    同类，但不能仅凭现有日志断定这一次一定是服务端慢还是相机瞬时停顿。
+  - **缓解（已实现、离线测试）**：① `execute --scene-timeout`（2–30 s，
+    默认 5.0，转发给 `run_live_grasp --scene-timeout`；不放松任何场景门禁）；
+    ② `refresh_scene` 对“live scene service unreachable: timed out”允许
+    **一次**重试（第二次超时仍失败；connection refused、anchor 遮挡、
+    桌面/瓶心漂移的既有语义不变；`anchor_retries=0` 时不重试）。全仓
+    **783 passed**、`g1_moveit` 已重建。下次建议显式
+    `--scene-timeout 10`。
+  - 另修复 `test_gravity`：新 `q_pre`/rest 姿态下 waist roll 重力反力
+    变为小而正（13:27 计划 -7.03 pitch / +0.34 roll；旧断言要求 |roll|>0.8
+    已过时）；改为断言 pitch 大负、roll 在 clamp 内。测试只改断言，不改
+    控制行为。
+- **当前阻塞（约 13:40 起，尚未完成重试）**：控制 PC 有线网卡 `enp7s0f1`
+  为 DOWN/NO-CARRIER，`192.168.123.164` ping/SSH 不可达，Wi-Fi 默认地址
+  也不可达。离线前最后已知状态：栈停、右臂 rest 9.8 mrad、右 44 °C/左
+  41 °C、健康、`g1_arm_example off`、`video_hub_pc4 off`（相机交给 live
+  scene 服务且服务在跑）、`ai_sport on`。需要用户检查 G1 电源/电量/网线
+  （或控制 PC 网卡）；上线后先只读查健康与服务，若重启过或场景过期则重新
+  让出相机 → `prepare` → 展示数字并重新确认；重试用
+  `--forward-stage-checkpoints --scene-timeout 10`（必要时
+  `--handover-rest-tolerance 0.14`）。
+- **结论**：4 个前向阶段检查点的接近方案**已在真机验证有效**（62.6 s，
+  比 21:51 的 92.8 s 少约 30 s，右臂峰值 59 °C），但本次**未完成抓取**；
+  完整 `descent → close → hold → release/retrace` 仍需在机器人恢复后重试。
+
+**证据**：`log/g1_agent/evidence_2026-12-22_reduced_checkpoints/`
+（plan/scene/preview/live_session/predescent/events/execute.log/prepare.log/
+offline_reduced_checkpoints.log）；
+run `log/runs/20261222T043027Z-grasp_execute-13053-53d5e3`；
+离线规划日志 `log/g1_agent/offline_reduced_checkpoints_2026-12-22.log`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

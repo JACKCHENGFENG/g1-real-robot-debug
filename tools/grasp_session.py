@@ -1439,6 +1439,18 @@ def validate_channel_temperature_window(
             )
 
 
+def validate_scene_timeout(value: float | None) -> float | None:
+    """Validate the optional per-request live-scene HTTP timeout override."""
+    if value is None:
+        return None
+    timeout = float(value)
+    if not math.isfinite(timeout) or timeout < 2.0 or timeout > 30.0:
+        raise SessionError(
+            f"--scene-timeout must be in [2, 30] s, got {value!r}"
+        )
+    return timeout
+
+
 def execute(args) -> int:
     if not args.yes:
         raise SessionError(
@@ -1452,6 +1464,41 @@ def execute(args) -> int:
     _verify_preview(plan, scene, args)
     _print_plan(plan, scene)
     policy_meta = _apply_policy_bundle_to_execute(args)
+    if getattr(args, "direct_approach", False) and getattr(
+        args, "forward_stage_checkpoints", False
+    ):
+        raise SessionError(
+            "--direct-approach and --forward-stage-checkpoints are mutually "
+            "exclusive"
+        )
+    if getattr(args, "forward_stage_checkpoints", False):
+        try:
+            recipe = lp.extract_recipe(plan)
+        except lp.RecipeError as exc:
+            raise SessionError(
+                f"cannot extract the live recipe for reduced checkpoints: {exc}"
+            ) from exc
+        stages = list(recipe.get("forward_stage_checkpoints") or [])
+        if not stages:
+            raise SessionError(
+                "--forward-stage-checkpoints needs a plan prepared with "
+                "--forward-approach; this plan has no forward stage poses. "
+                "Re-prepare or use the saved checkpoints."
+            )
+        saved = len(recipe["approach_checkpoints"])
+        labels = list(recipe.get("forward_stage_labels") or [])
+        print(
+            f"approach checkpoints: {saved} saved -> {len(stages) + 1} "
+            "forward-stage checkpoints ("
+            + " -> ".join(labels + ["q_pre"])
+            + "); per-piece guards and segment limits unchanged"
+        )
+    scene_timeout = validate_scene_timeout(getattr(args, "scene_timeout", None))
+    if scene_timeout is not None:
+        print(
+            f"live scene request timeout override: {scene_timeout:.1f} s "
+            "(default 5.0 s; scene gates unchanged)"
+        )
     legacy_temperature = (
         args.arm_temperature_warn is not None
         or args.arm_temperature_stop is not None
@@ -1675,6 +1722,10 @@ def execute(args) -> int:
             live_command.append("--replan-every-approach-piece")
         if getattr(args, "direct_approach", False):
             live_command.append("--direct-approach")
+        if getattr(args, "forward_stage_checkpoints", False):
+            live_command.append("--forward-stage-checkpoints")
+        if scene_timeout is not None:
+            live_command += ["--scene-timeout", f"{scene_timeout:g}"]
         if getattr(args, "live_target_correction", False):
             live_command.append("--live-target-correction")
         if getattr(args, "freeze_descent_correction", False):
@@ -2048,6 +2099,17 @@ def build_parser() -> argparse.ArgumentParser:
              "the number of planning holds/hand-offs on the way to q_pre.",
     )
     exe.add_argument(
+        "--forward-stage-checkpoints", action="store_true",
+        help="use only the prepared plan's forward staging poses (wind-up, "
+             "forward lift, rise above table) plus q_pre as approach "
+             "checkpoints instead of every saved segment endpoint.  Gives the "
+             "live runner one OMPL leg per prepared forward stage, removing "
+             "most per-checkpoint planning holds while every table guard, "
+             "live-scene gate, segment limit and MotionGuard still applies to "
+             "every piece.  Requires a plan prepared with --forward-approach; "
+             "mutually exclusive with --direct-approach.",
+    )
+    exe.add_argument(
         "--live-target-correction",
         action="store_true",
         help="allow the live runner to shift the descent target by the bounded "
@@ -2091,6 +2153,14 @@ def build_parser() -> argparse.ArgumentParser:
              "GOAL_TOLERANCE_VIOLATED (-5) on an approach/q_pre piece when the "
              "measured arm is within this tolerance; descent segments are "
              "never accepted (A-5).  Keep small (<=0.10).",
+    )
+    exe.add_argument(
+        "--scene-timeout", type=float, default=None,
+        help="override the live runner's per-request live-scene HTTP timeout "
+             "in seconds (default 5.0; allowed [2, 30]).  Does not loosen any "
+             "scene gate; use when a 5-frame measurement at an occluded "
+             "q_pre/descent pose, or a request queued behind the during-motion "
+             "watcher, needs longer than 5 s.",
     )
     exe.add_argument(
         "--policy-bundle", default=None,

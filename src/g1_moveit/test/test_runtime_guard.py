@@ -19,6 +19,7 @@ from g1_moveit.runtime_guard import (
     approach_guard_candidates,
     is_anchor_occlusion_error,
     is_bottle_outlier_error,
+    is_live_scene_timeout_error,
     live_scene_hint,
     table_guard_candidates,
     validate_live_scene,
@@ -335,6 +336,26 @@ def test_live_scene_hint_uses_bottle_centre_and_radius():
     scene = _scene()
     hint = live_scene_hint(scene)
     assert hint == pytest.approx((0.40, -0.01, 0.0332 + 0.02))
+
+
+def test_live_scene_timeout_error_is_distinct_from_other_failures():
+    assert is_live_scene_timeout_error(
+        GuardRejected(
+            "live scene service unreachable: <urlopen error timed out>"
+        )
+    )
+    assert is_live_scene_timeout_error(
+        "live scene (descent pre-plan): live scene service unreachable: timed out"
+    )
+    # Connection refused, invalid JSON and anchor/table errors are not
+    # timeouts and must not be retried by the timeout path.
+    assert not is_live_scene_timeout_error(
+        "live scene service unreachable: [Errno 111] Connection refused"
+    )
+    assert not is_live_scene_timeout_error(
+        "orange cap not detected (body_known_radius fallback)"
+    )
+    assert not is_live_scene_timeout_error("table height differs by 5.0 mm")
 
 
 def test_live_scene_watcher_sets_a_fault_from_a_bad_measurement():

@@ -19,6 +19,7 @@ from g1_core.session import (
 )
 from g1_moveit.arm_health import ArmHealthGuard, from_lowstate
 from g1_moveit import live_grasp
+from g1_moveit.runtime_guard import GuardRejected
 from g1_moveit.live_grasp import (
     LiveGraspNode,
     LiveGraspError,
@@ -26,6 +27,7 @@ from g1_moveit.live_grasp import (
     _write_session_report,
     build_parser,
     direct_approach_recipe,
+    forward_stage_recipe,
     main as live_grasp_main,
 )
 
@@ -138,7 +140,11 @@ def test_diagnostics_sidecar_is_written_next_to_session_report(tmp_path):
 
 def test_direct_approach_skips_saved_checkpoints_without_mutating_recipe():
     assert build_parser().parse_args([]).direct_approach is False
+    assert build_parser().parse_args([]).forward_stage_checkpoints is False
     assert build_parser().parse_args(["--direct-approach"]).direct_approach is True
+    assert build_parser().parse_args(
+        ["--forward-stage-checkpoints"]
+    ).forward_stage_checkpoints is True
     # I-30: frames=2 frequently lost the orange cap and fell back to a biased
     # body fit; live checks now default to the same 5 frames as prepare.
     assert build_parser().parse_args([]).scene_frames == 5
@@ -150,6 +156,50 @@ def test_direct_approach_skips_saved_checkpoints_without_mutating_recipe():
     assert patched["approach_checkpoints"] == [[0.9]]
     assert patched["q_pre"] == [0.9]
     assert base["approach_checkpoints"] == [[0.1], [0.2], [0.3]]
+
+
+def test_forward_stage_recipe_uses_stage_poses_and_q_pre_only():
+    base = {
+        "approach_checkpoints": [[0.1], [0.2], [0.3], [0.9]],
+        "forward_stage_checkpoints": [[0.1], [0.3]],
+        "forward_stage_labels": ["wind-up", "rise"],
+        "q_pre": [0.9],
+    }
+    patched = forward_stage_recipe(base)
+    assert patched["approach_checkpoints"] == [[0.1], [0.3], [0.9]]
+    assert patched["approach_checkpoint_labels"] == ["wind-up", "rise", "q_pre"]
+    assert base["approach_checkpoints"] == [[0.1], [0.2], [0.3], [0.9]]
+    assert "approach_checkpoint_labels" not in base
+
+
+def test_forward_stage_recipe_dedupes_a_stage_equal_to_q_pre():
+    base = {
+        "approach_checkpoints": [[0.1], [0.9]],
+        "forward_stage_checkpoints": [[0.1], [0.9]],
+        "forward_stage_labels": ["wind-up", "already pre-grasp"],
+        "q_pre": [0.9],
+    }
+    patched = forward_stage_recipe(base)
+    assert patched["approach_checkpoints"] == [[0.1], [0.9]]
+    assert patched["approach_checkpoint_labels"] == ["wind-up", "q_pre"]
+
+
+def test_forward_stage_recipe_refuses_a_plan_without_forward_stage_poses():
+    base = {
+        "approach_checkpoints": [[0.1], [0.9]],
+        "forward_stage_checkpoints": [],
+        "forward_stage_labels": [],
+        "q_pre": [0.9],
+    }
+    with pytest.raises(LiveGraspError, match="no forward stage poses"):
+        forward_stage_recipe(base)
+
+
+def test_main_rejects_conflicting_approach_checkpoint_modes(capsys):
+    assert live_grasp_main([
+        "--direct-approach", "--forward-stage-checkpoints",
+    ]) == 2
+    assert "mutually exclusive" in capsys.readouterr().err
 
 
 def _approach_plan():
@@ -861,6 +911,100 @@ def test_refresh_scene_retries_anchor_occlusion_but_not_table_drift(monkeypatch)
 
     monkeypatch.setattr(live_grasp, "fetch_live_scene", fetch_moved)
     with pytest.raises(LiveGraspError, match="table height differs"):
+        node.refresh_scene(plan, (0.40, -0.01, 0.0532), "descent pre-plan")
+    assert len(calls) == 1
+
+
+def _timeout_retry_node(*, retries=2):
+    node = object.__new__(LiveGraspNode)
+    node.args = SimpleNamespace(
+        scene_url="http://example/scene",
+        scene_frames=5,
+        scene_timeout=10.0,
+        lowstate_timeout=1.0,
+        live_scene_anchor_retries=retries,
+        live_scene_anchor_retry_delay_s=0.0,
+        live_table_angle_tol_deg=None,
+    )
+    node.state = {name: 0.0 for name in WAIST_NAMES}
+    node.state_names = set(WAIST_NAMES)
+    now = time.monotonic()
+    node.body_state_at = now
+    node.left_hand_state_at = now
+    node.right_hand_state_at = now
+    node._wait_for_arm_health = lambda timeout=5.0: None
+    plan = {
+        "scene": {
+            "table": {"plane_normal": [0.0, 0.0, 1.0], "plane_offset": -0.05},
+            "bottle": {
+                "axis_base_xy": [0.40, -0.01],
+                "body_radius_m": 0.0332,
+                "cap_top_h_m": 0.181,
+                "axis_source": "orange_cap",
+            },
+        }
+    }
+    good = {
+        "ok": True,
+        "table": {"plane_normal": [0.0, 0.0, 1.0], "plane_offset": -0.05},
+        "bottle": {
+            "axis_base_xy": [0.40, -0.01],
+            "cap_top_h_m": 0.181,
+            "axis_source": "orange_cap",
+        },
+    }
+    return node, plan, good
+
+
+def test_refresh_scene_retries_one_live_scene_timeout(monkeypatch, capsys):
+    node, plan, good = _timeout_retry_node()
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise GuardRejected(
+                "live scene service unreachable: <urlopen error timed out>"
+            )
+        return good
+
+    monkeypatch.setattr(live_grasp, "fetch_live_scene", fetch)
+    node.refresh_scene(plan, (0.40, -0.01, 0.0532), "descent pre-plan")
+    assert len(calls) == 2
+    assert node._live_raw is good
+    assert "request timed out; retrying once" in capsys.readouterr().out
+
+
+def test_refresh_scene_fails_after_a_second_live_scene_timeout(monkeypatch):
+    node, plan, _good = _timeout_retry_node()
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        raise GuardRejected(
+            "live scene service unreachable: <urlopen error timed out>"
+        )
+
+    monkeypatch.setattr(live_grasp, "fetch_live_scene", fetch)
+    with pytest.raises(LiveGraspError, match="timed out"):
+        node.refresh_scene(plan, (0.40, -0.01, 0.0532), "descent pre-plan")
+    # Exactly one timeout retry: a persistent outage still fails closed
+    # instead of holding the non-rest arm through three full timeouts.
+    assert len(calls) == 2
+
+
+def test_refresh_scene_does_not_retry_when_anchor_retries_are_disabled(monkeypatch):
+    node, plan, _good = _timeout_retry_node(retries=0)
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        raise GuardRejected(
+            "live scene service unreachable: <urlopen error timed out>"
+        )
+
+    monkeypatch.setattr(live_grasp, "fetch_live_scene", fetch)
+    with pytest.raises(LiveGraspError, match="timed out"):
         node.refresh_scene(plan, (0.40, -0.01, 0.0532), "descent pre-plan")
     assert len(calls) == 1
 

@@ -249,6 +249,25 @@ I-47–I-50。
 [docs/incidents.md](docs/incidents.md) I-57 与
 [docs/hand-integration.md](docs/hand-integration.md)。
 
+**2026-12-22 下午进展（I-61；783 passed）**：为缩短动作时间，新增
+`execute --forward-stage-checkpoints`：接近只使用前向 4 阶段点（wind-up →
+forward lift → rise above table → `q_pre`）作为检查点，不再对每个
+≤0.45 rad 分段端点逐个 OMPL 重规划；每个阶段仍由 live runner 从实测规划、
+按 ≤0.45 rad / ≤8 s 切片，全部场景/guard/start/MotionGuard/温度/手电机
+门禁保留。新场景（瓶心 `(0.43073, 0.04988)`，比 21:46 移动约 113 mm）计划
+`29384bf006a6`，12 段 / 32.09 s。13:30 真机尝试（用户确认 4 检查点 +
+`--handover-rest-tolerance 0.14`）：**接近 11 臂段 / 62.6 s**（21:51 为
+19 段 / 92.8 s，节省约 30 s），右臂峰值 59 °C，到达 `q_pre` 残差 40.5 mrad，
+张手 + `descent_side` 两片成功；**随后 `descent pre-plan` 的 live scene 请求
+5 s 超时中止**（未合手、未夹持），失败自动回位成功（`return_right_arm.sh`
+exit 0，rest 9.8 mrad，右 44 °C / 左 41 °C，栈停、视频恢复）。已加
+`execute --scene-timeout`（2–30 s）与 live scene 超时一次重试；全仓
+**783 passed**、`g1_moveit` 已重建。**4 检查点接近已真机验证；完整抓取待重试**；
+当前机器人约 13:40 起不可达（控制 PC `enp7s0f1` DOWN/NO-CARRIER），需检查
+电源/网线后重新上线、按需 `prepare` 并重新确认。详见
+[docs/incidents.md](docs/incidents.md) I-61 与
+`log/g1_agent/evidence_2026-12-22_reduced_checkpoints/`。
+
 **2026-12-21 晚间进展（I-58/I-59/I-60；当前抓取标准 = 混合方案）**：手部控制新增
 接触限力 `close_max_lead=0.35 rad`、`grasped` 后回退 `grasp_hold_preload=0.25 rad`，
 并把 `--post-run-hold-s` 移入 `run_live_grasp` 做保持期手电机监控。21:17
@@ -272,8 +291,8 @@ preflight 无 blocker。**没有抬升**；合手保持窗口触觉无变化，2
 
 ## 6.8 自进化（有界 RSI）架构评估
 
-仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-60 的事故记录、
-770 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-61 的事故记录、
+783 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
 **P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、

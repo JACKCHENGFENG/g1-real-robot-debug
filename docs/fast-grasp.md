@@ -4,7 +4,26 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
-> **2026-12-21 21:55 状态（I-58/I-59/I-60；770 passed）**：**当前抓取标准 = 混合
+> **2026-12-22 13:45 状态（I-61；783 passed）**：新增
+> `execute --forward-stage-checkpoints`：接近只用前向 4 阶段点（wind-up →
+> forward lift → rise above table → `q_pre`），不再对每个 ≤0.45 rad 分段
+> 端点逐个 OMPL 重规划；每段仍从实测规划、按 ≤0.45 rad / ≤8 s 切片，全部
+> live scene/200-180-150 guard/start/MotionGuard/温度/手电机门禁保留。13:27
+> 新场景瓶心 `(0.43073, 0.04988)`（比 21:46 移动约 113 mm）；计划
+> `29384bf006a6`，接近 12 段 / 32.09 s。13:30 真机（用户确认 4 检查点 +
+> `--handover-rest-tolerance 0.14`）：**接近 11 臂段 / 62.6 s**（21:51 为
+> 19 段 / 92.8 s），右臂峰值 59 °C（predescent 63 °C），`q_pre` 残差
+> 40.5 mrad，张手 + `descent_side` 两片成功；**随后 `descent pre-plan` 的
+> live scene 请求 5 s 超时中止**（未合手、未夹持）；失败自动回位成功
+> （`return_right_arm.sh` exit 0、rest 9.8 mrad、右 44 °C / 左 41 °C、栈停、
+> 视频恢复）。已加 `execute --scene-timeout`（2–30 s，默认 5；不放松门禁）
+> 与 live scene 超时一次重试。**4 检查点接近已真机验证；完整抓取待重试**；
+> 机器人约 13:40 起有线不可达（控制 PC `enp7s0f1` DOWN/NO-CARRIER），需先
+> 恢复电源/网线；上线后按需重新 `prepare`、展示数字并重新确认。重试命令加
+> `--forward-stage-checkpoints --scene-timeout 10`（必要时
+> `--handover-rest-tolerance 0.14`）。详见 `docs/incidents.md` I-61。
+>
+> **此前（2026-12-21 21:55 状态，I-58/I-59/I-60；770 passed）**：**当前抓取标准 = 混合
 > 方案**：前向 staging（第一步 wind-up）→ 右侧高位 pre-grasp（右 140 mm / 上
 > 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度）→ 横移 140 mm → 合手。
 > 手部新增接触限力 `close_max_lead=0.35`、回退预压 `grasp_hold_preload=0.25`，
@@ -416,6 +435,13 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 - 实跑已验证的基础 flags：`--gravity-waist`、`--live-table-angle-tol-deg 4.0`、
   `--live-scene-anchor-grace-s 20`（q_pre/下探橙盖遮挡）、
   `--checkpoint-tolerance 0.08`（q_pre 残差 ~40–50 mrad）、`--return-attempts 2`。
+- `--forward-stage-checkpoints`（2026-12-22，I-61）：接近只使用前向 4 阶段点
+  （wind-up / forward lift / rise / `q_pre`）作为检查点；与
+  `--direct-approach` 互斥；要求计划由 `--forward-approach` 生成；所有
+  guard/片段限制/live scene 门禁不变。
+- `--scene-timeout 10`（按需，I-61）：live runner 每次 `/scene` 请求的超时
+  （默认 5 s，允许 2–30 s）；不放松场景门禁；用于 q_pre/侧低位遮挡或请求
+  排在运动 watcher 之后时。`refresh_scene` 对超时另有一次重试。
 - `--handover-rest-tolerance 0.14`（按需）：当前右腕 roll boot rest 偏置约
   126 mrad。目视确认是自然 rest、双臂健康后使用；上限 0.20。若右臂异常
   （悬空/自碰撞/mode 或温度异常），不得执行，先处理回 rest。

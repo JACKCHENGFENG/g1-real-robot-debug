@@ -431,6 +431,19 @@ def is_bottle_outlier_error(error: BaseException | str) -> bool:
     return any(marker in text for marker in _BOTTLE_OUTLIER_MARKERS)
 
 
+def is_live_scene_timeout_error(error: BaseException | str) -> bool:
+    """Return True when one live-scene HTTP request exceeded its timeout.
+
+    A 5-frame measurement can be slow while the arm/hand occludes the cap,
+    and the during-motion watcher can hold the robot-side camera lock when the
+    next pre-plan request arrives.  This predicate lets the caller retry one
+    request (never loosen any scene gate); connection-refused and invalid
+    responses are not treated as timeouts.
+    """
+    text = str(error).lower()
+    return "live scene service unreachable" in text and "timed out" in text
+
+
 def fetch_live_scene(
     url: str,
     waist,

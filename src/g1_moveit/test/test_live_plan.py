@@ -78,11 +78,49 @@ def test_extract_uses_ik_pre_grasp_as_final_checkpoint():
     assert len(recipe["approach_checkpoints"]) == 2
     assert recipe["approach_checkpoints"][0] == _q(0.1)
     assert recipe["approach_checkpoints"][-1] == _q(0.2)
+    assert recipe["forward_stage_checkpoints"] == []
+    assert recipe["forward_stage_labels"] == []
     assert recipe["q_pre"] == _q(0.2)
     assert recipe["q_g"] == _q(0.3)
     assert recipe["approach_hand_q"] == pytest.approx(list(CLOSED["right"]))
     assert recipe["closed_hand_q"] == pytest.approx(list(CLOSED["right"]))
     assert recipe["grasp_position"] == [0.4, -0.05, 0.07]
+
+
+def test_extract_keeps_forward_stage_poses_on_the_saved_path():
+    plan = _plan()
+    q_stage = _q(0.1)
+    plan["target"]["forward_stage_q"] = [q_stage]
+    plan["target"]["forward_stage_labels"] = ["1/4 wind-up: elbow up, hand at hip"]
+    recipe = lp.extract_recipe(plan)
+    # The full saved checkpoint list is unchanged; the staging pose is also
+    # exposed as an optional coarse checkpoint with its operator label.
+    assert recipe["approach_checkpoints"] == [_q(0.1), _q(0.2)]
+    assert recipe["forward_stage_checkpoints"] == [q_stage]
+    assert recipe["forward_stage_labels"] == [
+        "1/4 wind-up: elbow up, hand at hip"
+    ]
+
+
+def test_extract_rejects_a_forward_stage_pose_off_the_saved_path():
+    plan = _plan()
+    plan["target"]["forward_stage_q"] = [_q(0.5)]
+    plan["target"]["forward_stage_labels"] = ["off-path stage"]
+    with pytest.raises(lp.RecipeError, match="off the saved approach path"):
+        lp.extract_recipe(plan)
+
+
+def test_extract_rejects_mismatched_forward_stage_labels_and_shapes():
+    plan = _plan()
+    plan["target"]["forward_stage_q"] = [_q(0.1)]
+    plan["target"]["forward_stage_labels"] = ["one", "two"]
+    with pytest.raises(lp.RecipeError, match="forward_stage_labels"):
+        lp.extract_recipe(plan)
+    plan = _plan()
+    plan["target"]["forward_stage_q"] = [[0.1, 0.2]]
+    plan["target"]["forward_stage_labels"] = ["bad shape"]
+    with pytest.raises(lp.RecipeError, match="forward_stage_q\\[0\\]"):
+        lp.extract_recipe(plan)
 
 
 def test_extract_returns_retract_then_forward_descent_offset():
@@ -277,6 +315,14 @@ def test_real_staged_fixture_extracts():
     assert len(recipe["approach_hand_q"]) == 7
     assert len(recipe["q_pre"]) == 7
     assert len(recipe["q_g"]) == 7
+    assert len(recipe["forward_stage_checkpoints"]) == 3
+    assert len(recipe["forward_stage_labels"]) == 3
+    saved = recipe["approach_checkpoints"]
+    for stage_q in recipe["forward_stage_checkpoints"]:
+        assert min(
+            lp.max_abs_difference(stage_q, checkpoint)
+            for checkpoint in saved
+        ) <= 0.05 + 1e-9
     # The current fixture uses the closed-hand approach and open-hand descent.
     assert "closed" in plan["hand"]["approach"]
     assert "open" in plan["hand"]["descent"]

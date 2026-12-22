@@ -10,7 +10,44 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-21 21:55，I-58/I-59/I-60：标准混合方案复验，用户确认“夹住了，保持稳定”；770 passed）**：
+> **最新（2026-12-22 13:45，I-61：接近检查点 13→4；真机接近 62.6 s 成功，但下探前 live scene 超时中止并已自动回位；783 passed）**：
+> - **新增 `--forward-stage-checkpoints`**：接近只使用准备计划的前向阶段点
+>   （wind-up → forward lift → rise above table → `q_pre`）作为检查点，不再对
+>   每个 ≤0.45 rad 分段端点逐个 OMPL 重规划。每个阶段仍从实测规划、仍按
+>   ≤0.45 rad / ≤8 s 切片，每片前的 live scene、200/180/150 mm guard 阶梯、
+>   start 检查、`MotionGuard`、温度与手电机监控全部保留；与 `--direct-approach`
+>   互斥；默认行为不变。`execute` 会打印 `12 saved -> 4 forward-stage`。
+> - **新场景/计划（13:27:09 测量）**：瓶心 `(0.43073, 0.04988)`（比 21:46 的
+>   `(0.3581,-0.0362)` 移动约 **113 mm**）；桌面 z `-0.02876`；`side_up=0.20`；
+>   计划 `29384bf006a6`；接近 12 段 / 32.09 s，下探 3 段 / 9.49 s；MuJoCo 抬升
+>   73.0 mm、tilt 19.8°、三指接触、穿透 0.8 mm。
+> - **13:30 真机尝试**（`run 20261222T043027Z-grasp_execute-13053-53d5e3`，用户
+>   已确认 4 检查点 + `--handover-rest-tolerance 0.14`）：栈启动、右肘 0.1 rad
+>   自检通过；**接近 11 臂段 / 62.6 s**（21:51 为 19 段 / 92.8 s；4 个检查点
+>   替代 13 个）；右臂峰值 59 °C（predescent 63 °C）；到达 `q_pre` 残差
+>   40.5 mrad；张手 err 0.06 rad；`descent_side` 两片成功（侧向 140 mm 低位，
+>   桌面 tilt 2.54–2.57°、瓶心 dxy 10.8–11.5 mm，修正 xy −8.1/+7.2 mm、
+>   dz +15.7 mm）。**随后在 `descent pre-plan` 的 live scene 请求 5 s 超时
+>   （`live scene service unreachable: timed out`）中止**；未合手、未确认接触。
+> - **自动回位成功**：`failure_recovery --release-hand --return-attempts 2`
+>   → `return_right_arm.sh` exit 0；右臂 rest **9.8 mrad**、右 44 °C / 左 41 °C、
+>   手无故障；栈停、live scene 停、视频恢复。**未完成抓取**。
+> - **超时缓解（离线，已测）**：服务在 rest 下 5 帧请求 1.03–1.36 s，两个并发
+>   请求 2.1 s（相机锁串行）；运动时 watcher 持续轮询，pre-plan 请求可能排在
+>   在途测量后，侧低位遮挡时可能超过 5 s。新增 `execute --scene-timeout`
+>   （2–30 s，默认 5，转发给 runner；不放宽任何门禁）与 live scene **超时一次
+>   重试**（第二次超时仍失败；connection refused/anchor/桌面漂移不重试）。
+>   全仓 **783 passed**、`g1_moveit` 已重建。
+> - **机器人当前不可达（约 13:40 起）**：控制 PC 有线网卡 `enp7s0f1` 为
+>   DOWN/NO-CARRIER，`192.168.123.164` ping/SSH 均失败。离线前最后状态：栈停、
+>   右臂 rest 9.8 mrad、健康、`g1_arm_example off`、`video_hub_pc4 off`（相机
+>   已交给 live scene 服务且服务在跑）。恢复上线后先只读查健康/服务；若重启过
+>   或场景过期，重新让出相机 → `prepare` → 展示数字 → 重新确认；重试用
+>   `--forward-stage-checkpoints --scene-timeout 10`（必要时
+>   `--handover-rest-tolerance 0.14`）。**4 检查点接近本身已真机验证；完整
+>   抓取仍待重试。** 详见 I-61 与
+>   `log/g1_agent/evidence_2026-12-22_reduced_checkpoints/`。
+> **此前（2026-12-21 21:55，I-58/I-59/I-60：标准混合方案复验，用户确认“夹住了，保持稳定”；770 passed）**：
 > - **标准抓取方案 = 混合**：前向 staging（第一步 wind-up
 >   `q=[0.66,-1.37,0.09,0.45,0.02,-0.54,0.18]`）→ 右侧高位 pre-grasp
 >   （右 140 mm、上 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度，
