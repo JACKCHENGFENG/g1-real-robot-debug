@@ -1,57 +1,57 @@
 {
- "measured_at": "2026-12-22T13:27:09+09:00",
- "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-22T12:27:09+08:00",
- "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-22T13:27:09+09:00 from /lowstate (read-only), waist joints [0.0014, 0.0013, -0.0346]",
+ "measured_at": "2026-12-23T20:20:55+09:00",
+ "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-23T19:20:55+08:00",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-23T20:20:55+09:00 from /lowstate (read-only), waist joints [0.0025, 0.0002, -0.0278]",
  "frame": "pelvis (x forward, y left, z up)",
  "table": {
   "plane_normal": [
-   -0.07613430958644096,
-   -0.009917198849429987,
-   0.9970482516261573
+   -0.06325147546648573,
+   -0.00961237480431687,
+   0.9979513280225315
   ],
-  "plane_offset": -0.06196047336284299,
+  "plane_offset": -0.06192055758836086,
   "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
-  "z_at_origin": -0.0621439065379105,
+  "z_at_origin": -0.062047672917133326,
   "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
-  "x_min": 0.2642948680377072,
-  "x_max": 0.728830705017375,
-  "y_min": -0.30720123871540056,
-  "y_max": 0.41721830943269766
+  "x_min": 0.2702934416679165,
+  "x_max": 0.7325322098190451,
+  "y_min": -0.3433116086651634,
+  "y_max": 0.38026756842857445
  },
  "bottle": {
   "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
   "axis_base_xy": [
-   0.4307341800905813,
-   0.04988355023072506
+   0.42929064047530296,
+   0.0008162826387669263
   ],
   "axis_point": [
-   0.4307341800905813,
-   0.04988355023072506,
-   0.04624299770583036
+   0.42929064047530296,
+   0.0008162826387669263,
+   0.040169198353037894
   ],
   "body_radius_m": 0.0332,
   "body_top_h_m": 0.115,
   "shoulder_top_h_m": 0.135,
   "neck_radius_m": 0.0145,
-  "cap_top_h_m": 0.18121063930529482,
-  "top_z_m": 0.15223787089972934,
+  "cap_top_h_m": 0.17058523595920666,
+  "top_z_m": 0.1359850901698086,
   "mass_kg": null,
-  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 181.2 mm; transparent PET body free-fit diagnostic centre [0.4305855952449073, 0.04877361967212837]; heights are above the table plane",
+  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 170.6 mm; transparent PET body free-fit diagnostic centre [0.4271103242452213, 0.0029201679254002863]; heights are above the table plane",
   "axis_source": "orange_cap",
   "axis_base_xy_body": [
-   0.42722886944535177,
-   0.04851961337005561
+   0.4263601297814387,
+   0.0028668012628107124
   ],
   "axis_base_xy_free": [
-   0.4305855952449073,
-   0.04877361967212837
+   0.4271103242452213,
+   0.0029201679254002863
   ],
   "axis_direction": "along the table normal"
  },
  "reach": {
   "max_shoulder_to_grasp_link_m": 0.5412,
-  "right_shoulder_to_bottle_mid_body_m": 0.4445900956179515,
-  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.44148571518509333,
+  "right_shoulder_to_bottle_mid_body_m": 0.516774061211721,
+  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.5140758317206927,
   "note": "shoulder = right_shoulder_pitch_link origin in the refreshed stance; computed by tools/grasp_session.py; the planning stack proves reachability with IK from the actual scene"
  },
  "schema_version": 1,
@@ -65,9 +65,9 @@
  "provenance": {
   "code": {
    "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "60a8114528b778e70bd796b818cf79cc7dd7b31e",
+   "commit": "e2f2cd76a8e7cc43e1d6ba518f9f61aaa6607580",
    "dirty": true
   }
  },
- "artifact_id": "36e24277050cafd7d2781094f969e3b622dce80669e79211183ffe7976efc6c5"
+ "artifact_id": "060834a8c9ebd393247c0c1f34079d845a8353b2b4e0cf892e3fe71ebff9a3fe"
 }

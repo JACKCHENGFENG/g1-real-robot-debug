@@ -10,7 +10,38 @@
    启动真机）。
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
-> **最新（2026-12-22 13:45，I-61：接近检查点 13→4；真机接近 62.6 s 成功，但下探前 live scene 超时中止并已自动回位；783 passed）**：
+> **最新（2026-12-23 20:30，I-62/I-63：pre-grasp 分支翻转导致横移失败；分支连续性修复后 4 检查点完整抓取成功，用户目视确认夹稳；785 passed）**：
+> - **19:57 失败（I-62）**：新测量瓶心 `(0.43235, 0.01836)`；4 检查点接近
+>   **11 臂段 / 62.2 s**、`q_pre` 残差 48.9 mrad、右臂峰值 65 °C；但前向
+>   pre-grasp 分支评分只看“肩 roll 离 rest 最近”，选了 `random_55`
+>   （肩 roll +0.025、腕 roll **−1.322**），放弃了几乎等同 12-22 成功分支的
+>   `random_34`（−0.833 / +1.446）；张手 Cartesian 终点与初始 `q_g` 差
+>   **2.35 rad**（成功三次为 0.50–0.87）并覆盖 `q_g`；live `descent_side`
+>   后落入新 nullspace，横移重规划 **187 点 / 6 段**，第 1 段约 1.9 s 时右肩
+>   roll 跟踪 **0.238 rad > 0.200** 触发 MotionGuard 停止；**未合手**；自动
+>   回位 rest 8.0 mrad、栈停、视频恢复。事后重测瓶位移动 17.8 mm（可能被
+>   张手横移/回位碰到）。
+> - **修复**：`grasp_offsets.forward_branch_comfort()` 在肩 roll 项外加入与
+>   初始 `q_g` 的腕 roll/肩 yaw 连续性惩罚（0.20 / 0.10）；
+>   `moveit_plan_staged.py --max-descent-nullspace-dev` 默认 **1.2 rad** 拒绝
+>   分支不连续；新增单测，全仓 **785 passed**、`g1_moveit` 已重建。
+> - **20:24 成功（I-63）**：20:20 现场重测（瓶心 `(0.42929, 0.00082)`，
+>   又比 19:55 移 17.8 mm）→ 计划 `280149fd2f03280e`；选回 `random_34`：
+>   `q_pre=[-1.247,-0.888,0.506,0.482,1.419,1.031,-0.471]`、
+>   `q_g=[-0.870,-0.210,0.736,0.751,1.031,0.318,-0.577]`（成功系）；下探
+>   终点偏差 0.431 rad；descent 3 段 / 9.12 s。真机（用户确认；电量 57%、
+>   右臂 rest 7.8 mrad，用默认 0.10 容差即可）：接近 **11 臂段 / 59.6 s**、
+>   `q_pre` 残差 43.0 mrad、右 65 °C；`descent_side` 2 段 + `descent`
+>   **39 点 / 1 段 / 3.72 s**（tracking 峰值 0.047 rad；失败版 0.238 停止）；
+>   合手 `grasped ... 0.35 rad short; backing off to contact + 0.25 rad
+>   preload`，5 s 保持 7 指健康，**`EXECUTE_OK`**；开手释放 + retrace 回
+>   rest 8.6 mrad、栈停、视频恢复、preflight 无 blocker；右 48 °C / 左
+>   44 °C、手无故障、电量 54%。**用户目视确认“看到了，夹住稳定”**；仍
+>   **不抬升/不搬运**。
+> - 证据：`log/g1_agent/evidence_2026-12-23_branch_flip/`（失败）、
+>   `evidence_2026-12-23_branch_fix_confirmed/`（成功）；run
+>   `20261223T112328Z-grasp_execute-19042-823b5f`；详见 I-62/I-63。
+> **此前（2026-12-22 13:45，I-61：接近检查点 13→4；真机接近 62.6 s 成功，但下探前 live scene 超时中止并已自动回位；783 passed）**：
 > - **新增 `--forward-stage-checkpoints`**：接近只使用准备计划的前向阶段点
 >   （wind-up → forward lift → rise above table → `q_pre`）作为检查点，不再对
 >   每个 ≤0.45 rad 分段端点逐个 OMPL 重规划。每个阶段仍从实测规划、仍按

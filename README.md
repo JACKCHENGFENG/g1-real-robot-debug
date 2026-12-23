@@ -268,6 +268,27 @@ exit 0，rest 9.8 mrad，右 44 °C / 左 41 °C，栈停、视频恢复）。�
 [docs/incidents.md](docs/incidents.md) I-61 与
 `log/g1_agent/evidence_2026-12-22_reduced_checkpoints/`。
 
+**2026-12-23 晚间进展（I-62/I-63；785 passed）**：19:57 用 4 检查点方案
+接近成功（**11 臂段 / 62.2 s**、`q_pre` 48.9 mrad、右 65 °C），但前向
+pre-grasp 分支评分只看肩 roll 离 rest 最近，选中 `random_55`（腕 roll
+**−1.322**，成功系是 +1.33～+1.45），张手 Cartesian 终点与初始 `q_g` 差
+**2.35 rad**（成功三次 0.50–0.87）并覆盖 `q_g`；横移重规划 187 点 / 6 段，
+第 1 段 1.9 s 时右肩 roll 跟踪 0.238 rad 触发 MotionGuard，未合手；
+自动回位 rest 8.0 mrad、瓶位事后移动 17.8 mm。已修：
+`grasp_offsets.forward_branch_comfort()` 加入与初始 `q_g` 的腕 roll/肩 yaw
+连续性惩罚；`moveit_plan_staged.py --max-descent-nullspace-dev` 默认
+1.2 rad 拒绝分支不连续；新增单测，全仓 **785 passed**、`g1_moveit` 已重建。
+20:20 重测瓶心 `(0.42929, 0.00082)` → 计划 `280149fd2f03280e`，选回成功系
+`random_34`（`q_pre` 肩 roll −0.888/腕 roll +1.419；`q_g` 肩 roll −0.210/
+腕 roll +1.031），终点偏差 0.431 rad、descent 3 段。20:24 真机（用户确认）：
+接近 11 臂段 / **59.6 s**、`q_pre` 43.0 mrad、右 65 °C；`descent_side`
+2 段 + `descent` 39 点 / 1 段 / 3.72 s（tracking 0.047 rad）；合手
+`grasped ... 0.35 rad short; backing off to contact + 0.25 rad preload`，
+5 s 保持 7 指健康，**`EXECUTE_OK`**；开手释放 + retrace 回 rest 8.6 mrad、
+栈停、视频恢复、preflight 无 blocker；**用户目视确认“夹住稳定”**；仍不
+抬升/不搬运。详见 [docs/incidents.md](docs/incidents.md) I-62/I-63 与
+`log/g1_agent/evidence_2026-12-23_branch_fix_confirmed/`。
+
 **2026-12-21 晚间进展（I-58/I-59/I-60；当前抓取标准 = 混合方案）**：手部控制新增
 接触限力 `close_max_lead=0.35 rad`、`grasped` 后回退 `grasp_hold_preload=0.25 rad`，
 并把 `--post-run-hold-s` 移入 `run_live_grasp` 做保持期手电机监控。21:17
@@ -291,8 +312,8 @@ preflight 无 blocker。**没有抬升**；合手保持窗口触觉无变化，2
 
 ## 6.8 自进化（有界 RSI）架构评估
 
-仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-61 的事故记录、
-783 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-63 的事故记录、
+785 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
 **P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、

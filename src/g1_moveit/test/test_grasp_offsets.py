@@ -8,11 +8,14 @@ from g1_moveit.grasp_offsets import (
     APPROACH_STAGING_BACK_M,
     APPROACH_STAGING_RIGHT_M,
     APPROACH_STAGING_UP_M,
+    FORWARD_BRANCH_SHOULDER_YAW_WEIGHT,
+    FORWARD_BRANCH_WRIST_ROLL_WEIGHT,
     MAX_DESCENT_RETRACT_X_M,
     MAX_PRE_GRASP_RETRACT_X_M,
     MAX_TARGET_RETRACT_X_M,
     approach_staging_target,
     descent_retract_targets,
+    forward_branch_comfort,
     resolve_descent_retract,
     resolve_retractions,
     retracted_targets,
@@ -99,3 +102,42 @@ def test_approach_staging_is_high_right_and_behind_the_pre_grasp():
     assert stage[0] < pre[0]
     assert stage[1] < pre[1]
     assert stage[2] > pre[2]
+
+
+def test_forward_branch_comfort_keeps_the_wrist_branch_of_q_g():
+    """I-62: the 2026-12-23 planner picked a wrist-flipped pre-grasp.
+
+    The candidate list and margins are the actual 2026-12-23 values.  The
+    initial q_g IK (seeded from the 2026-12-15 source plan) had wrist roll
+    +1.449 and shoulder yaw +1.170.  The old shoulder-roll-only score gave the
+    flipped random_55 branch 0.426 and the successful-family random_34 branch
+    0.400.  The continuity terms must reverse that ordering.
+    """
+    q_g = [-1.033, -0.197, 1.170, 0.910, 1.449, 0.108, -0.596]
+    current_arm = [0.2944, -0.1993, 0.0307, 0.9826, -0.2107, 0.0402, -0.0015]
+    flipped = [-1.383, 0.025, -0.785, 0.415, -1.322, 1.143, 0.920]
+    continuous = [-1.258, -0.833, 0.514, 0.480, 1.446, 1.013, -0.546]
+
+    old_flipped = 0.471 - 0.20 * abs(flipped[1] - current_arm[1])
+    old_continuous = 0.527 - 0.20 * abs(continuous[1] - current_arm[1])
+    assert old_flipped > old_continuous  # what the old score did
+
+    new_flipped = forward_branch_comfort(0.471, flipped, current_arm, q_g)
+    new_continuous = forward_branch_comfort(0.527, continuous, current_arm, q_g)
+    assert new_continuous > new_flipped
+    assert new_continuous > 0.3
+    assert new_flipped < 0.0
+    # The discontinuity is dominated by the wrist-roll flip.
+    assert new_flipped == pytest.approx(
+        0.471
+        - 0.20 * abs(flipped[1] - current_arm[1])
+        - FORWARD_BRANCH_WRIST_ROLL_WEIGHT * abs(flipped[4] - q_g[4])
+        - FORWARD_BRANCH_SHOULDER_YAW_WEIGHT * abs(flipped[2] - q_g[2])
+    )
+
+
+def test_forward_branch_comfort_requires_seven_dof_vectors():
+    with pytest.raises(ValueError):
+        forward_branch_comfort(0.4, [0.0] * 6, [0.0] * 7, [0.0] * 7)
+    with pytest.raises(ValueError):
+        forward_branch_comfort(0.4, [0.0] * 7, [0.0] * 7, [0.0] * 6)

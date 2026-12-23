@@ -13,7 +13,25 @@ cd ~/Desktop/unitree_ws
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-> **最新（2026-12-22 13:45，I-61；783 passed）**：新增
+> **最新（2026-12-23 20:30，I-62/I-63；785 passed）**：前向 pre-grasp 分支
+> 评分加入与初始 `q_g` 的腕 roll/肩 yaw 连续性惩罚，并新增
+> `--max-descent-nullspace-dev 1.2` 守卫，防止选到腕 roll 反号的分支。
+> 20:20 重测瓶心 `(0.42929, 0.00082)`、计划 `280149fd2f03280e`；选回成功系
+> `random_34`（`q_pre` 肩 roll −0.888/腕 roll +1.419；`q_g` 肩 roll −0.210/
+> 腕 roll +1.031），下探终点偏差 **0.431 rad**（失败版 2.35）、descent 3 段。
+> 20:24 真机（用户确认）：接近 **11 臂段 / 59.6 s**、`q_pre` 残差 43.0 mrad、
+> 右 65 °C；`descent_side` 2 段 + `descent` **39 点 / 1 段 / 3.72 s**
+> （tracking 峰值 0.047 rad）；合手 `grasped ... 0.35 rad short; backing off
+> to contact + 0.25 rad preload`，5 s 保持 7 指健康，**`EXECUTE_OK`**；
+> 开手释放 + retrace 回 rest 8.6 mrad、栈停、视频恢复、preflight 无
+> blocker；**用户目视确认“夹住稳定”**；仍不抬升/不搬运。详见
+> `docs/incidents.md` I-62/I-63。**19:57 失败（I-62）** 是同一 4 检查点方案
+> 选到了腕 roll 反号的 `random_55`（`q_pre` 腕 roll −1.322）导致横移 6 段、
+> 肩 roll 跟踪 0.238 rad 停止；自动回位成功、未合手。证据：
+> `log/g1_agent/evidence_2026-12-23_branch_flip/` 与
+> `evidence_2026-12-23_branch_fix_confirmed/`。
+>
+> **此前（2026-12-22 13:45，I-61；783 passed）**：新增
 > `execute --forward-stage-checkpoints`（接近只用前向 4 阶段点：wind-up →
 > forward lift → rise above table → `q_pre`，不再逐段端点重规划；所有
 > live scene/guard/start/片段限制/MotionGuard/温度/手电机门禁不变）。13:27

@@ -26,6 +26,9 @@ plan's ``q_g`` after its FK is verified against the grasp pose.  This matches
 the live runner, which already accepts any full Cartesian path that reaches
 the same target pose.  Use ``--no-accept-descent-nullspace`` to reject that
 case and require the descent endpoint to equal the initial IK solution.
+The endpoint must still stay within ``--max-descent-nullspace-dev`` (default
+1.2 rad) of the initial ``q_g``; a larger jump means the pre-grasp and target
+IK ended up in unrelated branches and is refused (2026-12-23, I-62).
 
 By default the MoveIt planning scene uses a **long, raised table guard**:
 the measured tabletop is extended sideways/forward and raised 20 mm.  That
@@ -77,6 +80,7 @@ from g1_core.safety_profile import DEFAULT_SAFETY_PROFILE  # noqa: E402
 from g1_moveit.grasp_offsets import (  # noqa: E402
     approach_staging_target,
     descent_retract_targets,
+    forward_branch_comfort,
     retracted_targets,
     resolve_descent_retract,
     resolve_retractions,
@@ -393,6 +397,17 @@ def main(argv=None) -> int:
              "endpoint if its FK still matches the grasp pose; update q_g to "
              "that endpoint (default; use --no-accept-descent-nullspace for "
              "the old strict joint-space equality check)",
+    )
+    parser.add_argument(
+        "--max-descent-nullspace-dev",
+        type=float,
+        default=1.2,
+        help="largest accepted max-joint deviation (rad) between the initial "
+             "q_g IK solution and the Cartesian descent endpoint (default "
+             "1.2; the successful 2026-12-21 plans were 0.79-0.87 rad, the "
+             "2026-12-23 branch-flip plan was 2.35 rad).  A larger value is "
+             "refused as a branch discontinuity; only has an effect while "
+             "the descent endpoint is accepted as another nullspace",
     )
     parser.add_argument(
         "--table-top-margin", type=float,
@@ -772,6 +787,8 @@ def main(argv=None) -> int:
         if lift_pos > 5e-4 or lift_rot > 2e-3:
             raise SystemExit("lift IK did not converge at the current waist")
 
+        forward_branch_seed = None
+        forward_branch_score = None
         if args.forward_approach:
             jids = [model.joint(n).id for n in ARM]
             lo = model.jnt_range[jids, 0]
@@ -805,8 +822,12 @@ def main(argv=None) -> int:
                     rejected += 1
                     continue
                 # Keep the shoulder roll near the current rest value so the
-                # arm does not abduct to the upper right during the lift.
-                comfort = margin - 0.20 * abs(float(qc[1] - current_arm[1]))
+                # arm does not abduct to the upper right during the lift, and
+                # keep the wrist roll / shoulder yaw in the same branch as the
+                # initial target IK q_g (I-62, 2026-12-23 branch flip).
+                comfort = forward_branch_comfort(
+                    margin, qc, current_arm, q_g
+                )
                 if any(
                     float(np.max(np.abs(qc - other[3]))) < 0.08
                     for other in branches
@@ -851,6 +872,8 @@ def main(argv=None) -> int:
                     "no collision-free forward pre-grasp IK branch found"
                 )
             comfort, margin, seed_label, q_pre, pre_pos, pre_rot = selected
+            forward_branch_seed = str(seed_label)
+            forward_branch_score = float(comfort)
             print(
                 "forward approach: selected pre-grasp branch seeded from "
                 f"{seed_label} (limit margin {margin:.3f}, comfort "
@@ -1301,6 +1324,15 @@ def main(argv=None) -> int:
               f"end_dev {descent_end:.4f} rad")
         if descent_start > 0.05:
             raise SystemExit("Cartesian start does not match q_pre")
+        if descent_end > float(args.max_descent_nullspace_dev):
+            raise SystemExit(
+                "Cartesian descent ends "
+                f"{descent_end:.3f} rad from the initial q_g, over the "
+                f"{float(args.max_descent_nullspace_dev):.3f} rad branch-"
+                "continuity limit (I-62); refusing to accept an unrelated "
+                "pre-grasp/target branch.  Re-plan after checking the "
+                "forward pre-grasp branch."
+            )
         if descent_end > 0.05:
             if not args.accept_descent_nullspace:
                 raise SystemExit(
@@ -1461,6 +1493,12 @@ def main(argv=None) -> int:
                 "q_g_fk_err_m": g_pos,
                 "q_g_fk_rot_err_rad": g_rot,
                 "descent_endpoint_nullspace_adjusted": bool(descent_end > 0.05),
+                "descent_endpoint_nullspace_dev_rad": float(descent_end),
+                "descent_endpoint_max_nullspace_dev_rad": float(
+                    args.max_descent_nullspace_dev
+                ),
+                "forward_pre_grasp_branch_seed": forward_branch_seed,
+                "forward_pre_grasp_branch_score": forward_branch_score,
                 "q_pre_fk_err_m": pre_pos_err,
                 "q_pre_fk_rot_err_rad": pre_rot_err,
                 "pre_grasp_closed_hand_valid": bool(closed_validity.valid),

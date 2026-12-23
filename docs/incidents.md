@@ -2790,6 +2790,174 @@ run `log/runs/20261222T043027Z-grasp_execute-13053-53d5e3`；
 
 ---
 
+## I-62｜4 检查点接近到达 q_pre，但前向 pre-grasp 分支翻转导致横移轨迹畸形并触发右肩 roll 跟踪保护
+
+**时间**：2026-12-23 19:50–20:01（机器人重启后首次测试）。
+**结果**：接近 11 臂段 / 62.2 s 成功，`descent_side` 成功；横移 `descent`
+第 1 段约 1.9 s 时触发 MotionGuard（右肩 roll tracking 0.238 rad > 0.200），
+**未合手、未夹持**；自动回位成功。
+
+- **开机/只读体检（19:50–19:51）**：机器人开机约 4 分钟，电量 **74%**（SoH
+  94%），双臂健康（左 38 °C / 右 42 °C）、7 指 `mode=1/motorstate=0`、无
+  fault，右手闭合 rest 误差 0.021 rad；`ai_sport on`、`g1_arm_example on`、
+  `video_hub_pc4 on`、栈停。右腕 roll boot rest 偏置 **104.5 mrad**
+  （> 0.10 默认门禁，与 12-22 的 125.6 mrad 同类）；用户目视确认右臂自然
+  rest 后按约定用 `--handover-rest-tolerance 0.14`（≤0.20）。
+- **第一次测量（19:52）**：瓶心 `(0.51777, 0.02759)`，比 12-22 的
+  `(0.43073, 0.04988)` 远 **89.8 mm**；抓取目标距右肩 **564.5 mm**，超过
+  右臂最大可达 **541.2 mm**；离线 100 起点 IK 最佳残差 62.3 mm，腰 yaw
+  +0.3 rad 仍差 23.8 mm。规划失败，**未发任何手臂/手爪命令**；请用户把瓶子
+  朝机器人挪约 8–10 cm。
+- **第二次测量/计划（19:55–19:56）**：瓶心 `(0.43235, 0.01836)`（移动
+  85.9 mm）；桌面 z@瓶心 `-0.03684 m`，桌 guard 20 mm（x≥0.2733），
+  approach guard 200 mm，抓取高度 11.5 cm；目标 `[0.4254, -0.0279,
+  0.0779]`；`q_pre=[-1.383,0.025,-0.785,0.415,-1.322,1.143,0.920]`、
+  `q_g=[-1.004,0.465,-1.021,0.806,-0.901,0.346,-0.001]`；计划
+  `355070da47c41357`；approach 11 段 / 31.82 s、descent 3 段 / 9.31 s；
+  MuJoCo 抬升 76.1 mm、tilt 19.9°、三指接触、最大穿透 0.8 mm。用户确认后
+  19:57 执行。
+- **执行（run `20261223T105736Z-grasp_execute-9684-f7e396`）**：
+  - 右肘 0.1 rad 自检通过；接近 **11 臂段 / 62.2 s wall**（4 检查点：
+    3+3+1+4 片），`q_pre` 残差 **48.9 mrad**，右臂峰值 **65 °C** / 左 40 °C；
+    MotionGuard 接近阶段最大跟踪 0.059 rad。
+  - 张手成功（err 0.05 rad）；`descent_side` 2 段（3.30 s + 1.53 s）成功，
+    tracking 峰值 0.026/0.021 rad，桌面 tilt 2.70–2.81°、dz 修正
+    +19.4/+19.0 mm、瓶心 dxy 8.8–8.9 mm（`axis_source=orange_cap`）；
+    但 `descent_side` 结束残差 **38.9 mrad**（21:51 为 10.1 mrad、12-22
+    为 7.6 mrad），手实际停在 `[0.4238,-0.1766,0.1098]`，比 side-low 目标
+    高约 12 mm、右偏约 14 mm。
+  - `descent` 重规划 **187 点 / 6 段**，第 1 段 45 点 / 4.40 s（wrist yaw
+    0.445 rad）；动作约 1.9 s 时
+    `SAFETY STOP (tracking): tracking error 0.238 rad at
+    right_shoulder_roll_joint exceeds 0.200 rad for 0.30 s`，立即取消；
+    **未合手、未夹持**。
+  - 自动回位成功：`failure_recovery --release-hand --return-attempts 2`
+    → `return_right_arm.sh` exit 0，rest **8.5 mrad**；栈停、live scene
+    停、视频恢复；右 44 °C / 左 41 °C、手无故障、无需断电。
+- **事后测量（20:20）**：瓶心 `(0.42929, 0.00082)`，比 19:55 又移
+  **17.8 mm**（y −17.5 mm、x −3.0 mm）；三个拟合（orange_cap / body /
+  free）一致。很可能是张手横移/自动回位时碰到瓶身；无法仅凭日志区分
+  接触与跟踪问题，但**离线 MuJoCo 用实测起点到 live 目标的直线路径没有
+  测到手指碰瓶**。
+- **根因（分支翻转 + nullspace 跳变）**：
+  - 21:17/21:51 成功与 12-22 计划的 `q_pre`/`q_g` 都在“肩 roll 负、腕 roll 正”
+    分支（21:51：`q_pre` 肩 −0.785 / 腕 +1.332；`q_g` 肩 −0.227 / 腕
+    +0.660；12-22：`q_pre` 肩 −0.701 / 腕 +1.451；`q_g` 肩 +0.017 / 腕
+    +0.957）。
+  - 本次前向 pre-grasp IK 搜索的 `comfort = margin − 0.20·|肩 roll −
+    当前 rest|` 只看肩 roll 是否靠近 rest，选中的 `random_55`（comfort
+    0.426：肩 roll +0.025、腕 roll **−1.322**）压过了几乎等同 12-22 成功
+    分支的 `random_34`（comfort 0.400：`q_pre=[-1.258,-0.833,0.514,0.480,
+    1.446,1.013,-0.546]`，肩 roll −0.833、腕 roll +1.446），差距仅 0.026。
+  - 由 12-15 源计划 `q_g` 种子解出的初始目标 IK 仍是成功系
+    `[-1.033,-0.197,1.170,0.910,1.449,0.108,-0.596]`；但从 `random_55`
+    出发的张手 Cartesian 下探终点落到另一个 7-DoF nullspace，与初始
+    `q_g` 相差 **2.350 rad**（成功三次 0.499 / 0.790 / 0.867 rad），规划器
+    按 `--accept-descent-nullspace` 接受并用该终点覆盖 `q_g`。
+  - 于是 live `descent_side` 也停在翻转分支
+    `[-0.9024,0.1742,-0.9588,0.4543,-0.9697,0.5411,0.5439]`（21:51 为
+    `[-0.2423,-0.6481,0.0744,-0.0375,0.7755,0.7506,-0.2016]`），横移需要
+    大幅重排腕 yaw/肩 roll，路径变长到 187 点 / 6 段（21:51 为 39 点 /
+    2 段）；叠加 live 桌面 tilt 2.79° → 目标被抬高 +19.0 mm，最终在肩 roll
+    跟踪上超限。
+  - 结论：**不是 4 检查点方案本身失效**（接近 62.2 s 正常）；是分支选择
+    评分缺少腕/肩 yaw 连续性，导致抓取分支翻转、下探路径畸形。
+- **证据**：`log/g1_agent/evidence_2026-12-23_branch_flip/`（plan/scene/
+  preview/live_session/predescent/events/execute.log/prepare.log/stack.log/
+  offline_prepare_plan.log）；run
+  `log/runs/20261223T105736Z-grasp_execute-9684-f7e396`。
+
+---
+
+## I-63｜修复分支选择 + 下探 nullspace 守卫：4 检查点方案 20:24 完整抓取成功（`EXECUTE_OK`，用户确认夹稳）
+
+**时间**：2026-12-23 20:17–20:26。
+**改进（按 21:51/12-22 成功经验）**：
+
+- `src/g1_moveit/grasp_offsets.py` 新增 `forward_branch_comfort()`：在原有
+  `margin − 0.20·|肩 roll − rest|` 上，加入与初始目标 IK `q_g` 的连续性
+  惩罚 `−0.20·|腕 roll − q_g 腕 roll| − 0.10·|肩 yaw − q_g 肩 yaw|`。
+  它只改变候选排序，不改关节限位、碰撞检查、桌面 guard 或分段限值。
+  用 19:55 的候选复算：翻转 `random_55` 从 0.426 降到 **−0.324**；成功系
+  `random_34` 从 0.400 升到 **0.334**，被选中。
+- `tools/moveit_plan_staged.py` 新增 `--max-descent-nullspace-dev`（默认
+  **1.2 rad**）：张手 Cartesian 终点与初始 `q_g` 的最大关节偏差超过该值
+  即拒绝，不再接受像 2.35 rad 这样的分支跳变；成功三次为 0.50–0.87 rad。
+  计划 `validation` 同时记录 `descent_endpoint_nullspace_dev_rad`、
+  `forward_pre_grasp_branch_seed` 等字段，便于审计。
+- 新增单测（[test_grasp_offsets.py](../src/g1_moveit/test/test_grasp_offsets.py)），
+  全仓 **785 passed**；`g1_moveit` 已 `colcon build --packages-select
+  g1_moveit` 重建。
+- 离线验证（20:17，使用当前姿态 + 19:55 场景）：`random_34` 被选中，
+  Cartesian 终点偏差 **0.424 rad**，descent 3 段，MuJoCo 抬升 72.9 mm /
+  tilt 18.9°。
+
+**现场 prepare（20:20–20:22）**：
+
+- 相机让给 live scene；重测瓶心 **`(0.42929, 0.00082)`**（比 19:55 移
+  17.8 mm），桌面 z@瓶心 `-0.03483 m`，桌 guard 20 mm（x≥0.2703），
+  approach guard 200 mm，抓取高度 11.5 cm。
+- 目标 `[0.4220, -0.0453, 0.0799]`；side-low `[0.4220, -0.1853,
+  0.0799]`。
+- `q_pre=[-1.247,-0.888,0.506,0.482,1.419,1.031,-0.471]`（肩 roll −0.888、
+  腕 roll **+1.419**）；
+  `q_g=[-0.870,-0.210,0.736,0.751,1.031,0.318,-0.577]`（肩 roll −0.210、
+  腕 roll **+1.031**、腕 pitch +0.318、腕 yaw −0.577）；与 21:51 的
+  `q_g=[-0.353,-0.227,0.319,-0.054,0.660,0.783,-0.612]` 和 12-22 的
+  `[-0.983,0.017,0.691,1.002,0.957,0.264,-0.595]` 同族。
+- 计划 **`280149fd2f03280e`**；selected branch `random_34`（score 0.343、
+  limit margin 0.554）；Cartesian 终点偏差 **0.431 rad**；descent 3 段 /
+  9.12 s；approach 11 段 / 30.78 s；MuJoCo 抬升 **72.8 mm**、tilt 18.3°、
+  三指接触（index_1/middle_1/thumb_2）、最大穿透 0.8 mm。
+- 用户确认时状态：电量 57%、右臂 rest 7.8 mrad（默认 0.10 容差即通过，
+  不需要 0.14）、手无故障、左 43 °C / 右 46 °C；preflight 无 blocker。
+
+**真机执行（20:23–20:26，run `20261223T112328Z-grasp_execute-19042-823b5f`）**：
+
+- 右肘 0.1 rad 自检通过（`+0.9816 -> +0.8816` 并返回）。
+- 接近：**11 臂段 / 59.6 s wall**（4 检查点；比失败版 62.2 s 略快，比
+  21:51 的 92.8 s 少约 33 s）；`q_pre` 残差 **43.0 mrad**；右臂峰值
+  **65 °C** / 左 44 °C；接近阶段 MotionGuard 最大跟踪 0.058 rad。
+- 张手成功；`descent_side` 2 段（3.40 s + 1.57 s），tracking 峰值
+  0.026 / 0.021 rad，终点误差 9.6 mrad；桌面 tilt 2.71°/2.60°、dz 修正
+  +16.2/+15.8 mm。
+- 横移 `descent`：**39 点 / 1 段 / 3.72 s**，tracking 峰值 **0.047 rad**，
+  终点误差 33.0 mrad；tilt 2.64°、dz +16.4 mm、xy (−7.7, +6.9) mm。
+  **对比失败版：187 点 / 6 段，第一段 1.9 s 时 tracking 0.238 rad 被停。**
+- 合手：`grasped: fingers stalled 0.35 rad short of the closed pose; backing
+  off to contact + 0.25 rad preload`（与 21:51 相同）；5 s 保持期 7 指全
+  `mode=1/motorstate=0`、无 fault；**`EXECUTE_OK`**。
+- **用户目视确认“看到了，夹住稳定”**。
+- 开手释放 + 原路 retrace 回 rest：右臂 rest **8.6 mrad**；栈停、live
+  scene 停、视频恢复；post preflight **无 blocker**；右 48 °C / 左 44 °C、
+  手无故障、电量 54%。
+
+**对比与结论**
+
+| 项 | 19:57 失败（I-62） | 20:24 成功（I-63） |
+|---|---|---|
+| pre-grasp 分支 | random_55（腕 roll −1.322） | **random_34（腕 roll +1.419）** |
+| `q_g` 肩 roll / 腕 roll | +0.465 / −0.901 | **−0.210 / +1.031** |
+| 下探终点 nullspace 偏差 | 2.350 rad | **0.431 rad** |
+| 横移段数 / 点数 | 6 段 / 187 点 | **1 段 / 39 点** |
+| 横移 tracking 峰值 | 0.238 rad → 停止 | **0.047 rad** |
+| 合手 / 5 s 保持 | 未到合手 | **grasped；7 指健康；EXECUTE_OK** |
+
+- 结论：**4 检查点方案 + 混合侧向低位抓取在成功分支上完整跑通**；
+  I-62 的失败来自 pre-grasp 分支翻转（腕 roll 反号）+ 2.35 rad nullspace
+  跳变。分支连续性评分 + 1.2 rad 守卫使计划回到成功系。
+- 本次仍是合手 + 5 s 保持后**开手释放并回 rest，没有抬升/搬运**；
+  live 桌面 tilt 仍为 2.6–2.8°、dz +16 mm，成功系下可正常完成，暂不需要
+  关闭目标修正。
+
+**证据**：`log/g1_agent/evidence_2026-12-23_branch_fix_confirmed/`
+（plan/scene/preview/current_pose/current_hands/live_session/predescent/
+events/execute.log/prepare.log/offline_branch_fix.log/mujoco_branch_fix.log/
+stack.log）；run `log/runs/20261223T112328Z-grasp_execute-19042-823b5f`；
+失败对照 `log/g1_agent/evidence_2026-12-23_branch_flip/`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

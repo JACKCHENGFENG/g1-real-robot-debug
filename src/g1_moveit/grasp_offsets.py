@@ -173,3 +173,44 @@ def approach_staging_target(pre_grasp_target: Sequence[float]) -> np.ndarray:
         -APPROACH_STAGING_RIGHT_M,
         APPROACH_STAGING_UP_M,
     ])
+
+
+#: 2026-12-23 (I-62): the forward pre-grasp IK search used to score branches
+#: only by joint-limit margin and shoulder roll near the current rest pose.
+#: At the 2026-12-23 bottle position that picked a branch with the wrist roll
+#: flipped by ~2.7 rad relative to the target q_g; the open-hand Cartesian
+#: descent then ended 2.35 rad away in another nullspace and the live lateral
+#: move tripped the shoulder-roll tracking guard.  The successful
+#: 2026-12-21/12-22 plans kept q_pre and q_g in the same branch, so penalise
+#: wrist-roll and shoulder-yaw discontinuity against the initial q_g IK.
+FORWARD_BRANCH_SHOULDER_ROLL_WEIGHT = 0.20
+FORWARD_BRANCH_WRIST_ROLL_WEIGHT = 0.20
+FORWARD_BRANCH_SHOULDER_YAW_WEIGHT = 0.10
+
+
+def forward_branch_comfort(
+    margin: float,
+    candidate_q: Sequence[float],
+    current_arm: Sequence[float],
+    q_g: Sequence[float],
+) -> float:
+    """Score one forward pre-grasp IK branch (higher is better).
+
+    The score keeps the original terms (joint-limit margin and shoulder roll
+    near the current rest pose) and adds continuity with the target IK
+    ``q_g`` in wrist roll and shoulder yaw.  This is a selection preference
+    only: all joint limits, collision checks, table guards and segment limits
+    are unchanged.  ``candidate_q``, ``current_arm`` and ``q_g`` are 7-DoF
+    right-arm vectors in the standard shoulder/elbow/wrist order.
+    """
+    q = np.asarray(candidate_q, float)
+    current = np.asarray(current_arm, float)
+    target = np.asarray(q_g, float)
+    if q.shape != (7,) or current.shape != (7,) or target.shape != (7,):
+        raise ValueError("forward branch scoring expects 7-DoF arm vectors")
+    return (
+        float(margin)
+        - FORWARD_BRANCH_SHOULDER_ROLL_WEIGHT * abs(float(q[1] - current[1]))
+        - FORWARD_BRANCH_WRIST_ROLL_WEIGHT * abs(float(q[4] - target[4]))
+        - FORWARD_BRANCH_SHOULDER_YAW_WEIGHT * abs(float(q[2] - target[2]))
+    )

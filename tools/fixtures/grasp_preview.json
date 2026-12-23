@@ -1,14 +1,14 @@
 {
- "prepared_at": "2026-12-22T13:28:41+09:00",
+ "prepared_at": "2026-12-23T20:22:17+09:00",
  "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
  "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
- "plan_sha256": "ea804dddc19dfbda817e241557abefb7fbdd023e5cb554a74fd081414f0fd361",
- "scene_sha256": "7fa8803f6b477953ac55af5b800f8cf89f84ad53f7d971762102c8499bfe2edc",
- "plan_created_at": "2026-12-22T13:28:22+09:00",
- "scene_measured_at": "2026-12-22T13:27:09+09:00",
+ "plan_sha256": "9006cf91e071d6eb17d4d6e3c6d7854dda19b11483dbf94298d57641c4b9523a",
+ "scene_sha256": "9bf71b2c0398b74c76df81ba58f4baac367f4b8f9978ec5cedd8fa29f750181b",
+ "plan_created_at": "2026-12-23T20:21:58+09:00",
+ "scene_measured_at": "2026-12-23T20:20:55+09:00",
  "bottle_xy": [
-  0.4307341800905813,
-  0.04988355023072506
+  0.42929064047530296,
+  0.0008162826387669263
  ],
  "table_guard_top_margin_m": 0.02,
  "approach_table_guard_top_margin_m": 0.2,
@@ -23,9 +23,9 @@
  "side_approach_right_m": 0.14,
  "side_approach_up_m": 0.2,
  "side_approach_low_up_m": 0.0,
- "plan_artifact_id": "29384bf006a675cbea3162fce2f3391e6eabb73d390dcf14cef031526171df83",
+ "plan_artifact_id": "280149fd2f03280e6440d7ca837c56b62d1b207f38b9a9ab14fbf6d66171b351",
  "plan_schema_version": 1,
- "scene_artifact_id": "36e24277050cafd7d2781094f969e3b622dce80669e79211183ffe7976efc6c5",
+ "scene_artifact_id": "060834a8c9ebd393247c0c1f34079d845a8353b2b4e0cf892e3fe71ebff9a3fe",
  "safety_profile": {
   "name": "real_default",
   "schema_version": 1,
@@ -34,12 +34,12 @@
  "provenance": {
   "code": {
    "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "60a8114528b778e70bd796b818cf79cc7dd7b31e",
+   "commit": "e2f2cd76a8e7cc43e1d6ba518f9f61aaa6607580",
    "dirty": true
   }
  },
  "schema_version": 1,
  "kind": "grasp_preview",
  "producer": "tools/grasp_session.py",
- "artifact_id": "ff915333316ee361f66d8594516ef579cbec171b1b1b6562fb3f6fb005259346"
+ "artifact_id": "99293a68ada94323ae6dcbad3ef051f6be4b9ad5655331788d111d9def02571b"
 }

@@ -4,7 +4,31 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
-> **2026-12-22 13:45 状态（I-61；783 passed）**：新增
+> **2026-12-23 20:30 状态（I-62/I-63；785 passed）**：**4 检查点方案已完整
+> 抓取成功**。19:57 首次尝试（瓶心 `(0.43235,0.01836)`）接近 11 臂段 /
+> 62.2 s 成功后，前向 pre-grasp 分支评分选了腕 roll 反号的 `random_55`
+> （`q_pre` 腕 roll −1.322、肩 roll +0.025），张手 Cartesian 终点与初始
+> `q_g` 差 2.35 rad，横移重规划 187 点 / 6 段，第 1 段 1.9 s 时右肩 roll
+> 跟踪 0.238 rad 触发 MotionGuard；未合手，自动回位 rest 8.0 mrad。
+> **修复**：`grasp_offsets.forward_branch_comfort()` 加入与初始 `q_g` 的
+> 腕 roll/肩 yaw 连续性惩罚；`moveit_plan_staged.py --max-descent-nullspace-dev`
+> 默认 1.2 rad 拒绝分支不连续（成功系终点偏差 0.50–0.87 rad）。20:20
+> 重测（瓶心 `(0.42929,0.00082)`，失败后移动 17.8 mm）→ 计划
+> `280149fd2f03280e`，选回 `random_34`：`q_pre=[-1.247,-0.888,0.506,0.482,
+> 1.419,1.031,-0.471]`、`q_g=[-0.870,-0.210,0.736,0.751,1.031,0.318,
+> -0.577]`；终点偏差 0.431 rad、descent 3 段 / 9.12 s。**20:24 真机**
+> （用户确认；电量 57%、右臂 rest 7.8 mrad，默认 0.10 容差即可）：
+> 接近 **11 臂段 / 59.6 s**（21:51 为 19 段 / 92.8 s）、`q_pre` 残差
+> 43.0 mrad、右 65 °C / 左 44 °C；`descent_side` 2 段 + `descent`
+> **39 点 / 1 段 / 3.72 s**（tracking 峰值 0.047 rad），合手
+> `grasped ... 0.35 rad short; backing off to contact + 0.25 rad preload`，
+> 5 s 保持 7 指全 `mode=1/motorstate=0`、无 fault，**`EXECUTE_OK`**；
+> 开手释放 + retrace 回 rest 8.6 mrad、栈停、视频恢复、preflight 无
+> blocker、右 48 °C / 左 44 °C、电量 54%。**用户目视确认“夹住稳定”**；
+> 仍不抬升/不搬运。证据：
+> `log/g1_agent/evidence_2026-12-23_branch_fix_confirmed/`；详见 I-62/I-63。
+>
+> **此前（2026-12-22 13:45 状态，I-61；783 passed）**：新增
 > `execute --forward-stage-checkpoints`：接近只用前向 4 阶段点（wind-up →
 > forward lift → rise above table → `q_pre`），不再对每个 ≤0.45 rad 分段
 > 端点逐个 OMPL 重规划；每段仍从实测规划、按 ≤0.45 rad / ≤8 s 切片，全部
