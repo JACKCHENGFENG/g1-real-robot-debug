@@ -35,6 +35,8 @@ import mujoco_bottle as mb  # noqa: E402
 
 ARM = list(ik.ARM_JOINTS["right"])
 FINGERS = list(mb.FINGERS)
+#: FINGERS order: thumb_0, thumb_1, thumb_2, middle_0, middle_1, index_0, index_1.
+THUMB_JOINTS = (0, 1, 2)
 
 
 def smooth(u: float) -> float:
@@ -68,12 +70,23 @@ def main(argv=None) -> int:
     ap.add_argument("--pause-staging", type=float, default=1.0,
                     help="hold the high right-side staging pose this many "
                          "seconds for inspection (default 1.0)")
+    ap.add_argument("--close-thumb-delay", type=float, default=0.0,
+                    help="I-64: during the close, hold the thumb back this "
+                         "many seconds so the fingers close first (0-2 s; "
+                         "default 0 = simultaneous, like the old hand_bridge). "
+                         "The real execute uses --close-thumb-delay 1.0.")
     ap.add_argument("--long-table", action="store_true",
                     help="render the plan's long table guard instead of the "
                          "measured table extents")
     args = ap.parse_args(argv)
     if not math.isfinite(args.speed) or args.speed <= 0.0:
         raise SystemExit("--speed must be > 0")
+    if (
+        not math.isfinite(args.close_thumb_delay)
+        or args.close_thumb_delay < 0.0
+        or args.close_thumb_delay > 2.0
+    ):
+        raise SystemExit("--close-thumb-delay must be in [0, 2.0] s")
 
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     if [s["name"] for s in plan["stages"]] != ["approach_closed", "descend_open"]:
@@ -86,19 +99,26 @@ def main(argv=None) -> int:
     current_arm = np.array(plan["validation"]["current_arm"], float)
     target = plan["target"]
 
-    scene_doc = json.loads(mb.SCENE.read_text(encoding="utf-8"))
+    # Replay against the plan's own scene and start state, like the headless
+    # replay, so an archived plan is never paired with newer live fixtures.
+    scene_doc = (
+        json.loads(json.dumps(plan["scene"]))
+        if plan.get("scene") else json.loads(mb.SCENE.read_text(encoding="utf-8"))
+    )
     guard = plan.get("table_guard") or {}
-    if args.long_table and guard.get("enabled"):
+    if args.long_table:
+        if not guard.get("enabled"):
+            raise SystemExit("--long-table needs a plan with an enabled table_guard")
         for key in ("x_min", "x_max", "y_min", "y_max"):
-            if key in guard:
-                scene_doc["table"][key] = float(guard[key])
+            if key not in guard:
+                raise SystemExit(f"plan table_guard lacks {key!r}")
+            scene_doc["table"][key] = float(guard[key])
     model, data, _scene, base, quat = mb.build_scene(scene_doc)
-    pose = ik.load_pose()
-    hands = mb.load_hands()
+    pose, hands = mb.plan_start_state(plan)
     closed_right = np.array(hands["right"], float)
     open_right = np.zeros(len(FINGERS), float)
     left_hand = np.array(hands["left"], float)
-    mb.reset(model, data, pose, base, quat)
+    mb.reset(model, data, pose, base, quat, hands=hands)
     arm_dofs = [int(model.jnt_dofadr[model.joint(n).id]) for n in ARM]
     grasp_body = model.body("right_grasp_link").id
 
@@ -296,7 +316,34 @@ def main(argv=None) -> int:
     else:
         phases.append(("DESCEND open hand to grasp target", t_desc, descent_span(0.0, t_desc)))
     phases.append(("AT GRASP TARGET", 0.35, lambda _u: (q_g, open_right)))
-    phases.append(("CLOSE right hand", 1.4, hand_span(q_g, open_right, closed_right)))
+    if args.close_thumb_delay > 0.0:
+        delay = float(args.close_thumb_delay)
+        close_dur = 1.4
+        close_total = close_dur + delay
+
+        def staged_close_span(q_arm, h0, h1):
+            def fn(u):
+                t = float(u) * close_total
+                hand = []
+                for j in range(len(FINGERS)):
+                    start = delay if j in THUMB_JOINTS else 0.0
+                    uj = min(1.0, max(0.0, (t - start) / close_dur))
+                    hand.append(
+                        float(h0[j] + (h1[j] - h0[j]) * smooth(uj))
+                    )
+                return q_arm, tuple(hand)
+            return fn
+
+        phases.append((
+            f"CLOSE right hand (thumb delayed {delay:.1f} s: fingers first)",
+            close_total,
+            staged_close_span(q_g, open_right, closed_right),
+        ))
+    else:
+        phases.append((
+            "CLOSE right hand", 1.4,
+            hand_span(q_g, open_right, closed_right),
+        ))
     phases.append(("CLOSED - holding", 0.6, lambda _u: (q_g, closed_right)))
     if not args.no_lift:
         phases.append((

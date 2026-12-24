@@ -2958,6 +2958,188 @@ stack.log）；run `log/runs/20261223T112328Z-grasp_execute-19042-823b5f`；
 
 ---
 
+## I-64｜合手把瓶子推走：分阶段合手（拇指延后 1.0 s）+ `close_thumb_delay` 启动类型 bug
+
+**时间**：2026-12-23 20:38–21:36。
+
+**现象**
+新瓶位 `(0.44949, -0.08101)` 的 20:38 真机（run
+`20261223T113824Z-grasp_execute-25654-4ebe3e`）接近/下探都正常，但合手报
+`closed without contact (err 0.06 rad)`；用户确认**手合上时把瓶子推走了**。
+事后重测瓶心 `(0.4972, -0.0688)`（+48 mm，已超出当前可达范围）。
+
+**根因**
+同时合手时，拇指在瓶子后侧、食指/中指在瓶身外侧；三指同时向中心收拢，
+瓶子还自由站在桌上、没有任何一侧先形成止挡，推力把瓶子推离。计划、手电机
+和接触检测本身都没有故障——失败点是**合手顺序**。
+
+**修复（I-64 分阶段合手）**
+- `src/g1_moveit/hand_bridge.py`：新增 `THUMB_JOINTS=(0, 1, 2)`、
+  `close_stage_pending()`、`stage_close_command()`；新参数
+  `close_thumb_delay`（0–2 s，默认 0 = 保持旧的同时合手）：前
+  `close_thumb_delay` 秒只让食指/中指（FINGERS 3–6）按原 0.5 rad/s 合，
+  拇指保持当前命令值；延迟窗口内不判 `stalled`/`grasped`，窗口结束后
+  照常执行接触限力 `close_max_lead`、回退预压 `grasp_hold_preload`、stall
+  判定和手故障监控；合手预算时间加延迟；日志打印 `(thumb delayed X.XXs)`。
+- 三个 launch（`g1.launch.py` / `g1_moveit.launch.py` / `g1_real.launch.py`）
+  新增 `hand_close_thumb_delay`（默认 `0.0`）并转发为
+  `-p close_thumb_delay:=...`。
+- `tools/grasp_session.py execute` 新增 `--close-thumb-delay`（0–2 s）
+  并转发 `hand_close_thumb_delay:=...`；`tools/mujoco_view_staged.py` 新增
+  `--close-thumb-delay`，可在仿真里查看分阶段合手。
+- 离线 MuJoCo 对比（h=0.10、旧 0.4293 瓶位，回放脚本）：
+  同时合手 close tilt 18.7° / lift tilt 22.6° / rise 76.0 mm；
+  拇指延后 **1.0 s**：12.8° / 17.5° / 72.3 mm；
+  1.5 s：8.3° / 13.0° / 64.3 mm。选 1.0 s。
+- 新增测试：`test_hand_bridge.py`（延迟中拇指不动/到期跟随/负值拒绝、
+  参数声明）、`test_grasp_session_policy.py`（flag/边界/launch 浮点格式）。
+
+**启动类型 bug（同日 21:30，首次 15° 执行）**
+- 第一次执行（run `20261223T123038Z-grasp_execute-44464-460824`）：栈启动、
+  右肘 0.1 rad 自检通过后，`run_live_grasp` 报
+  `/g1_hand/right/grip is unavailable`。栈日志：
+  `hand_bridge` 因
+  `rclpy.exceptions.InvalidParameterTypeException: Trying to set parameter
+  'close_thumb_delay' to '1' of type 'INTEGER', expecting type 'DOUBLE'`
+  退出。
+- 根因：`execute` 用 `:g` 把 1.0 格式化成 `1`，被 ROS 2 当整数；而
+  `close_thumb_delay` 声明为 DOUBLE。**没有发生接近动作**；failure recovery
+  确认右臂仍在 rest、栈停、视频恢复。
+- 修复：`hand_bridge` 用
+  `ParameterDescriptor(dynamic_typing=True)` 声明 `close_thumb_delay`（手动
+  `-p close_thumb_delay:=1` 也不会崩）；`execute` 用
+  `close_thumb_delay_launch_arg()` 传 `1.00`（保留小数点）。两者都有测试。
+
+**修复后真机（21:32–21:36，run `20261223T123249Z-grasp_execute-45682-e25def`）**
+- 场景：瓶心 `(0.37974, -0.01926)`，h=0.10、手掌倾角 15°（I-65）、
+  `side_right 0.14`、前向 + 侧向接近、拇指延后 1.0 s。
+- 接近 11 臂段 / **61.5 s**、右臂峰值 56 °C；`descent_side` 2 段 +
+  `descent` 1 段（3.10 + 3.22 + 3.29 s），tracking 0.027–0.031 rad、
+  落点误差 8.1 / 18.7 mrad；live 修正目标
+  `[0.3679, -0.0595, 0.0771]`（dz +13.9 mm）。
+- 合手：手日志 `right: closing ... (thumb delayed 1.00s)` →
+  `grasped: fingers stalled 0.35 rad short of the closed pose; backing off
+  to contact + 0.25 rad preload`；5 s 保持 7 指全健康；`EXECUTE_OK`；
+  开手释放 + 同栈回 rest 11.7 mrad；右 50 / 44 °C；栈停、视频恢复、
+  preflight 无 blocker。
+- **用户反馈**：夹住了，但“好像没有夹正，就是把瓶子给夹正起来”，手仍斜着
+  桌面 → 推动 I-65/I-66。
+
+**证据**：`log/g1_agent/evidence_2026-12-23_tilt15_staged_close/`（首次
+启动失败 + 重试 run、execute/prepare log、15° 计划、MuJoCo staged-close
+log）；`evidence_2026-12-23_new_bottle_miss/`（20:38 推走失败）；
+`log/g1_agent/mujoco_tilt15_newpos_close_delay1.log`。
+
+---
+
+## I-65｜手掌倾角可调 `--approach-down-deg`（15° 真机夹住但手仍斜）
+
+**时间**：2026-12-23 21:00–21:36（与 I-64 同批）。
+
+**背景**
+用户要求“手掌不要太倾斜、抓瓶子更正”，并发了手从右侧包住瓶身、手腕水平的
+照片。原 `grasp_pose()` 固定 30° 下倾（`z_g = (cos30°, 0, -sin30°)`）；倾角越大，
+食指/中指连线相对瓶轴越斜。
+
+**改动**
+- `tools/mujoco_bottle.py grasp_pose(..., approach_down_deg=None)`：只旋转
+  手掌朝向，抓取目标位置仍为“瓶心 + 抓高 + `TARGET_DY`”，**位置不变**；
+  允许 0–60°（planner 限 0–30°）。
+- `tools/moveit_plan_staged.py --approach-down-deg`（默认 30，范围 [0, 30]），
+  写入 plan `target.approach_down_deg`；`tools/grasp_session.py prepare
+  --approach-down-deg` 透传、preview 记录、`_print_plan` 打印
+  `palm approach down: X deg`。
+- 新增 `tools/test/test_approach_down.py`：目标不变、`R` 的 z 轴倾角、
+  pinch 轴保持 +Y、正交性、越界拒绝；session flag/边界测试。
+
+**离线比较**（20:24 成功瓶位 `(0.42929, 0.00082)`、h=0.10、side_right 0.14、
+前向+侧向、同时合手回放；只用于相对比较）：
+
+| 倾角 | 分支 | end_dev | 接近 / 下探 | MuJoCo 抬升 / 最终 tilt |
+|---|---|---|---|---|
+| 30° | random_34 | 0.437 | 31.0 / 9.4 s | 72.1 mm / 17.0° |
+| 20° | random_128 | 0.503 | 30.1 / 10.1 s | 68.4 mm / 14.7° |
+| **15°** | random_117 | 0.714 | 30.2 / 11.1 s | 65.7 mm / 12.6° |
+| 10° | random_136 | 0.672 | 29.1 / 12.9 s | 63.3 mm / 10.2° |
+
+5°、0° 的 `q_g` IK 失败（6.1 / 15.6 mm）→ 当时 10° 是实用下限，选更稳的 15°。
+
+**真机结果**
+21:32–21:36 的 15°/h=0.10 真机跑通（详见 I-64）：`EXECUTE_OK`、夹住、5 s
+保持健康；但用户看完反馈“没夹正、手掌斜着桌子”。说明 15° 只是“更直”，
+还不是“与瓶子平行”；真正满足要求的是 `0°`（I-66），而 `0°` 在旧瓶位
+`x≈0.43 m` 时 IK 够不到，需要瓶位更近（`x≲0.39 m`）。
+
+**证据**：`log/g1_agent/plan_tilt{10,15,20}_h0100.json`；
+`prepare_2026-12-23_tilt15_newpos.log`；
+`evidence_2026-12-23_tilt15_staged_close/`；
+`mujoco_tilt15_newpos_close_delay1.log`。
+
+---
+
+## I-66｜0° 竖直手掌 + 8.5 cm 低抓高：两次真机成功（用户确认并录像）
+
+**时间**：2026-12-24 13:56–14:30。
+
+**动机**
+I-64/I-65 的 15°/10.0 cm 夹住了，但用户反馈“没夹正，手斜着桌子”，要求
+“手跟瓶子最好平行、再往下移动一点”。`approach_down=0°` 时食指/中指的展开轴
+竖直、与瓶轴平行；同时把抓高降到 8.5 cm 后，食指/中指/拇指的接触高度约为
+**113 / 56 / 86 mm**（直筒瓶身到 115 mm），两指都落在直筒上；而 10.0 cm 时
+食指在 128 mm，已经到瓶肩/颈部（倾斜和夹不正的来源之一）。
+
+**改动**
+- 抓高允许范围 `[0.10, 0.13]` → **`[0.08, 0.13]` m**，但 **`h < 0.10 m`
+  必须配合 `--approach-down-deg <= 5`**（planner 与 session 双重拒绝；
+  0.10 m 仍是默认值）。原因：0° 时手指水平伸出，张开的手相对桌面的间隙
+  随抓高降低得更慢——h=0.10 开手间隙 55.8 mm（15° 时 39.5 mm）；h=0.085
+  开/合手 40.8 / 43.1 mm；h=0.08 时侧向 waypoint IK 失败（2.8 mm）。
+- 低位可达边界（0° / h=0.085）：瓶位 x=0.39 时 `q_g` IK 0.08 mm；
+  x=0.395 → 0.99 mm，x=0.40 → 3.9 mm，x=0.427 → **20.6 mm（不可达）**。
+  即“竖直手掌 + 低抓高”需要瓶子在 x≲0.39 m；瓶位太远时只能斜着抓或
+  把瓶子挪近。2026-12-24 第一次 live 测量就是 `(0.4271, -0.0107)`，
+  规划失败后请用户把瓶子挪近 5 cm 到 `(0.3789, 0.0036)` 才通过。
+- 新增/更新测试：`test_approach_down.py`（0° 时手指展开轴竖直、与瓶轴平行）、
+  `test_grasp_session_policy.py`（低位必须 0–5°、范围）、
+  `test_grasp_session_prepare_candidates.py`（0.085 与 0.00 透传）。
+- 同批框架改进（见“框架整理”提交）：`mujoco_play_staged.py
+  --close-thumb-delay` 使 `prepare --sim-verify` 能预演分阶段合手；
+  `prepare --close-thumb-delay` 记录到 preview，`execute` 省略该 flag 时继承
+  preview 值（显式不同值会告警）。
+
+**真机两次（均 `EXECUTE_OK`）**
+
+| 项 | Run 1（14:20） | Run 2（14:28，用户录像） |
+|---|---|---|
+| live 瓶心 | `(0.37893, 0.00362)` | `(0.38121, 0.01623)`（上次释放后 +y 偏 13 mm，重测） |
+| 目标 `[x,y,z]` | `[0.3722, -0.0427, 0.0523]` | `[0.3752, -0.0298, 0.0514]` |
+| `q_pre` | `[-0.451,-0.790,0.143,-0.248,0.958,0.507,-0.456]` | `[-0.514,-0.877,0.319,-0.232,1.065,0.376,-0.567]` |
+| `q_g` | `[-0.485,0.049,0.474,1.047,0.255,-0.583,-0.434]` | `[-0.598,0.105,0.602,1.279,0.396,-0.710,-0.461]` |
+| 接近 | 10 段 / **59.0 s**，右臂峰值 47 °C | 10 段 / **55.8 s**，右臂峰值 49 °C |
+| 下探 | 侧 3 段 + 横 1 段（3.1+3.2+2.2+3.5 s） | 侧 3 段 + 横 1 段（3.2+3.1+1.3+3.6 s） |
+| 下探 tracking / 落点 | 0.018–0.032 rad；18.9 / 28.2 mrad | 0.020–0.033 rad；16.5 / 20.8 mrad |
+| live 目标修正 | `[0.3695,-0.0382,0.0598]`（dz +7.5 mm） | `[0.3661,-0.0228,0.0624]`（dz +11 mm） |
+| 合手 | `thumb delayed 1.00s`；stalled 0.35 rad short；+0.25 preload；5 s 保持 7 指健康 | 同左 |
+| 收尾 | 开手释放 + 回 rest **9.5 mrad**；39/42 °C | 开手释放 + 回 rest **9.1 mrad**；40/44 °C |
+| MuJoCo `--sim-verify` | 三指接触、无桌面接触；最终 tilt 4.6°、rise 59.7 mm | 同左；tilt 3.9°、rise 59.9 mm |
+
+- 两次都由同一套参数：`prepare --sim-verify --forward-approach
+  --side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0.0
+  --grasp-height-above-table 0.085 --approach-down-deg 0`，`execute` 均带
+  `--close-thumb-delay 1.0`。**两次 prepare 都早于 `prepare --close-thumb-delay`
+  的加入**，所以当次 `--sim-verify` 回放的是同时合手；加入后同一计划用
+  `mujoco_play_staged.py --close-thumb-delay 1.0` 回放为 closed 瓶底 +2.5 mm、
+  最终 rise 55.0 mm / tilt 5.6°（分阶段合手窗口内先食/中指接触、后拇指接触）。
+- 用户反馈：Run 1 后“可以的”；Run 2 录像后“可以的，还不错”。
+- 现在仍**只抓不抬升**；合手保持 5 s 后开手释放、同栈回 rest。
+
+**证据**：`log/g1_agent/evidence_2026-12-24_upright_low_grasp/`（两次 run、
+execute/prepare log、0°/8.5/9.0/10.0 cm 计划、旧 15° vs 新 0° 对比图、
+`NOTES.md`）；run `20261224T052003Z-grasp_execute-189853-b9a6bc`（14:20）、
+`20261224T052725Z-grasp_execute-193509-eb0253`（14:28）。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。
@@ -2973,3 +3155,7 @@ stack.log）；run `log/runs/20261223T112328Z-grasp_execute-19042-823b5f`；
 - **仿真的 `geom group 3` 渲染不出来**——默认只画 group 0–2。场景几何要用 group 0。
 - **`/tmp` 会被清掉**（2026-12-14 隔了几个小时就没了，`/tmp/grasp` 里的规划产物、
   `/tmp/g1_mujoco` 的渲染图全没了）。**要复现的东西放 `tools/fixtures/`。**
+
+- **事故编号缺口**：I-39..I-42、I-51..I-56 没有独立小节（相关改动记录在相邻条目、
+  `AGENTS.md` / `docs/status-log.md` / `docs/fast-grasp.md` 中）；引用这些编号时以正文
+  出现处为准。

@@ -1,23 +1,22 @@
 # 离线 MoveIt 规划 + MuJoCo 回放（2026-12-16 20:07 更新）
 
-> **当前状态（2026-12-16 20:07，重启后的快速流程）：** 机器人重启后先用新的
-> `./scripts/g1_grasp_session.sh prepare` 链路重新测量：瓶心
-> `(0.359311, 0.016621)`，桌面在瓶心处 z≈`-0.029302`，右手闭合，瓶径按已知
-> 66.4 mm 约束。
->
-> 当前场景下，旧 15 cm pre-grasp 在 20 mm 抬高长桌 guard 下被 MoveIt 判为
-> 时间参数化后的中间插值状态碰桌（`error_code=-2`）；18 cm pre-grasp 在
-> 200 planning attempts 下得到完整可行计划。当前计划
-> `tools/fixtures/moveit_plan_staged.json`：闭手接近 **162 点 / 6 段 /
-> 16.02 s**，开手 Cartesian 下探 **49 点 / 2 段 / 4.79 s**，target
-> `[0.3527,-0.0301,0.0705]`。MuJoCo 长桌回放无桌面接触，合手时瓶身接触
-> （最大穿透约 0.8 mm），最终抬升约 **76.2 mm**、倾斜约 **21.8°**。
->
-> 新执行路径见 [docs/fast-grasp.md](fast-grasp.md)：`run_live_grasp` 保持
-> arm_sdk，在每个臂段前用实时姿态和实时场景重新规划。已有的计划/预览哈希
-> 记录在 `tools/fixtures/grasp_preview.json`；**真机尚未执行**，等待用户确认。
-> 规划高度/尝试次数的自动回退在 `tools/grasp_session.py`；本文件下面的旧章节
-> 仍保留 15 cm/14:41 场景的历史记录，不能当作当前计划。
+> **当前（2026-12-24 14:30）**：抓取流程见 [fast-grasp.md](fast-grasp.md)；
+> 场景/计划以 `tools/fixtures/bottle_scene.json` / `moveit_plan_staged.json`
+> 为准（每次 `prepare` 覆盖；最后一次 2026-12-24 14:25/14:26）。规划器当前
+> 用 `--side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0
+> --forward-approach`，25 cm pre-grasp、200 attempts、200 mm approach guard；
+> 关键抓取参数：
+> - `--grasp-height-above-table`：抓取帧距桌面高度，范围 **[0.08, 0.13] m**，
+>   默认 **0.10**；`<0.10` **必须**同时 `--approach-down-deg <= 5`（I-66）。
+> - `--approach-down-deg`：手掌接近轴下倾角，范围 **[0, 30]°**，默认 **30**；
+>   0° = 手掌竖直、食指/中指连线与瓶轴平行（I-65/I-66）。
+> - 两个参数由共享 `tools/grasp_limits.py` 校验（`validate_options()`，先查
+>   倾角范围再查抓高，可单测）；planner/session/MuJoCo 几何共用同一范围。
+> - 2026-12-24 的验证配方：`--grasp-height-above-table 0.085
+>   --approach-down-deg 0`（需瓶位 `x≲0.39 m`）；12-23 的 15°/0.10 也真机跑通。
+> 计划内嵌 `scene` 与 43 关节 `start_state`；`mujoco_play_staged.py` /
+> `mujoco_view_staged.py` 直接用计划内嵌的 scene/start_state 回放。
+> 本文下面 12-16 的旧章节只作历史；旧 plan 不能重放。
 
 > **此前状态（2026-12-16 14:55，I-15）：** 右肘单关节真机验证已于 14:22 通过。
 > 14:40 刷新姿态/手态，14:41 重新测量当前场景（瓶心约
@@ -87,8 +86,9 @@ prepare`（见 [docs/fast-grasp.md](fast-grasp.md)）；以下是手工等价步
    python3 tools/save_pose.py          # /lowstate，只读
    python3 tools/save_hand_state.py    # /dex3/*/state，只读
    ```
-   当前瓶心：`(0.359311, 0.016621)`，桌面在瓶心处 z≈`-0.029302`，总高约
-   `181.2 mm`；中心估计不确定度约 ±2 mm。2026-12-16 20:06 测。
+   当前瓶心以 `bottle_scene.json` 为准（最后一次 2026-12-24 14:25:
+   `(0.381205, 0.016231)`、桌面 z@瓶心 −0.03339、高 172.1 mm、橙盖
+   `orange_cap`；已知瓶径 0.0332 m，I-13）。
 3. 本地启动无界面的离线 MoveIt（第一次启动约 8 s）：
    ```bash
    set +u; source /opt/ros/humble/setup.bash; source install/setup.bash; set -u
@@ -404,7 +404,11 @@ dry-run 右肘 `0.9907 → 0.8907 rad`，13 点/1.12 s。实际执行去程 13 �
 `g1_arm_example` 关闭，并在多步序列用 `auto_release_after>=20 s`；每次真机
 动作前仍要先把数字给用户看并确认。
 
-## 真机执行前的待办
+## 真机执行前的待办（历史，2026-12-15/16；当前流程看 fast-grasp.md）
+
+> **历史存档**：下面这份待办属于 2026-12-15/16 的旧静态回放阶段，已被
+> `run_live_grasp`（逐段实时重规划）与 2026-12-21/24 的方案取代；不要按它
+> 执行。保留用于追溯 I-11..I-14。
 
 > **2026-12-15 19:15 已解除：** `/arm_sdk` 那个发布者是 G1 内置手臂动作服务
 > `g1_arm_example`（`/arm/action/state` 当时显示 `holding:false`）。按官方接口用

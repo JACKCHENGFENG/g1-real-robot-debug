@@ -38,6 +38,137 @@ def test_scene_timeout_override_is_optional_and_bounded():
             raise AssertionError(f"scene timeout {bad!r} must be rejected")
 
 
+def test_close_thumb_delay_is_optional_and_bounded():
+    assert _exec_args().close_thumb_delay is None
+    assert _exec_args("--close-thumb-delay", "0.8").close_thumb_delay == 0.8
+    assert gs.validate_close_thumb_delay(None) == 0.0
+    assert gs.validate_close_thumb_delay(0.8) == 0.8
+    for bad in (-0.1, 2.1, float("nan"), float("inf")):
+        try:
+            gs.validate_close_thumb_delay(bad)
+        except gs.SessionError as exc:
+            assert "--close-thumb-delay must be in [0, 2.0] s" in str(exc)
+        else:  # pragma: no cover
+            raise AssertionError(f"thumb delay {bad!r} must be rejected")
+
+
+def test_close_thumb_delay_launch_argument_keeps_a_decimal_point():
+    """I-64: ROS 2 rejects -p close_thumb_delay:=1 as an INTEGER override."""
+    assert (
+        gs.close_thumb_delay_launch_arg(1.0)
+        == "hand_close_thumb_delay:=1.000"
+    )
+    assert (
+        gs.close_thumb_delay_launch_arg(0.004)
+        == "hand_close_thumb_delay:=0.004"
+    )
+
+
+def test_prepare_accepts_close_thumb_delay_for_sim_verify():
+    """I-64: prepare records/rehearses the same staged close as execute."""
+    default = gs.build_parser().parse_args(["prepare"])
+    assert default.close_thumb_delay is None
+    assert (
+        gs.build_parser()
+        .parse_args(["prepare", "--close-thumb-delay", "1.0"])
+        .close_thumb_delay
+        == 1.0
+    )
+
+
+def test_preview_records_the_staged_close_delay(tmp_path, monkeypatch):
+    """I-64: execute can inherit the delay that prepare rehearsed."""
+    plan_file = tmp_path / "plan.json"
+    scene_file = tmp_path / "scene.json"
+    preview_file = tmp_path / "preview.json"
+    plan = {"target": {}, "table_guard": {}, "approach_table_guard": {}}
+    scene = {"bottle": {"axis_base_xy": [0.38, 0.0]}, "table": {}}
+    plan_file.write_text(json.dumps(plan))
+    scene_file.write_text(json.dumps(scene))
+    monkeypatch.setattr(gs, "PLAN", plan_file)
+    monkeypatch.setattr(gs, "SCENE", scene_file)
+    monkeypatch.setattr(gs, "PREVIEW", preview_file)
+    gs._write_preview(plan, scene, 1.0)
+    doc = json.loads(preview_file.read_text())
+    assert doc["close_thumb_delay_s"] == 1.0
+    gs._write_preview(plan, scene, None)
+    assert json.loads(preview_file.read_text())["close_thumb_delay_s"] is None
+
+
+def test_execute_inherits_the_prepared_close_thumb_delay():
+    """I-64: execute uses the preview delay unless explicitly overridden."""
+    assert gs.resolve_close_thumb_delay(None, 1.0) == (1.0, None)
+    assert gs.resolve_close_thumb_delay(None, 0.0) == (0.0, None)
+    # Old previews lack the field: fall back to 0 and warn instead of
+    # silently using a simultaneous close.
+    delay, warning = gs.resolve_close_thumb_delay(None, None)
+    assert delay == 0.0
+    assert "no close_thumb_delay_s" in warning
+    assert gs.resolve_close_thumb_delay(0.5, None) == (0.5, None)
+    assert gs.resolve_close_thumb_delay(1.0, 1.0) == (1.0, None)
+    delay, warning = gs.resolve_close_thumb_delay(0.5, 1.0)
+    assert delay == 0.5
+    assert "differs from the prepared preview" in warning
+    delay, warning = gs.resolve_close_thumb_delay(0.0, 1.0)
+    assert delay == 0.0 and warning
+    try:
+        gs.resolve_close_thumb_delay(3.0, None)
+    except gs.SessionError as exc:
+        assert "--close-thumb-delay" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("out-of-range delay must be rejected")
+
+
+def test_approach_down_deg_override_is_optional_and_bounded():
+    assert gs.build_parser().parse_args(["prepare"]).approach_down_deg is None
+    assert (
+        gs.build_parser()
+        .parse_args(["prepare", "--approach-down-deg", "15"])
+        .approach_down_deg
+        == 15.0
+    )
+    assert gs.validate_approach_down_deg(None) is None
+    assert gs.validate_approach_down_deg(10.0) == 10.0
+    for bad in (-0.1, 30.1, float("nan"), float("inf")):
+        try:
+            gs.validate_approach_down_deg(bad)
+        except gs.SessionError as exc:
+            assert "--approach-down-deg must be in [0, 30] deg" in str(exc)
+        else:  # pragma: no cover
+            raise AssertionError(f"approach-down {bad!r} must be rejected")
+
+
+def test_low_grasp_height_requires_an_upright_palm():
+    """I-66: lower than 0.10 m only with --approach-down-deg <= 5."""
+    assert gs.validate_grasp_height_above_table(None) is None
+    assert gs.validate_grasp_height_above_table(0.10) == 0.10
+    assert gs.validate_grasp_height_above_table(0.09, 0.0) == 0.09
+    assert gs.validate_grasp_height_above_table(0.085, 5.0) == 0.085
+    assert gs.validate_grasp_height_above_table(0.11, 15.0) == 0.11
+    for bad, down in (
+        (0.09, None),
+        (0.09, 15.0),
+        (0.085, 6.0),
+        (0.09, float("nan")),
+        (0.09, float("inf")),
+        (0.09, -5.0),
+        (0.07, 0.0),
+        (0.14, 0.0),
+    ):
+        try:
+            gs.validate_grasp_height_above_table(bad, down)
+        except gs.SessionError as exc:
+            message = str(exc)
+            assert (
+                "--grasp-height-above-table" in message
+                or "--approach-down-deg" in message
+            )
+        else:  # pragma: no cover
+            raise AssertionError(
+                f"height {bad!r} with approach-down {down!r} must be rejected"
+            )
+
+
 def test_candidate_policy_fills_unset_execute_and_recovery_flags(capsys):
     args = _exec_args("--policy-bundle", "policies/grasp/candidate_grace20.yaml")
     meta = gs._apply_policy_bundle_to_execute(args)

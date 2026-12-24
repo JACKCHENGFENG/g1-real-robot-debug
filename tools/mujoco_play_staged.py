@@ -10,6 +10,9 @@ not a guarantee about the real arm's droop.
     MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py
     MUJOCO_GL=glfw python3 tools/mujoco_play_staged.py \
         --render-dir tools/fixtures/staged_replay
+
+Pass ``--close-thumb-delay 1.0`` to rehearse the I-64 staged close that
+``execute --close-thumb-delay 1.0`` uses (fingers close first, thumb follows).
 """
 
 from __future__ import annotations
@@ -33,6 +36,10 @@ DEFAULT_PLAN = FIXTURES / "moveit_plan_staged.json"
 ARM = list(ik.ARM_JOINTS["right"])
 WORLD = {"table", "bottle"}
 FINGERS = list(mb.FINGERS)
+#: FINGERS order: thumb_0, thumb_1, thumb_2, middle_0, middle_1, index_0, index_1.
+THUMB_JOINTS = (0, 1, 2)
+#: Nominal close duration of the non-thumb fingers (I-64 replay baseline).
+CLOSE_DUR_S = 1.8
 
 
 def smooth(u: float) -> float:
@@ -69,7 +76,22 @@ def arm_at(t, current_arm, stages, times):
     return q_g + (times["q_lift"] - q_g) * smooth(u)
 
 
-def hand_at(t, times, closed, open_pose):
+def close_phase_label(elapsed_s: float, thumb_delay_s: float) -> str:
+    """Phase label during a close (I-64): fingers-first window vs thumb window."""
+    delay = float(thumb_delay_s)
+    if delay <= 0.0:
+        return "close"
+    return "close_fingers" if float(elapsed_s) < delay else "close_thumb"
+
+
+def hand_at(t, times, closed, open_pose, thumb_delay_s=0.0):
+    """Right-hand pose over time, with I-64 optional staged close.
+
+    ``thumb_delay_s == 0`` reproduces the old simultaneous close over the
+    whole close phase.  With a positive delay the index/middle fingers close
+    first over the nominal ``CLOSE_DUR_S`` and the thumb starts after
+    ``thumb_delay_s``, matching ``hand_bridge``'s staged close.
+    """
     if t < times["open_start"]:
         return closed
     if t < times["open_end"]:
@@ -78,8 +100,17 @@ def hand_at(t, times, closed, open_pose):
     if t < times["close_start"]:
         return open_pose
     if t < times["close_end"]:
-        u = (t - times["close_start"]) / (times["close_end"] - times["close_start"])
-        return open_pose + (closed - open_pose) * smooth(u)
+        delay = float(thumb_delay_s)
+        close_dur = max(
+            (times["close_end"] - times["close_start"]) - delay, 1e-9
+        )
+        elapsed = t - times["close_start"]
+        hand = np.empty(len(closed))
+        for j in range(len(closed)):
+            start = delay if j in THUMB_JOINTS else 0.0
+            u = min(1.0, max(0.0, (elapsed - start) / close_dur))
+            hand[j] = open_pose[j] + (closed[j] - open_pose[j]) * smooth(u)
+        return hand
     return closed
 
 
@@ -97,7 +128,20 @@ def main(argv=None) -> int:
     ap.add_argument("--long-table", action="store_true",
                     help="render the plan's table_guard extents (long/wide table) "
                          "while keeping the measured tabletop height")
+    ap.add_argument("--close-thumb-delay", type=float, default=0.0,
+                    help="I-64: hold the thumb back this many seconds during "
+                         "the close so the fingers close first (0-2 s; "
+                         "default 0 = simultaneous close).  Use the same value "
+                         "as execute --close-thumb-delay (1.0 for the current "
+                         "grasp standard) so the replay validates the real "
+                         "close mode.")
     args = ap.parse_args(argv)
+    if (
+        not math.isfinite(args.close_thumb_delay)
+        or args.close_thumb_delay < 0.0
+        or args.close_thumb_delay > 2.0
+    ):
+        raise SystemExit("--close-thumb-delay must be in [0, 2.0] s")
 
     plan = json.loads(args.plan.read_text())
     if list(plan["joint_names"]) != ARM:
@@ -111,7 +155,12 @@ def main(argv=None) -> int:
     q_g = np.array(plan["target"]["q_g"], float)
     current_arm = np.array(plan["validation"]["current_arm"], float)
 
-    scene_doc = json.loads(mb.SCENE.read_text())
+    # Replay against the plan's own scene and start state (I-64 follow-up):
+    # archived plans must not be paired with newer live fixtures.
+    scene_doc = (
+        json.loads(json.dumps(plan["scene"]))
+        if plan.get("scene") else json.loads(mb.SCENE.read_text())
+    )
     guard = plan.get("table_guard") or {}
     if args.long_table:
         if not guard.get("enabled"):
@@ -121,12 +170,11 @@ def main(argv=None) -> int:
                 raise SystemExit(f"plan table_guard lacks {key!r}")
             scene_doc["table"][key] = float(guard[key])
     model, data, scene, base, quat = mb.build_scene(scene_doc)
-    pose = ik.load_pose()
-    mb.reset(model, data, pose, base, quat)
-    currents_hand = mb.load_hands()
-    closed = np.array(currents_hand["right"], float)
+    pose, hands = mb.plan_start_state(plan)
+    mb.reset(model, data, pose, base, quat, hands=hands)
+    closed = np.array(hands["right"], float)
     open_pose = np.zeros(len(FINGERS))
-    left_hand = np.array(currents_hand["left"], float)
+    left_hand = np.array(hands["left"], float)
 
     # Timeline: hold, closed-hand approach, open, open-hand descent, close, lift.
     approach_dur = float(stages[0]["points"][-1]["t"])
@@ -138,8 +186,14 @@ def main(argv=None) -> int:
         "open_end": 0.5 + approach_dur + 0.3 + 1.8,
         "descent_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur,
         "close_start": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3,
-        "close_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3 + 1.8,
-        "lift_end": 0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3 + 1.8 + 1.4,
+        "close_end": (
+            0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3
+            + CLOSE_DUR_S + args.close_thumb_delay
+        ),
+        "lift_end": (
+            0.5 + approach_dur + 0.3 + 1.8 + descent_dur + 0.3
+            + CLOSE_DUR_S + args.close_thumb_delay + 1.4
+        ),
         "q_lift": q_lift,
     }
     end = times["lift_end"] + 1.0
@@ -179,7 +233,9 @@ def main(argv=None) -> int:
         if t < times["descent_end"]:
             return "descent"
         if t < times["close_end"]:
-            return "close"
+            return close_phase_label(
+                t - times["close_start"], args.close_thumb_delay
+            )
         if t < times["lift_end"]:
             return "lift"
         if t < end - 0.1:
@@ -257,8 +313,8 @@ def main(argv=None) -> int:
     dt = model.opt.timestep
     while t_now < end:
         q = arm_at(t_now, current_arm, stages, times)
-        right_hand = hand_at(t_now, times, np.array(closed),
-                             open_pose)
+        right_hand = hand_at(t_now, times, np.array(closed), open_pose,
+                             args.close_thumb_delay)
         set_command(q, right_hand)
         data.qfrc_applied[arm_dofs] = data.qfrc_bias[arm_dofs]
         mujoco.mj_step(model, data)
@@ -279,6 +335,9 @@ def main(argv=None) -> int:
             while next_gif_t <= t_now:
                 next_gif_t += gif_period
     print("---- staged replay report ----")
+    if args.close_thumb_delay > 0.0:
+        print(f"  close      : thumb delayed {args.close_thumb_delay:.2f} s "
+              "(I-64 staged close)")
     if records:
         for (ph, obj), rec in sorted(records.items()):
             print(f"  {ph:10s} {obj:6s}: contacts {sorted(rec['pairs'])}, "

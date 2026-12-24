@@ -59,7 +59,7 @@ scene HTTP 采样），但它不改变默认配置，也不注册任何运动工
 |---|---|
 | `runtime/agent.py` | 模型 → 工具 → 观察 → 模型的循环；max steps、输出截断、错误记录 |
 | `runtime/planner.py` | OpenAI-compatible Chat Completions function-calling 客户端；纯标准库实现 |
-| `tools/base.py` | Tool/ToolSpec/ToolRegistry、JSON Schema 校验、风险等级 |
+| `src/g1_agent/tools/base.py` | Tool/ToolSpec/ToolRegistry、JSON Schema 校验、风险等级 |
 | `tools/` | 只读能力：世界快照、preflight、计划读取、`start_state` 比较 |
 | `skills/health.py` | 组合只读工具的 `robot_health` |
 | `safety/gate.py` | 确定性安全门；不依赖 prompt |

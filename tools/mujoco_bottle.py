@@ -32,6 +32,7 @@ import numpy as np
 import mujoco
 import xml.etree.ElementTree as ET
 
+import grasp_limits
 import ik
 import urdf2mjcf
 
@@ -41,23 +42,20 @@ HANDS = WS / "tools/fixtures/current_hands.json"
 
 FINGERS = ("thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1")
 CLOSED_RIGHT = (-0.026, -0.983, -1.622, 1.536, 1.712, 1.541, 1.708)
-# h=0.08 (used for the earlier pictures) has only 2.9 mm hand-table clearance;
-# with the 2.3 mm arm droop the right index fingertips touch the table.  h=0.10
-# gives ~24.6 mm table clearance and ~12.8 mm bottle clearance (open hand,
-# xdir=-Z) and the full approach+close rehearsal lifts ~72-77 mm (h=0.09/0.095
-# knocked it off the table in earlier runs).  MoveIt planning uses this target.
-#: Default grasp-link height above the table plane.  ``0.10`` was chosen for
-#: the open-hand table clearance in MuJoCo (~24.6 mm) and a ~72-77 mm lift;
-#: h=0.09/0.095 knocked the bottle off the table in earlier rehearsals.  The
-#: 2026-12-21 real forward run showed the arm tracking ~13 mm low at the low
-#: forward target, leaving only ~10 mm of table clearance and tripping the
-#: continuous 10 mm guard by 0.2 mm.  Planners may therefore raise this with
-#: ``--grasp-height-above-table`` (0.115 was validated offline: open hand
-#: 39 mm above the table at the plan target, MuJoCo lift 71.0 mm / tilt
-#: 18.3 deg; the ~13 mm real-arm sag then lands the closed hand near the
-#: nominal 10 cm height).  Raise the planning target, not kp/kd.
-GRASP_HEIGHT = 0.10      # m above the table plane
-APPROACH_DOWN = 30.0     # degrees below horizontal
+# I-55/I-65/I-66: the limits live in tools/grasp_limits.py so the planner,
+# session and MuJoCo geometry cannot drift.  History:
+# - With the old tilted palm (30 deg, xdir=-Z), h=0.08 had only 2.9 mm
+#   hand-table clearance and h=0.09/0.095 knocked the bottle off the table in
+#   early rehearsals; h=0.10 was the safe default (~24.6 mm open-hand table
+#   clearance; ~12.8 mm bottle clearance).
+# - The 2026-12-21 real forward run tracked ~13 mm low at the low target and
+#   tripped the 10 mm guard, so raising the target to 0.115 was validated.
+# - 2026-12-24 (I-66): an upright palm (approach down 0 deg) lets the fingers
+#   point horizontally; open-hand table clearance at h=0.085 is ~41 mm and
+#   the real robot succeeded twice with h=0.085 + 0 deg.  Heights below 0.10
+#   are therefore accepted only with approach down <= 5 deg.
+GRASP_HEIGHT = grasp_limits.GRASP_HEIGHT_DEFAULT_M   # m above the table plane
+APPROACH_DOWN = grasp_limits.APPROACH_DOWN_DEFAULT_DEG  # degrees below horizontal
 # Sign matters: the bottle centre ends up at -TARGET_DY along the grasp +y
 # (pinch) axis.  +0.030 put the whole palm/fingers 42 mm INSIDE the bottle;
 # -0.045 leaves the open hand 6 mm clear of the measured 66.4 mm body.  A
@@ -153,12 +151,38 @@ def load_hands():
     return {"left": [0.0] * 7, "right": [0.0] * 7, "saved_at": None}
 
 
-def reset(model, data, pose, base, quat):
+def plan_start_state(plan):
+    """Return ``(pose, hands)`` from a staged plan's embedded start state.
+
+    Archived plans must replay against the scene and start state they were
+    planned with, not against whatever lives in the current fixtures.  Missing
+    fields fall back to the current pose/hand fixtures.
+    """
+    pose = ik.load_pose()
+    hands = load_hands()
+    start = plan.get("start_state") or {}
+    names = list(start.get("joint_names") or [])
+    positions = list(start.get("positions") or [])
+    if not names or len(names) != len(positions):
+        return pose, hands
+    values = {n: float(v) for n, v in zip(names, positions)}
+    for name in ik.ORDER:
+        if name in values:
+            pose[name] = values[name]
+    for side in ("left", "right"):
+        keys = [f"{side}_hand_{f}_joint" for f in FINGERS]
+        if all(k in values for k in keys):
+            hands[side] = [values[k] for k in keys]
+    return pose, hands
+
+
+def reset(model, data, pose, base, quat, hands=None):
     import mujoco
 
     mujoco.mj_resetData(model, data)
     ik.set_pose(model, data, pose)
-    hands = load_hands()
+    if hands is None:
+        hands = load_hands()
     for side in ("left", "right"):
         for f, value in zip(FINGERS, hands[side]):
             data.qpos[model.jnt_qposadr[model.joint(f"{side}_hand_{f}_joint").id]] = value
@@ -168,18 +192,24 @@ def reset(model, data, pose, base, quat):
     mujoco.mj_forward(model, data)
 
 
-def grasp_pose(scene, base, height=None):
+def grasp_pose(scene, base, height=None, approach_down_deg=None):
     """Target for the open grasp frame: side grasp, palm clear of the bottle.
 
     ``height`` overrides :data:`GRASP_HEIGHT` (metres above the table plane)
     for sag-compensated plans; ``None`` keeps the default 0.10 m.
+    ``approach_down_deg`` overrides :data:`APPROACH_DOWN` (the downward tilt
+    of the palm's approach axis); ``None`` keeps the validated 30 degrees.
+    Only the hand orientation changes; the grasp target position (bottle axis
+    at grasp height, ``TARGET_DY`` along the pinch axis) stays the same.
     """
     n = np.asarray(scene["table"]["plane_normal"], float)
     n /= np.linalg.norm(n)
     table_z = (float(scene["table"]["plane_offset"]) - n[0] * scene["bottle"]["axis_base_xy"][0]
                - n[1] * scene["bottle"]["axis_base_xy"][1]) / n[2]
-    grasp_height = GRASP_HEIGHT if height is None else float(height)
-    down = math.radians(APPROACH_DOWN)
+    grasp_height, down_deg = grasp_limits.resolve_grasp_pose(
+        height, approach_down_deg
+    )
+    down = math.radians(down_deg)
     z_g = np.array([math.cos(down), 0.0, -math.sin(down)])
     # +x is the index/middle finger-spread axis and +y is the pinch axis.
     # For a right-hand side grasp with the palm facing forward, use x=-Z so +y

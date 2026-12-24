@@ -1,57 +1,57 @@
 {
- "measured_at": "2026-12-23T20:20:55+09:00",
- "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-23T19:20:55+08:00",
- "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-23T20:20:55+09:00 from /lowstate (read-only), waist joints [0.0025, 0.0002, -0.0278]",
+ "measured_at": "2026-12-24T14:25:53+09:00",
+ "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-24T13:25:53+08:00",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-24T14:25:53+09:00 from /lowstate (read-only), waist joints [0.0020, -0.0036, -0.0281]",
  "frame": "pelvis (x forward, y left, z up)",
  "table": {
   "plane_normal": [
-   -0.06325147546648573,
-   -0.00961237480431687,
-   0.9979513280225315
+   -0.07077669582214674,
+   -0.011788174990416567,
+   0.9974225274470665
   ],
-  "plane_offset": -0.06192055758836086,
+  "plane_offset": -0.060477165975966446,
   "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
-  "z_at_origin": -0.062047672917133326,
+  "z_at_origin": -0.06063344702145399,
   "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
-  "x_min": 0.2702934416679165,
-  "x_max": 0.7325322098190451,
-  "y_min": -0.3433116086651634,
-  "y_max": 0.38026756842857445
+  "x_min": 0.27039024977773884,
+  "x_max": 0.6939460346705981,
+  "y_min": -0.3355090738186309,
+  "y_max": 0.3911981553686017
  },
  "bottle": {
   "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
   "axis_base_xy": [
-   0.42929064047530296,
-   0.0008162826387669263
+   0.3812052672005656,
+   0.016231163464289943
   ],
   "axis_point": [
-   0.42929064047530296,
-   0.0008162826387669263,
-   0.040169198353037894
+   0.3812052672005656,
+   0.016231163464289943,
+   0.04160855352491097
   ],
   "body_radius_m": 0.0332,
   "body_top_h_m": 0.115,
   "shoulder_top_h_m": 0.135,
   "neck_radius_m": 0.0145,
-  "cap_top_h_m": 0.17058523595920666,
-  "top_z_m": 0.1359850901698086,
+  "cap_top_h_m": 0.1721472593119793,
+  "top_z_m": 0.13884599428190547,
   "mass_kg": null,
-  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 170.6 mm; transparent PET body free-fit diagnostic centre [0.4271103242452213, 0.0029201679254002863]; heights are above the table plane",
+  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 172.1 mm; transparent PET body free-fit diagnostic centre [0.38202016614481193, 0.016312736076798933]; heights are above the table plane",
   "axis_source": "orange_cap",
   "axis_base_xy_body": [
-   0.4263601297814387,
-   0.0028668012628107124
+   0.3799614117944027,
+   0.016460489633431195
   ],
   "axis_base_xy_free": [
-   0.4271103242452213,
-   0.0029201679254002863
+   0.38202016614481193,
+   0.016312736076798933
   ],
   "axis_direction": "along the table normal"
  },
  "reach": {
   "max_shoulder_to_grasp_link_m": 0.5412,
-  "right_shoulder_to_bottle_mid_body_m": 0.516774061211721,
-  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.5140758317206927,
+  "right_shoulder_to_bottle_mid_body_m": 0.46585165632456915,
+  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.4628577295117318,
   "note": "shoulder = right_shoulder_pitch_link origin in the refreshed stance; computed by tools/grasp_session.py; the planning stack proves reachability with IK from the actual scene"
  },
  "schema_version": 1,
@@ -65,15 +65,15 @@
  "provenance": {
   "code": {
    "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "e2f2cd76a8e7cc43e1d6ba518f9f61aaa6607580",
+   "commit": "42ec4dcd7f4b48c65dd396795ad13e2fea4dd652",
    "dirty": true
   }
  },
  "scene_source": "cached_fallback",
- "live_scene_error": "live scene incompatible with the retrace guard: forward table_guard x_min 0.2703 does not cover the measured table edge 0.2637; refusing to retrace under it",
+ "live_scene_error": "live scene incompatible with the retrace guard: forward table_guard x_min 0.2704 does not cover the measured table edge 0.2618; refusing to retrace under it",
  "fallback_scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
- "fallback_scene_measured_at": "2026-12-23T20:20:55+09:00",
- "fallback_scene_age_s": 275.659592,
+ "fallback_scene_measured_at": "2026-12-24T14:25:53+09:00",
+ "fallback_scene_age_s": 212.97324,
  "fallback_scene_max_age_s": 1800.0,
- "artifact_id": "587bb44a09638107f45cce3a86c914c3626152abfaa6b17ca1d823a7c20103de"
+ "artifact_id": "aa6738294009b38ac09d788c875c25b0603366a75622e6c8ef74997ff7793f26"
 }

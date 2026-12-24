@@ -111,6 +111,19 @@ def test_launch_file_declares_the_core_arguments(filename):
     assert isinstance(tree, ast.Module)
 
 
+def test_all_launches_expose_the_staged_close_argument():
+    """I-64: every launch declares hand_close_thumb_delay and forwards it."""
+    for name in ("g1.launch.py", "g1_moveit.launch.py", "g1_real.launch.py"):
+        module = _load_module(name)
+        declared = {entry[0]: entry for entry in module.LAUNCH_ARGS}
+        assert "hand_close_thumb_delay" in declared, name
+        assert declared["hand_close_thumb_delay"][1] == "0.0"
+        text = (LAUNCH / name).read_text(encoding="utf-8")
+        assert "hand_close_thumb_delay" in text
+        if name != "g1_moveit.launch.py":
+            assert "close_thumb_delay:=" in text, f"{name} drops the hand param"
+
+
 def test_launch_files_start_the_same_scripts():
     for filename in ("g1.launch.py", "g1_real.launch.py"):
         source = (LAUNCH / filename).read_text(encoding="utf-8")

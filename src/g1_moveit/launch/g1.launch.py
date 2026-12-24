@@ -80,6 +80,9 @@ LAUNCH_ARGS = (
      "Dex3 close contact limit: max rad the command may lead a blocked finger"),
     ("hand_grasp_hold_preload", "0.25",
      "Dex3 hold preload after grasp contact, rad beyond measured"),
+    ("hand_close_thumb_delay", "0.0",
+     "I-64: hold the thumb back this many seconds during a close so the "
+     "fingers close first (0 keeps the simultaneous close)"),
     ("rviz", "true", "start RViz2"),
     ("urdf", str(DEFAULT_URDF), "G1 URDF to publish"),
     ("max_velocity", str(_SAFETY.command_velocity_rad_s),
@@ -193,6 +196,7 @@ def _launch_setup(context: LaunchContext) -> list:
             f"close_velocity:={arg['hand_close_velocity']}",
             "-p", f"close_max_lead:={arg['hand_close_max_lead']}",
             "-p", f"grasp_hold_preload:={arg['hand_grasp_hold_preload']}",
+            "-p", f"close_thumb_delay:={arg['hand_close_thumb_delay']}",
         ],
         output="screen",
         emulate_tty=True,

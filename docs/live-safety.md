@@ -4,14 +4,16 @@
 执行期安全层、实际验证过的部分，以及还**没有**做到的部分。它不能替代
 [AGENTS.md](../AGENTS.md) 和 [docs/incidents.md](incidents.md)。
 
-> **2026-12-19 12:25（I-38）**：按宇树官方 G1 SDK（casing >85°C /
-> winding >120°C；IM6014 页驱动板 >90°C / 绕组 >130°C）复核热阈值。
-> `arm_health` / `failure_recovery` 硬停改为 **85°C**、警告 **70°C**；
-> `execute` 默认软停 **80°C**、警告 **65°C**。官方值是保护停机阈值，
-> 不是工作点；本系统取两路温度最大值，85°C 硬停对 winding 仍保守 35°C。
-> 其它安全门未放宽。当前机器人已关机（12:21）；用户同意继续冷却并把
-> 桌+瓶整体再靠近 20–30 mm；开机后需重新测量/`prepare`/预检并等确认。
-> 详见 I-38。
+> **2026-12-24 14:30 状态**：当前抓取标准与命令见 [fast-grasp.md](fast-grasp.md)
+> 与 [AGENTS.md](../AGENTS.md)（I-66：0° 竖直手掌 + 8.5 cm + 拇指延后 1.0 s）。
+> 本文描述的执行期安全层（live scene 门禁、有界目标修正、LiveSceneWatcher、
+> MotionGuard、失败自动回位、温度/手电机 watchdog）在 2026-12-23/24 的真机
+> 运行中全部生效；12-24 两次完整抓取 `EXECUTE_OK`。更早的 I-28/I-29 等历史
+> 修复见 [status-log.md](status-log.md) 与 [incidents.md](incidents.md)。
+> 热阈值：官方保护 casing **85°C** / winding **120°C**（保护停机值，不是工作点）；
+> `arm_health`/`failure_recovery` 硬停 casing 85 / winding **115**、警告 70/85；
+> `execute` 默认 per-channel 软停 casing **78** / winding **95**、警告 70/85
+> （legacy 单阈值模式 80/65）。
 
 ## 组成部分
 
@@ -251,15 +253,15 @@ effort 来自 `LowState.motor_state[].tau_est`。
   - **诊断**：`run_live_grasp` 写 `*.predescent.json` / `*.descent_failure.json`
     （arm q、waist、raw live scene、metrics、目标/修正、health），并打印
     live `axis_source`、approach 耗时/health。
-- **限制**：到 2026-12-19 11:10，完整的抓取链路仍未真机成功；I-29 全部是
-  离线/离线 MoveIt 验证。`failure_recovery` 的自动回位仍依赖
-  `return_right_arm.sh` 能在 20 mm guard 下规划、且缓存场景在窗口内可用；
-  若当前状态已碰撞/回位不可行/缓存不可用，会失败并交给操作者。默认
-  下探门禁在漂移超限时安全中止但抓不到；目标修正需要接受 live 场景可信
-  假设。成功后的收尾仍存在风险：停栈后 `g1_arm_example` 为 off，右臂可能
-  停在抓取姿态并继续发热，需要人工在场处理或后续设计安全回 rest 流程。
-  `arm_health` 无数据按不健康处理；它不能阻止低层在断电重启前自行重新
+- **限制**：截至 2026-12-24 14:30，`0°/8.5 cm/拇指延后 1.0 s` 的完整链路已
+  连续两次真机成功（14:20 / 14:28，`EXECUTE_OK`，只抓不抬升；I-66）；
+  2026-12-19 的 I-28/I-29 失败与离线修复保留为历史。`failure_recovery` 的
+  自动回位仍依赖 `return_right_arm.sh` 能在 20 mm guard 下规划、且缓存场景
+  在窗口内可用；若当前状态已碰撞/回位不可行/缓存不可用，会失败并交给操作者。
+  默认下探门禁在漂移超限时安全中止但抓不到；目标修正需要接受 live 场景可信
+  假设。`arm_health` 无数据按不健康处理；它不能阻止低层在断电重启前自行重新
   使能，所以“不健康 → 停栈 + 断电”仍是必须由人立刻执行的最后一步。
+  `execute --return-after-close` 已改为先开手释放、再同栈回 rest（不携带物体）。
 - **2026-12-19 11:12 真机验证（I-30）**：用 11:06 的 18 cm 计划按默认严格
   门禁执行一次。启动/自检/cp1/cp2 第 1 片成功；复用 cp2 第 2 片前刷新
   live scene 时瓶心偏 **37.7 mm > 20 mm**，`run_live_grasp` 立即安全中止
@@ -311,12 +313,24 @@ python3 tools/robot_services.py switch video_hub_pc4 off
 控制 PC 侧：
 
 ```bash
-./scripts/g1_grasp_session.sh prepare --sim-verify
+# 当前标准（0°/8.5 cm/拇指延后 1.0 s；瓶位需 x≲0.39 m，I-66）：
+./scripts/g1_grasp_session.sh prepare --sim-verify --forward-approach \
+  --side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0.0 \
+  --grasp-height-above-table 0.085 --approach-down-deg 0 --close-thumb-delay 1.0
 # 向用户展示新计划的数字；得到明确确认后：
-./scripts/g1_grasp_session.sh execute --yes
+./scripts/g1_grasp_session.sh execute --yes \
+  --forward-stage-checkpoints --scene-timeout 10 --close-thumb-delay 1.0 \
+  --gravity-waist --live-target-correction --live-table-angle-tol-deg 4.0 \
+  --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 --return-attempts 2 \
+  --return-after-close --post-run-hold-s 5
 # 若中止，或 prepare 后不再执行：
 ./scripts/g1_grasp_session.sh cleanup
 ```
+
+`prepare --close-thumb-delay` 会传给 `--sim-verify` 并记录在 preview；execute
+省略 `--close-thumb-delay` 时继承 preview 值（显式不同值会告警）。相机让出后
+等 3–5 s 再启动 live scene 服务；重启后 `g1_arm_example` 会回到 on，需先
+`python3 tools/robot_services.py switch g1_arm_example off`。
 
 `execute` 会用单实例脚本启动一次真机栈、做右肘 0.1 rad 自检、运行
 `run_live_grasp`，然后停栈；启动前会做臂健康门禁，失败时自动回 handover rest

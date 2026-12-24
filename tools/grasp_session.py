@@ -58,6 +58,7 @@ if str(WS / "src") not in sys.path:
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import grasp_limits  # noqa: E402
 from g1_moveit import live_plan as lp  # noqa: E402
 from g1_moveit.grasp_offsets import (  # noqa: E402
     resolve_descent_retract,
@@ -579,6 +580,7 @@ def _planner_command(
     forward_approach: bool = False,
     approach_back_x: float = 0.0,
     grasp_height_above_table: float | None = None,
+    approach_down_deg: float | None = None,
 ) -> list[str]:
     """Build the offline planner argv, including the retraction mode flags."""
     cmd = [
@@ -613,6 +615,8 @@ def _planner_command(
         cmd += [
             "--grasp-height-above-table", f"{float(grasp_height_above_table):.4f}"
         ]
+    if approach_down_deg is not None:
+        cmd += ["--approach-down-deg", f"{float(approach_down_deg):.2f}"]
     return cmd
 
 
@@ -629,6 +633,7 @@ def _generate_plan(
     forward_approach: bool = False,
     approach_back_x: float = 0.0,
     grasp_height_above_table: float | None = None,
+    approach_down_deg: float | None = None,
 ):
     env = _offline_env()
     log_path = Path("/tmp/g1_grasp_offline_plan.log")
@@ -687,6 +692,7 @@ def _generate_plan(
                         forward_approach=forward_approach,
                         approach_back_x=approach_back_x,
                         grasp_height_above_table=grasp_height_above_table,
+                        approach_down_deg=approach_down_deg,
                     ),
                     timeout=300.0, env=env, check=False,
                 )
@@ -708,11 +714,26 @@ def _generate_plan(
                 print(f"WARNING: offline stack cleanup: {exc}", file=sys.stderr)
 
 
-def _sim_verify() -> None:
-    _run(
-        [sys.executable, str(TOOLS / "mujoco_play_staged.py"), "--long-table"],
-        timeout=240.0,
-    )
+def _sim_verify_command(close_thumb_delay: float = 0.0) -> list[str]:
+    """Build the MuJoCo rehearsal command for ``prepare --sim-verify``.
+
+    I-64: when the prepared close delays the thumb, pass the same delay to the
+    replay so the rehearsal validates the close mode that execute will use.
+    """
+    cmd = [
+        sys.executable, str(TOOLS / "mujoco_play_staged.py"),
+        "--plan", str(PLAN), "--long-table",
+    ]
+    if float(close_thumb_delay) > 0.0:
+        cmd += ["--close-thumb-delay", f"{float(close_thumb_delay):.3f}"]
+    return cmd
+
+
+def _sim_verify(close_thumb_delay: float = 0.0) -> None:
+    if close_thumb_delay > 0.0:
+        print(f"sim-verify: staged close with thumb delay "
+              f"{close_thumb_delay:.2f} s")
+    _run(_sim_verify_command(close_thumb_delay), timeout=240.0)
 
 
 def _print_plan(plan: dict, scene: dict) -> None:
@@ -736,15 +757,21 @@ def _print_plan(plan: dict, scene: dict) -> None:
           f"{plan.get('table_guard', {}).get('top_margin_m', 0.0) * 1000:.0f} mm guard")
     print(f"target grasp link position: "
           f"{[round(float(v), 4) for v in target['grasp_link_position_pelvis']]}")
-    grasp_height = float(target.get("grasp_height_above_table", 0.10) or 0.10)
-    print(
-        f"grasp height above table: {grasp_height * 100:.1f} cm"
-        + (
-            " (sag-compensated; default 10.0 cm)"
-            if abs(grasp_height - 0.10) > 1e-9
-            else ""
-        )
+    grasp_height = float(
+        target.get("grasp_height_above_table", grasp_limits.GRASP_HEIGHT_DEFAULT_M)
+        or grasp_limits.GRASP_HEIGHT_DEFAULT_M
     )
+    default_height = grasp_limits.GRASP_HEIGHT_DEFAULT_M
+    if abs(grasp_height - default_height) <= 1e-9:
+        height_note = ""
+    elif grasp_height > default_height:
+        height_note = " (sag-compensated; default 10.0 cm)"
+    else:
+        height_note = " (I-66 upright low grasp; default 10.0 cm)"
+    print(f"grasp height above table: {grasp_height * 100:.1f} cm{height_note}")
+    approach_down = target.get("approach_down_deg")
+    if approach_down is not None:
+        print(f"palm approach down: {float(approach_down):.1f} deg")
     side_approach = bool(target.get("side_approach", False))
     if side_approach:
         print(
@@ -815,7 +842,9 @@ def _print_plan(plan: dict, scene: dict) -> None:
           "arm_sdk stays engaged across segments")
 
 
-def _write_preview(plan: dict, scene: dict) -> None:
+def _write_preview(
+    plan: dict, scene: dict, close_thumb_delay: float | None = None
+) -> None:
     doc = {
         "prepared_at": _now().isoformat(timespec="seconds"),
         "plan_path": str(PLAN),
@@ -832,6 +861,10 @@ def _write_preview(plan: dict, scene: dict) -> None:
         "grasp_height_above_table_m": plan.get("target", {}).get(
             "grasp_height_above_table"
         ),
+        "approach_down_deg": plan.get("target", {}).get("approach_down_deg"),
+        # I-64: the staged-close delay rehearsed by --sim-verify and inherited
+        # by execute when --close-thumb-delay is omitted.
+        "close_thumb_delay_s": close_thumb_delay,
         "pre_grasp_height_m": plan.get("target", {}).get(
             "pre_grasp_height_above_grasp_m"
         ),
@@ -883,6 +916,11 @@ def prepare(args) -> int:
     if PREVIEW.exists():
         PREVIEW.unlink()
         print("cleared the previous preview (a new plan will be recorded)")
+    if PLAN.exists():
+        # A failed plan run must not leave the previous plan next to the new
+        # scene (manual MuJoCo replays would silently pair them).
+        PLAN.unlink()
+        print("cleared the previous plan (a new plan will be recorded)")
     _refresh_fixtures()
     _check_closed_hand()
     pose = _load_pose()
@@ -913,13 +951,15 @@ def prepare(args) -> int:
                 f"{preferred_height:g}"
             )
     grasp_height = getattr(args, "grasp_height_above_table", None)
-    if grasp_height is not None:
-        grasp_height = float(grasp_height)
-        if not 0.10 <= grasp_height <= 0.13:
-            raise SessionError(
-                "--grasp-height-above-table must be between 0.10 and 0.13 m, "
-                f"got {grasp_height:g}"
-            )
+    approach_down_deg = validate_approach_down_deg(
+        getattr(args, "approach_down_deg", None)
+    )
+    grasp_height = validate_grasp_height_above_table(
+        grasp_height, approach_down_deg
+    )
+    close_thumb_delay = validate_close_thumb_delay(
+        getattr(args, "close_thumb_delay", None)
+    )
     try:
         target_retract_x, pre_grasp_retract_x = resolve_retractions(
             float(getattr(args, "target_retract_x", 0.0) or 0.0),
@@ -945,6 +985,7 @@ def prepare(args) -> int:
         bool(getattr(args, "forward_approach", False)),
         float(getattr(args, "approach_back_x", 0.0)),
         grasp_height,
+        approach_down_deg,
     )
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
     try:
@@ -954,15 +995,19 @@ def prepare(args) -> int:
     except (ArtifactError, GuardRejected, lp.RecipeError) as exc:
         raise SessionError(f"new plan did not pass validation: {exc}") from exc
     if args.sim_verify:
-        _sim_verify()
+        _sim_verify(close_thumb_delay)
     _print_plan(plan, scene)
+    if close_thumb_delay > 0.0:
+        rehearsed = " (rehearsed by --sim-verify)" if args.sim_verify else ""
+        print(f"hand close: thumb delayed {close_thumb_delay:.2f} s"
+              f"{rehearsed}; execute inherits this delay unless overridden")
     if getattr(args, "side_approach", False):
         print("selected mode: low side approach (I-52)")
     elif getattr(args, "forward_approach", False):
         print("selected mode: forward/sagittal approach (I-53)")
     else:
         print(f"selected pre-grasp height: {selected_height * 100:.0f} cm")
-    _write_preview(plan, scene)
+    _write_preview(plan, scene, close_thumb_delay)
     print()
     print("PREPARE_READY")
     print("No arm or hand command was sent.  The real stack is still stopped.")
@@ -994,6 +1039,7 @@ def _verify_preview(plan: dict, scene: dict, args) -> None:
         lp.extract_recipe(plan)
     except (ArtifactError, GuardRejected, lp.RecipeError) as exc:
         raise SessionError(f"prepared plan no longer passes the gates: {exc}") from exc
+    return preview
 
 
 def _cleanup_camera(args) -> None:
@@ -1451,6 +1497,111 @@ def validate_scene_timeout(value: float | None) -> float | None:
     return timeout
 
 
+def validate_close_thumb_delay(value: float | None) -> float:
+    """Validate the optional I-64 staged-close thumb delay."""
+    if value is None:
+        return 0.0
+    delay = float(value)
+    if not math.isfinite(delay) or delay < 0.0 or delay > 2.0:
+        raise SessionError(
+            f"--close-thumb-delay must be in [0, 2.0] s, got {value!r}"
+        )
+    return delay
+
+
+def close_thumb_delay_launch_arg(value: float) -> str:
+    """Format the staged-close delay for ``run_g1_moveit.sh start``.
+
+    Keep a decimal point in the value: ROS 2 declares ``close_thumb_delay`` as
+    DOUBLE and ``-p close_thumb_delay:=1`` is parsed as INTEGER, which rclpy
+    rejects unless the node uses dynamic typing.  ``execute`` must never trip
+    that type check, so 1.0 s is sent as ``1.00``.
+    """
+    return f"hand_close_thumb_delay:={float(value):.3f}"
+
+
+def resolve_close_thumb_delay(
+    cli_value: float | None, preview_value: float | None
+) -> tuple[float, str | None]:
+    """Resolve the I-64 staged-close delay for ``execute``.
+
+    An explicit ``--close-thumb-delay`` wins.  When omitted, the value that
+    ``prepare`` recorded in the preview (and that ``--sim-verify`` rehearsed,
+    if enabled) is used.  If the explicit value differs from the preview, the
+    rehearsal did not cover the executed close and a warning is returned.
+    Old previews without the field fall back to the CLI value or 0.0.
+    """
+    cli = None if cli_value is None else validate_close_thumb_delay(cli_value)
+    prepared = (
+        None if preview_value is None else validate_close_thumb_delay(preview_value)
+    )
+    warning = None
+    if cli is None:
+        if prepared is None:
+            return 0.0, (
+                "prepared preview has no close_thumb_delay_s (old preview); "
+                "using 0.00 s simultaneous close.  Re-run prepare with "
+                "--close-thumb-delay and --sim-verify if a staged close is "
+                "intended."
+            )
+        return prepared, None
+    if prepared is not None and abs(cli - prepared) > 1e-9:
+        warning = (
+            f"--close-thumb-delay {cli:.2f} s differs from the prepared preview "
+            f"({prepared:.2f} s); --sim-verify rehearsed the preview close, not "
+            "this one"
+        )
+    return cli, warning
+
+
+def validate_approach_down_deg(value: float | None) -> float | None:
+    """Validate the optional palm approach tilt override (I-65)."""
+    if value is None:
+        return None
+    deg = float(value)
+    if (
+        not math.isfinite(deg)
+        or deg < grasp_limits.APPROACH_DOWN_MIN_DEG
+        or deg > grasp_limits.APPROACH_DOWN_MAX_DEG
+    ):
+        raise SessionError(
+            f"--approach-down-deg must be in [0, 30] deg, got {value!r}"
+        )
+    return deg
+
+
+# I-65/I-66: ranges live in tools/grasp_limits.py so planner/session/geometry
+# agree; keep these aliases for callers and tests.
+GRASP_HEIGHT_MIN = grasp_limits.GRASP_HEIGHT_MIN_M
+GRASP_HEIGHT_MAX = grasp_limits.GRASP_HEIGHT_MAX_M
+LOW_GRASP_MAX_DOWN_DEG = grasp_limits.LOW_GRASP_MAX_DOWN_DEG
+DEFAULT_APPROACH_DOWN_DEG = grasp_limits.APPROACH_DOWN_DEFAULT_DEG
+
+
+def validate_grasp_height_above_table(
+    value: float | None, approach_down_deg: float | None = None
+) -> float | None:
+    """Validate the optional I-55/I-66 grasp height override.
+
+    Heights below 0.10 m are only accepted with an upright palm
+    (``approach_down_deg <= 5``): when the fingers extend horizontally the
+    open hand keeps about 36-56 mm of table clearance, while at the default
+    30 deg (or 15 deg) tilt the fingers hang below the grasp link.  A lower
+    grasp with a tilted palm is refused rather than relying on collision
+    checks alone.
+    """
+    if value is None:
+        return None
+    if approach_down_deg is not None:
+        # Validate the tilt explicitly: a NaN/out-of-range tilt must not
+        # silently bypass the upright-palm rule for low grasps.
+        approach_down_deg = validate_approach_down_deg(approach_down_deg)
+    try:
+        return grasp_limits.validate_grasp_height(value, approach_down_deg)
+    except ValueError as exc:
+        raise SessionError(f"--grasp-height-above-table: {exc}") from exc
+
+
 def execute(args) -> int:
     if not args.yes:
         raise SessionError(
@@ -1461,7 +1612,7 @@ def execute(args) -> int:
     _require_no_stack()
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
-    _verify_preview(plan, scene, args)
+    preview = _verify_preview(plan, scene, args)
     _print_plan(plan, scene)
     policy_meta = _apply_policy_bundle_to_execute(args)
     if getattr(args, "direct_approach", False) and getattr(
@@ -1498,6 +1649,22 @@ def execute(args) -> int:
         print(
             f"live scene request timeout override: {scene_timeout:.1f} s "
             "(default 5.0 s; scene gates unchanged)"
+        )
+    close_thumb_delay, close_delay_note = resolve_close_thumb_delay(
+        getattr(args, "close_thumb_delay", None),
+        preview.get("close_thumb_delay_s"),
+    )
+    if close_delay_note:
+        print(f"WARNING: {close_delay_note}")
+    if close_thumb_delay > 0.0:
+        source = (
+            "prepared preview"
+            if getattr(args, "close_thumb_delay", None) is None
+            else "execute flag"
+        )
+        print(
+            f"hand close: thumb delayed {close_thumb_delay:.2f} s "
+            f"({source}; index/middle fingers close first; same limits/preload)"
         )
     legacy_temperature = (
         args.arm_temperature_warn is not None
@@ -1656,6 +1823,8 @@ def execute(args) -> int:
                 "gravity waist feed-forward enabled for this run "
                 "(joints 12-14; kp/kd unchanged)"
             )
+        if close_thumb_delay > 0.0:
+            stack_start_args.append(close_thumb_delay_launch_arg(close_thumb_delay))
         _run(
             stack_start_args,
             timeout=90.0,
@@ -2032,7 +2201,29 @@ def build_parser() -> argparse.ArgumentParser:
              "compensate the ~13 mm real-arm sag at the low forward target "
              "while keeping the open hand above the 10 mm table clearance "
              "guard; the closed hand then lands near the nominal 10 cm grasp "
-             "height.  Allowed range [0.10, 0.13].",
+             "height.  I-66: lower to 0.08-0.10 only together with an "
+             "upright palm (--approach-down-deg <= 5), where the fingers "
+             "extend horizontally and keep ~36-56 mm of table clearance.  "
+             "Allowed range [0.08, 0.13].",
+    )
+    prep.add_argument(
+        "--close-thumb-delay",
+        type=float,
+        default=None,
+        help="I-64: hold the thumb back this many seconds during the close "
+             "so the index/middle fingers close first (0-2 s; default 0 = "
+             "simultaneous close).  Passed to --sim-verify so the rehearsal "
+             "matches the real close, recorded in the preview, and inherited "
+             "by execute when its --close-thumb-delay is omitted.",
+    )
+    prep.add_argument(
+        "--approach-down-deg",
+        type=float,
+        default=None,
+        help="I-65: downward tilt of the palm approach axis in degrees "
+             "(default 30; 0-30 allowed).  Smaller values keep the palm more "
+             "upright/vertical; the grasp target position is unchanged.  "
+             "Example: 10 or 15.",
     )
 
     exe = sub.add_parser("execute")
@@ -2234,6 +2425,16 @@ def build_parser() -> argparse.ArgumentParser:
              "(same kp/kd, no gain change). Reduces torso/waist sag under "
              "arm load, which otherwise shows up as live table-angle drift. "
              "Passed to run_g1_moveit.sh start as gravity_waist:=true.",
+    )
+    exe.add_argument(
+        "--close-thumb-delay", type=float, default=None,
+        help="I-64: hold the thumb back this many seconds during a hand close "
+             "so the index/middle fingers close first (0-2 s).  If omitted, "
+             "the value recorded by prepare is used (the one --sim-verify "
+             "rehearsed; 0.0 for an old preview without it).  An explicit "
+             "value overrides the preview and warns if it differs.  Forwarded "
+             "to the stack as hand_close_thumb_delay:=...; same close speed, "
+             "lead limit, contact/stall detection and preload.",
     )
 
     clean = sub.add_parser("cleanup")

@@ -59,8 +59,11 @@ ros2 launch src/g1_moveit/launch/g1_moveit.launch.py
 - **话题名**：`/joint_states`、`/g1_arm_trajectory`、`/arm_sdk`、`/lowstate`、
   `/imu/data` 全部不变。
 - **Action 名**：`/g1_arm_controller/follow_joint_trajectory` 不变。
-- **参数名和默认值**：launch 参数一个没改（`max_velocity`、`weight_rate`、
-  `max_excursion`、`auto_release_after` …）。
+- **参数名和默认值**：迁移时原有 launch 参数未改名（`max_velocity`、`weight_rate`、
+  `max_excursion`、`auto_release_after` …）；**此后新增过** `gravity_ff` /
+  `gravity_waist` / `gravity_scale`、`hand_close_*` / `hand_grasp_hold_preload`
+  与 `hand_close_thumb_delay` 等（见 `docs/hand-integration.md` 与
+  `src/g1_moveit/launch/g1_real.launch.py`）。
 - **配置内容**：SRDF、`joint_limits.yaml`、`kinematics.yaml` 只是换了位置。
 
 唯一的行为变化是 **RViz 里 `Camera` 显示的话题**从

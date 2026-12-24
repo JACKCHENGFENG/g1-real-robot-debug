@@ -4,161 +4,17 @@
 这个流程把“重新定位 → 重新规划 → 保持控制权的执行”串起来，并且仍然保留
 人工确认和硬规则。
 
-> **2026-12-23 20:30 状态（I-62/I-63；785 passed）**：**4 检查点方案已完整
-> 抓取成功**。19:57 首次尝试（瓶心 `(0.43235,0.01836)`）接近 11 臂段 /
-> 62.2 s 成功后，前向 pre-grasp 分支评分选了腕 roll 反号的 `random_55`
-> （`q_pre` 腕 roll −1.322、肩 roll +0.025），张手 Cartesian 终点与初始
-> `q_g` 差 2.35 rad，横移重规划 187 点 / 6 段，第 1 段 1.9 s 时右肩 roll
-> 跟踪 0.238 rad 触发 MotionGuard；未合手，自动回位 rest 8.0 mrad。
-> **修复**：`grasp_offsets.forward_branch_comfort()` 加入与初始 `q_g` 的
-> 腕 roll/肩 yaw 连续性惩罚；`moveit_plan_staged.py --max-descent-nullspace-dev`
-> 默认 1.2 rad 拒绝分支不连续（成功系终点偏差 0.50–0.87 rad）。20:20
-> 重测（瓶心 `(0.42929,0.00082)`，失败后移动 17.8 mm）→ 计划
-> `280149fd2f03280e`，选回 `random_34`：`q_pre=[-1.247,-0.888,0.506,0.482,
-> 1.419,1.031,-0.471]`、`q_g=[-0.870,-0.210,0.736,0.751,1.031,0.318,
-> -0.577]`；终点偏差 0.431 rad、descent 3 段 / 9.12 s。**20:24 真机**
-> （用户确认；电量 57%、右臂 rest 7.8 mrad，默认 0.10 容差即可）：
-> 接近 **11 臂段 / 59.6 s**（21:51 为 19 段 / 92.8 s）、`q_pre` 残差
-> 43.0 mrad、右 65 °C / 左 44 °C；`descent_side` 2 段 + `descent`
-> **39 点 / 1 段 / 3.72 s**（tracking 峰值 0.047 rad），合手
-> `grasped ... 0.35 rad short; backing off to contact + 0.25 rad preload`，
-> 5 s 保持 7 指全 `mode=1/motorstate=0`、无 fault，**`EXECUTE_OK`**；
-> 开手释放 + retrace 回 rest 8.6 mrad、栈停、视频恢复、preflight 无
-> blocker、右 48 °C / 左 44 °C、电量 54%。**用户目视确认“夹住稳定”**；
-> 仍不抬升/不搬运。证据：
-> `log/g1_agent/evidence_2026-12-23_branch_fix_confirmed/`；详见 I-62/I-63。
->
-> **此前（2026-12-22 13:45 状态，I-61；783 passed）**：新增
-> `execute --forward-stage-checkpoints`：接近只用前向 4 阶段点（wind-up →
-> forward lift → rise above table → `q_pre`），不再对每个 ≤0.45 rad 分段
-> 端点逐个 OMPL 重规划；每段仍从实测规划、按 ≤0.45 rad / ≤8 s 切片，全部
-> live scene/200-180-150 guard/start/MotionGuard/温度/手电机门禁保留。13:27
-> 新场景瓶心 `(0.43073, 0.04988)`（比 21:46 移动约 113 mm）；计划
-> `29384bf006a6`，接近 12 段 / 32.09 s。13:30 真机（用户确认 4 检查点 +
-> `--handover-rest-tolerance 0.14`）：**接近 11 臂段 / 62.6 s**（21:51 为
-> 19 段 / 92.8 s），右臂峰值 59 °C（predescent 63 °C），`q_pre` 残差
-> 40.5 mrad，张手 + `descent_side` 两片成功；**随后 `descent pre-plan` 的
-> live scene 请求 5 s 超时中止**（未合手、未夹持）；失败自动回位成功
-> （`return_right_arm.sh` exit 0、rest 9.8 mrad、右 44 °C / 左 41 °C、栈停、
-> 视频恢复）。已加 `execute --scene-timeout`（2–30 s，默认 5；不放松门禁）
-> 与 live scene 超时一次重试。**4 检查点接近已真机验证；完整抓取待重试**；
-> 机器人约 13:40 起有线不可达（控制 PC `enp7s0f1` DOWN/NO-CARRIER），需先
-> 恢复电源/网线；上线后按需重新 `prepare`、展示数字并重新确认。重试命令加
-> `--forward-stage-checkpoints --scene-timeout 10`（必要时
-> `--handover-rest-tolerance 0.14`）。详见 `docs/incidents.md` I-61。
->
-> **此前（2026-12-21 21:55 状态，I-58/I-59/I-60；770 passed）**：**当前抓取标准 = 混合
-> 方案**：前向 staging（第一步 wind-up）→ 右侧高位 pre-grasp（右 140 mm / 上
-> 200 mm，200 mm guard）→ 张手 → 右侧低位（同目标高度）→ 横移 140 mm → 合手。
-> 手部新增接触限力 `close_max_lead=0.35`、回退预压 `grasp_hold_preload=0.25`，
-> 以及 `--post-run-hold-s` 的保持期手电机监控（合手+5 s 保持期 7 指全健康、
-> 无 thumb fault、回位 exit 0、rest 9.5 mrad；右臂峰值 70 °C）。未抬升，
-> 瓶子被推近约 19 mm。**21:51 复验**（瓶位更近时 `side_up` 0.20→0.18，仍
-> 200 mm guard）：接近 19 臂段 / 92.8 s、右臂峰值 68 °C，5 s 保持稳定无
-> fault，用户目视确认“夹住了，保持稳定”，回位 exit 0、rest 9.1 mrad；仍
-> 无抬升。纯前向两次尝试均安全中止（`/lowstate` stale 1 s；手掌
-> 遮挡橙盖），不再真机测试。标准 prepare 命令：
-> `prepare --sim-verify --forward-approach --side-approach --side-right 0.14
-> --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.115`。
->
-> **此前（2026-12-21 20:20 状态，I-51..I-57；761 passed）**：`--grasp-height-above-table
-> 0.115` 使前向 `h=0.115` 的接近/张手/回撤下降/最后 30 mm 前移全部成功；
-> 19:54 第三次合手报 `grasped: fingers stalled 1.07 rad short`、`EXECUTE_OK`，
-> 但右手 `thumb_2` 电机保护停机（`mode=0, motorstate=512`），中/食指合空，
-> 瓶子未夹住。`hand_bridge`/`run_live_grasp` 现已检测 `mode/motorstate`，
-> 故障不再报成 `grasped`；合手速度默认 0.5 rad/s；`home_hands` 有故障时
-> exit 3；`return_right_arm.sh` 失败也会先刷新夹具。**`--return-after-close`
-> 语义已改为先 `--release-hand` 开手释放，再同栈 retrace 回 rest，不再携带
-> 物体**。详见 I-57、[hand-integration.md](hand-integration.md)。
-
-> **2026-12-19 20:10 状态（I-47/I-48/I-49 复核后）**：17:54 无回撤 25 cm 在
-> 下探第 2 段 `settle timeout 0.062 rad`（`-5`）中止；同栈自动回位首次成功
-> （rest 0.0046 rad）。19:18 加 **20 mm 目标回撤**后两段下探全部成功（end
-> err 7.2 mrad），但合手 stall 0.95 rad，用户确认**只碰到/推开了瓶子、没
-> 抓住**；手在瓶后约 26 mm 合手，主因是**计划本身把最终合手点回撤了
-> 20 mm**（A20），live correction 只是保持了计划-瓶子的相对偏移。
-> 已实现 **`--descent-retract-x`（retract-then-forward）**：
-> 回撤竖直下降 → **前移到未回撤抓取目标** → 合手；以及
-> **`execute --return-after-close`**（opt-in，同栈回 rest；带物体回位需注意）。
-> 另一 AI 的 I-49 初版把 `--freeze-descent-correction` 当成必需项；复核后
-> **默认不启用它**：瓶子真被推动时，跟随 live 修正才保持目标相对瓶子的正确
-> 偏移；只有确认是遮挡/离群假位移时才考虑冻结。并补齐了 19:18 实跑用的
-> 完整 flags、`g1_moveit` 重建与交接 rest 处理。离线 C40 计划/MuJoCo 抬升
-> 72.3 mm；**尚未真机复测**；全仓 **731 passed**。机器人当前在线但 preflight
-> BLOCKED（boot rest 腕 roll ~126 mrad、`g1_arm_example` owner）；详见
-> [c40-retest-checklist.md](c40-retest-checklist.md) 与 I-47/I-48/I-49/I-50。
-
-> **2026-12-19 16:15 状态（I-44）**：15:56 真机到 q_pre 并张手，但 descent
-> pre-plan 因 orange cap 遮挡/body-fit 20.7 mm 中止；retrace 再次成功。
-> 离线对比 18/20/22/25 cm：25 cm 的张手视线间隙 107 mm（20 cm 70 mm），
-> 22 cm 在 200 mm guard 下 OMPL 失败；换高瓶反而更靠近手，不建议。已加
-> **开手后 0.5 s settle + 仅锚点遮挡重试**（不放松 table/bottle 门禁）和
-> `prepare --pre-grasp-height 0.25`；**660 passed**、已重建，未真机复测。
-> 机器人充电中（电池 34%）；充好后先重新测场景，再
-> `prepare --pre-grasp-height 0.25 --sim-verify`，展示数字并等确认。详见 I-44。
-
-> **2026-12-19 15:45 状态（I-43）**：自动/手动回位改为**原路反向 retrace**
-> （`scripts/return_right_arm.sh` 默认传 `--retrace-plan
-> tools/fixtures/moveit_plan_staged.json`）。15:35 真机：cp1/q_pre 成功后，
-> 因 q_pre 处手臂遮挡 orange cap，live scene 安全中止（未张手/下探）；自动
-> retrace 25.3 s 回 rest 0.0069 rad，7 段全部 `error_code=0`，未推桌/瓶
-> （瓶心 0.452–0.453 vs 执行前 0.4508，约 1.7 mm 抖动）。同次修复了 I-42
-> 按通道温度参数导致 `ArmHealthGuard` 启动崩溃的接线错误（15:33 未动臂）。
-> **651 passed**、已重建。**当前未抓取**：q_pre 遮挡 + j22 winding 85–87°C
-> 警告；计划场景已过期。下次必须重新 prepare、展示数字并等确认，不要复用
-> 本次计划。详见 I-43。
-
-> **2026-12-19 12:25 状态（I-38）**：按宇树官方 G1 SDK
-> （casing >85°C / winding >120°C；IM6014 页驱动板 >90°C / 绕组 >130°C）
-> 复核热阈值：`arm_health` / `failure_recovery` 硬停改为 **85°C**、警告
-> **70°C**；`execute` 默认软停改为 **80°C**、警告 **65°C**（旧 58/50）。
-> 官方值是保护停机阈值，不是工作点；本系统取两路温度最大值，85°C 硬停
-> 对 winding 仍保守 35°C。**618 passed**、`g1_moveit` 已重建。当前机器人
-> 已关机（12:21 SSH 不可达）；用户此前同意继续冷却并把桌+瓶整体再靠近
-> 20–30 mm。**开机后必须重新只读检查、测量、`prepare --sim-verify` 和
-> 力矩/热预检，展示数字并等明确确认后才 execute；不要复用 12:07 计划。**
-> 详见 I-38。
-
-> **2026-12-19 11:34 状态**：I-28 的 4 项离线修复已完成（I-29）：
-> ① 自动回位在 live scene 遮挡/HTTP 400 时回退到缓存 `bottle_scene.json`
-> （≤1800 s、fail closed、`--require-live-scene` 可禁用）；② 下探默认严格
-> 漂移门禁（瓶心 12 mm / 桌面 1.25°），可选 `--live-target-correction`
-> 有界修正目标（≤20 mm xy / 30 mm z / 2°；离线复现 91.43%→100%，依赖
-> live 场景可信）；③ 接近段复用同一计划剩余 pieces（`--replan-every-approach-piece`
-> 恢复旧逐片重规划），以减少 4–5 s/次的高负载 OMPL 保持；④ `prepare`
-> 增加 180/150 mm approach guard 回退；并新增 predescent/descent_failure
-> 诊断。全仓 **612 passed**，`g1_moveit` 已重建。**11:06 重测发现瓶/桌
-> 相对旧测量移动 45.5 mm**（新瓶心 (0.33708,0.02408)，3 次测量稳定、直立；
-> 可能与关机时手臂下落或桌/底座移动有关，待确认）；新计划为 **18 cm
-> pre-grasp**、接近 7 段/19.99 s、下探 2 段/5.25 s、MuJoCo 抬升 77.3 mm。
-> **11:12 按默认严格门禁执行一次（I-30）**：启动/自检/cp1/cp2 第 1 片成功，
-> 复用 cp2 第 2 片前 live 刷新测得瓶心偏 **37.7 mm > 20 mm**（且
-> `axis_source=body_known_radius`，orange cap 未检出），立即安全中止；
-> **自动 `return_right_arm.sh` 真机成功**（18.85 s，回 rest 17.7 mrad，手闭合），
-> 栈停、最高 49°C、无过温、未抓取。当前 services 全 on、栈停、右臂 rest；
-> 旧 11:06 计划因自检/回位后 start_state 已变，需重新 `prepare`。
-> **I-31 已修 live 瓶测量**：根因是 `--scene-frames` 默认 2，orange_cap
-> 未检出并退化 body fit（cap 高 0.272 假值）；现默认 **5**，且
-> `validate_live_scene` 拒绝非 orange_cap 锚点与 >30 mm 高度差。另修桌
-> guard 前沿（补到瓶足印 +20 mm；11:19 曾因 x_min≈瓶心使 MuJoCo 瓶子
-> 掉落仍 exit 0）与回放合理性检查。**11:23 重测/重规划**：瓶心
-> (0.33148,-0.00318)，18 cm、接近 7 段/20.11 s、下探 2 段/5.83 s、
-> MuJoCo lift 76.6 mm、回放正常，plan `1198eafb…`，**615 passed**。
-> 用户已把瓶子向桌内挪 **72 mm**；**11:27 重新 prepare**：瓶心
-> **(0.40380,-0.00709)**、table guard x_min 0.324、**20 cm** pre-grasp、
-> 接近 6 段/16.63 s、下探 2 段/4.82 s、MuJoCo lift 75.8 mm/final 74.1 mm/
-> tilt 24.3°、回放正常、plan `3d2d2d5298b10880…`；preflight start_state
-> 偏差 10.2 mrad、手–髋 +20.5/+23.5 mm、右臂 rest 15.4 mrad、双臂
-> healthy（46/50°C），唯一 BLOCKER 是内置 `g1_arm_example`。
-> **11:30 首次执行（I-33）**：自检通过、live 启动显示 orange_cap/dxy 1.3 mm，
-> 但 frames=5 阻塞 HTTP ~1.2 s 令 `/lowstate` stale 1.22 s，在接近前退出
-> （`actions=[]`，未碰瓶）；失败回收确认右臂已在 rest。已修
-> `refresh_scene` 阻塞后等待新鲜 `/lowstate`（**616 passed**，已重建）。
-> **11:33 重新 prepare**：瓶心 (0.40290,-0.00702)、20 cm、接近 6 段/
-> 16.64 s、下探 2 段/4.83 s、MuJoCo lift 73.8 mm、plan
-> `eced759e3e00866a…`、start_state 11.4 mrad；**电量 52%**（11:34，
-> 47.7 V）。**等待用户明确确认后才可重试；成功后的非 rest/过热收尾仍未
-> 解决。** 详见 I-28–I-33。
+> **2026-12-24 14:30 状态（I-64/I-65/I-66）**：当前抓取标准 = **0° 竖直手掌 +
+> 8.5 cm 抓高 + 拇指延后 1.0 s**（`--grasp-height-above-table 0.085
+> --approach-down-deg 0 --close-thumb-delay 1.0`，前向+侧向接近）。12-24
+> 14:20 / 14:28 两次真机 `EXECUTE_OK`（瓶心 `(0.37893,0.00362)` /
+> `(0.38121,0.01623)`，接近 10 段 59.0/55.8 s，5 s 保持健康，回 rest
+> 9.5/9.1 mrad），用户确认“可以的，还不错”并录像；只抓不抬升。0°/8.5 cm
+> 要求瓶位 **x≲0.39 m**；更远需挪瓶或改 8–10° 倾角（I-66）。12-23 的
+> 15°/10 cm 分阶段合手（I-64/I-65）已夹住但手仍斜；I-64 还修了
+> `hand_close_thumb_delay:=1` 被 ROS 2 当整数的启动崩溃。历史状态见
+> [status-log.md](status-log.md)，细节见 [incidents.md](incidents.md)
+> I-64/I-65/I-66。
 
 ## 换电池 / 机器人移位后的最快流程（2026-12-18 补充）
 
@@ -166,23 +22,45 @@
 `q_pre`、`q_g`、桌面/瓶心坐标全部作废；但测量和规划流程本身不变，不需要改
 代码，也不需要重新做相机标定。相机本来就在 pelvis 坐标系测量，`prepare`
 会用当前腰部角和实时 5 帧中位数重算桌面、瓶心与目标，`execute` 每个臂段前
-仍从实测状态重新规划。已知瓶径 66.4 mm、抓取配方和安全门禁都不变。
+仍从实测状态重新规划。已知瓶径 66.4 mm 和安全门禁不变；**抓取配方按当前验证版本**
+（2026-12-24：0° 竖直手掌 + 8.5 cm + 拇指延后 1.0 s）执行，瓶位更远时见
+I-66 的可达边界（`x≲0.39 m` 才可用 0°+8.5 cm）。
 
 用户换好电池、机器人开机后，按固定顺序走：
 
 1. **只做定向检查，不重复相机诊断**：先跑 `./scripts/arm_health.sh`（只读）
    确认双臂 mode=1、motorstate=0、温度正常、右臂接近 rest；任一臂 mode=0、
-   过温或 motorstate≠0 时不要重启栈，先冷却/检查。再确认 `ai_sport` on、
-   `g1_arm_example` on、真机栈未运行；把 `video_hub_pc4` 切到 off，启动机器人侧 live scene 服务，
-   确认 `/health` 的 `protocol_version=2` 与源码哈希（约 10–15 s；启动时
-   `server_bind` 的 DNS 解析会让端口晚几秒出现）。
-2. **`./scripts/g1_grasp_session.sh prepare --sim-verify`**：刷新姿态/手态 →
-   5 帧测量 → 离线 MoveIt → MuJoCo 回放，约 1 分钟；只读 + 离线，不动臂。
+   过温或 motorstate≠0 时不要重启栈，先冷却/检查。再确认 `ai_sport` on、真机栈未运行；
+   重启后 `g1_arm_example` 会回到 on，先 `python3 tools/robot_services.py switch
+   g1_arm_example off` 释放 `/arm_sdk`；把 `video_hub_pc4` 切到 off 后**等
+   3–5 s**，再启动机器人侧 live scene 服务，确认 `/health` 的
+   `protocol_version=2` 与源码哈希（约 10–15 s；启动时 `server_bind` 的 DNS
+   解析会让端口晚几秒出现；若报 `Frame didn't arrive within 5000`，停掉等
+   2–3 s 再起即可）。
+2. **`prepare`（当前标准 flags，约 1 分钟；只读 + 离线，不动臂）**：
+   ```bash
+   ./scripts/g1_grasp_session.sh prepare --sim-verify --forward-approach \
+     --side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0.0 \
+     --grasp-height-above-table 0.085 --approach-down-deg 0 \
+     --close-thumb-delay 1.0
+   ```
+   刷新姿态/手态 → 5 帧测量 → 离线 MoveIt → MuJoCo 回放（传入同一
+   `--close-thumb-delay`，使 `--sim-verify` 预演真机的分阶段合手）。
 3. **把新数字压缩成一段给用户**：瓶心、桌面 z、pre-grasp 高度、接近/下探段数
    与时长、guard、MuJoCo 抬升、单关节自检；用户明确确认后才继续。
-4. **`./scripts/g1_grasp_session.sh execute --yes`**：第一次动作仍是右肘
-   0.1 rad 去/回自检；保持同一个 `arm_sdk` 会话完成接近、张手、下探、合手；
-   成功后停栈、停相机、恢复视频；**默认不抬升/搬运**。失败时自动回 handover
+4. **`execute`（当前标准 flags；第一次动作仍是右肘 0.1 rad 去/回自检）**：
+   ```bash
+   ./scripts/g1_grasp_session.sh execute --yes \
+     --forward-stage-checkpoints --scene-timeout 10 --close-thumb-delay 1.0 \
+     --gravity-waist --live-target-correction --live-table-angle-tol-deg 4.0 \
+     --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 --return-attempts 2 \
+     --return-after-close --post-run-hold-s 5
+   ```
+   温度门禁用 `execute` 默认 per-channel（casing 70/78、winding 85/95）；
+   `--handover-rest-tolerance` 仅在 boot rest 偏大时加。若 prepare 已传
+   `--close-thumb-delay`，execute 可省略该 flag（继承 preview 值；显式不同值会
+   告警）。保持同一个 `arm_sdk` 会话完成接近、张手、下探、合手；成功后停栈、
+   停相机、恢复视频；**默认不抬升/搬运**。失败时自动回 handover
    rest 后再停栈；若臂不健康则停栈并提示断电，不会把手臂留在 checkpoint
    上做诊断（见第 5 节）。**I-29**：自动回位现在在 live scene 被遮挡/HTTP 400
    时回退到缓存准备场景（≤1800 s，fail closed）；下探默认有 12 mm/1.25°
@@ -219,9 +97,18 @@ python3 tools/robot_services.py switch video_hub_pc4 off
 
 ### 2. 控制 PC：一键准备（不发送任何手臂/手爪命令）
 
+当前标准（0° 竖直手掌 + 8.5 cm 低抓高 + 分阶段合手）：
+
 ```bash
-./scripts/g1_grasp_session.sh prepare --sim-verify
+./scripts/g1_grasp_session.sh prepare --sim-verify --forward-approach \
+  --side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0.0 \
+  --grasp-height-above-table 0.085 --approach-down-deg 0 \
+  --close-thumb-delay 1.0
 ```
+
+> 省略全部 flags 时仍是旧默认（30° 倾角 + 10 cm 抓高 + 同时合手），只会得到
+> 旧姿态的计划；要跑 I-66 标准必须带上 `--grasp-height-above-table 0.085
+> --approach-down-deg 0`。瓶位需在 `x≲0.39 m`（I-66）。
 
 `prepare` 依次完成：
 
@@ -232,11 +119,13 @@ python3 tools/robot_services.py switch video_hub_pc4 off
    `tools/fixtures/bottle_scene.json`；
 5. 启动隔离的离线 MoveIt（domain 77、`lo`、无 `/arm_sdk`），运行
    `tools/moveit_plan_staged.py`；桌子/瓶子场景仍使用 20 mm 抬高的长桌 guard；
-6. 停掉离线栈，校验计划，按需跑 MuJoCo 回放，打印完整计划和
-   `PREPARE_READY`。
+6. 停掉离线栈，校验计划，按需跑 MuJoCo 回放（`--sim-verify` 会传入同一个
+   `--close-thumb-delay`），打印完整计划和 `PREPARE_READY`。
 
 **这一步不动手臂、不动手爪。** 只要重新运行过 `prepare`，旧的人工确认就作废：
-脚本会先删掉旧的 `grasp_preview.json`，并在结尾记录新计划和新场景的 SHA-256。
+脚本会先删掉旧的 `grasp_preview.json` **和旧的 `moveit_plan_staged.json`**
+（失败的 prepare 不会留下“新场景 + 旧计划”的组合），并在结尾记录新计划和新
+场景的 SHA-256。
 
 当前场景的规划有一个实测限制：旧的 15 cm pre-grasp 在这个更近的瓶位上，
 OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状态的手指碰到
@@ -262,8 +151,16 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 ### 4. 控制 PC：执行（只执行一次确认过的计划和场景）
 
 ```bash
-./scripts/g1_grasp_session.sh execute --yes
+./scripts/g1_grasp_session.sh execute --yes \
+  --forward-stage-checkpoints --scene-timeout 10 --close-thumb-delay 1.0 \
+  --gravity-waist --live-target-correction --live-table-angle-tol-deg 4.0 \
+  --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 --return-attempts 2 \
+  --return-after-close --post-run-hold-s 5
 ```
+
+（`--close-thumb-delay` 省略时继承 prepare 记录在 preview 里的值；显式不同的
+值会打印警告。温度门禁用默认 per-channel 70/78、85/95；boot rest 偏大时才加
+`--handover-rest-tolerance 0.14`。）
 
 `execute` 的安全门顺序：
 
@@ -301,8 +198,9 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
      检查，并带 `MotionGuard` 和 `LiveSceneWatcher`；
    - **臂健康 watchdog**：节点订阅 `/lowstate`；任一臂 `mode!=1`、
      `motorstate!=0`、温度≥85°C 立即触发安全停止（70°C 警告；`execute`
-     默认更早的软停 80°C / 警告 65°C）；右臂非 rest
-     时无进展 60 s 或绝对 180 s 也触发；规划/服务调用受 hold deadline 限制；
+     默认 per-channel 软停 casing 78 / winding 95、警告 70/85；legacy 单阈值
+     模式 80/65）；右臂非 rest 时无进展 60 s 或绝对 180 s 也触发；规划/服务
+     调用受 hold deadline 限制；
    - 大范围的桌面/瓶子变化、腰部变化、手形变化或机器人状态碰撞都会中止，
      不会硬跟旧目标；
 7. 成功：停止本次启动的真机栈，关掉相机服务，默认恢复 `video_hub_pc4`；
@@ -378,14 +276,20 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 - **相机服务不是自动启动的**：机器人上的 live scene 服务仍需要 SSH 或机器人
   工具来启动；本地 `execute` 只使用已经可达的 `--scene-url`。服务停止和视频
   恢复由 `execute` / `cleanup` 完成。
-- **真机复测状态**：截至 2026-12-19 11:10，I-27 的接近 guard 回退、健康/
-  rest 门禁、单实例栈和右肘自检已真机通过；完整抓取仍未成功。I-28 的下探
-  碰撞、遮挡回位失败、肩 pitch 过热已做离线修复（I-29），**未真机复测**。
-  11:06 重测瓶/桌相对 10:17 移动 45.5 mm，新 18 cm 计划已准备未执行。
-  默认严格下探门禁可能在漂移过大时安全中止；`--live-target-correction`
-  需要接受 live 场景可信假设；成功后的非 rest 停栈/过热收尾仍未解决。
+- **真机复测状态**：截至 **2026-12-24 14:30**，`0° / 8.5 cm / 拇指延后 1.0 s`
+  的完整抓取（接近 → 张手 → 侧向低位下探 → 合手 → 5 s 保持 → 开手释放 →
+  同栈回 rest）已**连续两次真机成功**（14:20 / 14:28，`EXECUTE_OK`，用户确认
+  并录像），仍不抬升；15°/10 cm 分阶段合手（12-23）也夹住过。12-19 的
+  I-28/I-29 问题保留为历史（见 incidents）。默认严格下探门禁在漂移过大时
+  仍会安全中止；`--live-target-correction` 需要接受 live 场景可信假设。
 
-## 2026-12-19 I-45/I-46 新增运行参数（未真机复测）
+## 运行参数速查（I-45/I-46 起加入；多数已在 12-21/23/24 真机使用）
+
+> 本节写于 2026-12-19（当时未真机复测）；之后 `--live-scene-anchor-grace-s`、
+> `--checkpoint-tolerance`、`--live-target-correction`、`--forward-stage-checkpoints`、
+> `--scene-timeout`、`--return-after-close`、`--post-run-hold-s` 等均已在
+> 12-21/22/23/24 的真机运行中使用（见 I-60/I-61/I-63/I-66）；`--direct-approach`
+> 等仍标注“未验证”。参数含义仍有效，默认值以 `execute --help` 为准。
 
 这些参数只影响 live 运行的“遮挡/离群/容差/回位重试”策略，不改变
 `SafetyProfile` 默认值、桌面 5 mm floor、kp/kd 或单实例约束：
@@ -442,7 +346,13 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 修复后尚未真机复测；16:58 场景/计划已过期，下一次必须重新 prepare、展示
 数字并等确认。
 
-## C40 复测步骤（I-47/I-48/I-49 后续，未真机；2026-12-19 20:10 复核修订）
+## C40 复测步骤（历史，2026-12-19；**已被后续方案取代，不要当当前标准**）
+
+> **历史文档**：C40 / retract-then-forward 是 2026-12-19 的复测清单，随后被
+> 2026-12-21 的混合方案（前向 staging + 侧向低位横移）与 2026-12-24 的
+> 0°/8.5 cm 方案取代。下面的 flags 缺少当前的 `--forward-stage-checkpoints`、
+> `--close-thumb-delay 1.0`、`--post-run-hold-s 5`，不要照抄执行；当前流程看
+> 本文开头与 [incidents.md](incidents.md) I-66。
 
 这一节把离线已验证的 retract-then-forward 整理成**可执行但需人工在场确认**
 的复测流程。它解决 I-47 的“碰得到、抓不住”：最终合手点不再回撤，开手在
@@ -534,53 +444,24 @@ tilt 22.4°、index_1/middle_1/thumb_2 三指接触、最大穿透 0.7 mm**。�
    刷新姿态夹具后再 preflight。任何过热或非 rest 残留都必须处理干净才能
    再次尝试。
 
-## 当前准备好的场景/计划（2026-12-19 19:35 更新）
+## 当前夹具与证据（2026-12-24 14:30 最后更新）
 
-- **最新（2026-12-19 19:15，I-47 真机后已过期）**：
-  `tools/fixtures/moveit_plan_staged.json` 是 25 cm + **目标回撤 20 mm** 的
-  计划，瓶心 `(0.43239,-0.00594)`，目标 `[0.4061,-0.0519,0.0635]`；
-  19:18 真机执行到合手但只推未抓（见 I-47）。**不得复用该计划/场景。**
-- **离线候选（I-48，未真机）**：`--descent-retract-x 0.04`（C40）。证据副本
-  `tools/fixtures/grasp_2026-12-19_retract20/c40_offline/`（plan/replay log，
-  静态校验见 `tools/test/test_c40_offline_evidence.py`），原始文件在
-  `log/g1_agent/retract_candidates/plan_C40.json`。均为 19:15 场景，
-  **已过期，不可复用**；下次必须重新 `prepare` 生成当前场景的新计划。
-
-- **注意**：12:25 机器人已关机，随后计划把桌+瓶整体再靠近 20–30 mm；
-  11:06 / 12:01 / 12:07 的场景与计划均已过期，开机后必须重新 `prepare`。
-- **最新（2026-12-19 16:58，I-45 后已过期）**：25 cm 计划 artifact
-  `53fe8c3558c6c6dd…`，场景 `16:58:20`，瓶心 `(0.42851,-0.02509)`；
-  17:04 执行做到 q_pre/张手/下降第 1 段后因瓶心离群中止，随后热事件与
-  手动回位；**该计划/场景不得复用**。I-45/I-46 修复后需重新冷却、重测、
-  `prepare`。
-- **最新（历史）**：瓶心 **(0.33708, 0.02408)**（相对 10:17 移动 45.5 mm；
-  3 次测量稳定，`orange_cap`，瓶高 180.6 mm，桌面 z@瓶心 -0.03138 m）；
-  18 cm pre-grasp、闭手接近 7 段/19.99 s、开手下探 2 段/5.25 s、
-  20 mm 桌面 guard / 200 mm approach guard、MuJoCo 抬升 77.3 mm；
-  plan artifact `f535ebe2942ddda3…`，scene measured_at
-  `2026-12-19T11:06:10+09:00`。已 `prepare --sim-verify`，**未执行**；
-  相机服务已停、视频已恢复。旧 10:17 场景/计划作废。下面是历史记录。
-
-## 历史：2026-12-16 20:06 的计划
-
-- 机器人重启后已重新测量：
-  - 瓶心 **(0.359311, 0.016621)**（旧计划是 `(0.40223, -0.00947)`，移动约
-    49 mm）；
-  - 桌面平面 offset `-0.053205`、法向 `(-0.06590, -0.01758, 0.99767)`，
-    桌面在瓶心处 z≈`-0.029302`；
-  - 瓶高约 181.2 mm，已知瓶径 66.4 mm，右手闭合。
-- 计划（`tools/fixtures/moveit_plan_staged.json`，场景 guard 20 mm，瓶径已知）：
-  - 闭手接近 **162 点 / 6 段 / 16.02 s**，pre-grasp 高度 **18 cm**；
-  - 开手 Cartesian 下探 **49 点 / 2 段 / 4.79 s**；
-  - 抓取位置 `[0.3527, -0.0301, 0.0705]`；
-  - `q_pre = [-1.225, -0.648, 0.880, -0.090, 1.972, 0.486, -1.375]`；
-  - `q_g = [-0.794, -0.442, 1.220, 0.237, 1.414, 0.046, -0.964]`。
-- MuJoCo 长桌回放：无桌面接触；合手阶段手指与瓶身接触，最大穿透约 0.8 mm；
-  最终瓶子上抬约 **76.2 mm**、倾斜约 **21.8°**。
-- 当前尚未执行真机动作；`tools/fixtures/grasp_preview.json` 已记录本次计划和
-  场景的哈希。机器人视频服务已恢复，live scene 服务当前已停止，真机栈未启动。
-- 当时全仓单测为 340 passed；2026-12-18 晚修复后为 **573 passed**
-  （`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）。
+- **以 `tools/fixtures/` 为准**（每次 `prepare` 覆盖，下面的数字只是最后一次快照）：
+  - `bottle_scene.json`：2026-12-24 14:25:53 实测；瓶心 `(0.381205, 0.016231)`，
+    瓶高 172.1 mm，桌面 z@瓶心 −0.03339，已知瓶径 0.0332 m，`orange_cap`。
+  - `moveit_plan_staged.json`：14:26:56 计划 `4acf8bb1…`；h=0.085、0°、
+    前向+侧向、approach 10 段/27.44 s、descent 4 段/13.79 s。
+  - `grasp_preview.json`：14:27:16 生成；**早于 I-64 的 `close_thumb_delay_s`
+    字段**，所以 execute 省略 `--close-thumb-delay` 时会告警并退回 0.00 s；
+    显式传 `--close-thumb-delay 1.0` 或重新 `prepare --close-thumb-delay 1.0`
+    即可。瓶位在最后一次释放后可能已移动，**下次必须重新测量/准备**。
+- **真机证据**（`log/` 被 gitignore，重要结论已写进 incidents）：
+  - `log/g1_agent/evidence_2026-12-24_upright_low_grasp/`：两次 I-66 成功 run、
+    execute/prepare log、0°/8.5/9.0/10.0 cm 计划、旧 15° vs 新 0° 对比图与
+    `NOTES.md`。
+  - `log/g1_agent/evidence_2026-12-23_tilt15_staged_close/`：I-64/I-65 的
+    启动失败 + 重试 run、日志、计划。
+  - 更早的快照（2026-12-16 / 12-19）已移到 [status-log.md](status-log.md)。
 
 ## 相关文件
 
@@ -591,4 +472,7 @@ tilt 22.4°、index_1/middle_1/thumb_2 三指接触、最大穿透 0.7 mm**。�
 - `src/g1_moveit/scene_objects.py` — 共享的 MoveIt 桌子/瓶子碰撞体
 - `tools/robot_services.py` — 只能切换 `g1_arm_example` / `video_hub_pc4`
 - `tools/live_scene_server.py`、`tools/measure_scene.py` — 已知瓶径测量、HTTP 服务
-- `docs/live-safety.md` — 执行期安全层和限制
+- `tools/grasp_limits.py` — 抓高/手掌倾角的共享范围与校验（I-65/I-66）
+- `src/g1_moveit/hand_bridge.py` — 手桥（含 I-64 `close_thumb_delay` 分阶段合手）
+- `tools/mujoco_play_staged.py`、`tools/mujoco_view_staged.py` — 计划内嵌场景/起始态回放（`--close-thumb-delay`）
+- `docs/incidents.md` — 事故/改进全记录（I-64/I-65/I-66）；`docs/status-log.md` — 拆出的历史状态

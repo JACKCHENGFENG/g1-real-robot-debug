@@ -1,9 +1,13 @@
 # C40 真机复测清单（打印/逐项确认用）
 
-> **2026-12-21 更新**：当前抓取标准已改为 **混合方案**（前向 wind-up 上桌 +
-> 右侧高位 pre-grasp + 右侧低位横移，`side_up=0.20` / `side_low_up=0.0` /
-> 200 mm guard；见 `docs/incidents.md` I-58/I-59）。本页是 2026-12-19 的
-> C40 历史复测清单，仅保留作参考，不再是当前抓取标准。
+> **HISTORICAL（2026-12-21 起不再是当前标准；2026-12-24 再次确认）**：本页是
+> 2026-12-19 的 C40（`--descent-retract-x` / retract-then-forward）复测清单，
+> 仅保留作历史参考。后续方案：2026-12-21 混合方案（I-58/I-59），2026-12-23
+> 15°/10 cm + 分阶段合手（I-64/I-65），**当前标准 = 2026-12-24 的 0° 竖直手掌 +
+> 8.5 cm + 拇指延后 1.0 s（I-66）**，见 [fast-grasp.md](fast-grasp.md) 与
+> [incidents.md](incidents.md) I-64/I-65/I-66。本页的 execute flags 缺少
+> `--forward-stage-checkpoints`、`--close-thumb-delay 1.0`、`--post-run-hold-s 5`，
+> **不要照抄执行**。
 
 > **交接提示（给接手的 AI / 人）**：原离线工作见 `24cf3c8`/`7a3a7dc`/
 > `eae0287`/`7958703`；复核后已补 `g1_moveit` 重建、完整 execute 参数、

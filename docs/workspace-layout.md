@@ -21,7 +21,7 @@ Unitree 官方 URDF 仓库（`unitree_ros/`，1.7G）、随附 SDK 与仿真器
 
 ## 包的布局：扁平 src
 
-五个包都直接放在 `src/` 下，**包目录本身就是 Python 包**：
+七个包（`g1_teleop`、`g1_moveit`、`g1_camera`、`g1_bringup`、`g1_core`、`g1_agent`、`g1_rsi`）都直接放在 `src/` 下，**包目录本身就是 Python 包**：
 
 ```
 src/g1_camera/
@@ -88,7 +88,7 @@ def _workspace_root() -> Path:
 用 `G1_WS` 或者 `urdf:=` 显式指定。URDF 只有一个来源：
 
 ```
-third_party/unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf
+third_party/unitree_ros/robots/g1_description/g1_29dof_with_hand_rev_1_0.urdf
 ```
 
 ## 加新东西放哪

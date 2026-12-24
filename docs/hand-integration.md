@@ -124,12 +124,13 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"
 | 斜坡限速 | 张开 `max_velocity=1.0 rad/s`；合拢默认 `close_velocity=0.5 rad/s`（launch 参数 `hand_close_velocity`，I-57 降低合拢冲击） |
 | 起点从实测 | 第一条命令用**实测 q**，不会跳 |
 | 限位钳制 | 所有目标按 URDF 限位裁剪 |
-| 超时预算 | `行程 / 当前动作速度 + still_time + 1s`，上限 `grasp_timeout=8s` |
+| 超时预算 | `行程 / 当前动作速度 + still_time + 1s + close_thumb_delay`（I-64 加延迟时间；含延迟不超过 `grasp_timeout=8s`）；超时消息打印实际 elapsed 与 budget |
 | 空闲不发布 | 不动的时候**一条命令都不发**，节点挂了手就停在原地 |
 | 单发独占 | 一次只能有一个动作，重复调用返回 `busy` |
 | 电机故障检测 | 读 `motor_state[i].mode/motorstate`；`mode!=1` 或 `motorstate!=0` 即 fault。动作中**新出现**故障立即中止并报 `hand fault: …`（`success=False`），不会报 `grasped`；带既有故障合拢时仍会合健康手指（供 retrace 用），但结束时按 hand fault 报失败 |
 | 接触限力（I-58） | 合拢时每条手指的命令最多超前实测 `close_max_lead`（默认 **0.35 rad**，launch 参数 `hand_close_max_lead`）；被挡住的手指不会继续积累到完整闭合误差 |
 | 回退保持（I-58） | 检测到 `grasped` 后，命令回退到“实测接触位 + `grasp_hold_preload`”（默认 **0.25 rad**，launch 参数 `hand_grasp_hold_preload`）并发送 `0.25 s`，再返回服务 |
+| 分阶段合手（I-64） | `close_thumb_delay`（0–2 s，默认 0；launch `hand_close_thumb_delay`，execute `--close-thumb-delay`）：前 `delay` 秒拇指（`FINGERS` 0–2）保持不动、食/中指（3–6）按 0.5 rad/s 先合；延迟窗口内不判 `stalled`/`grasped`，窗口结束后照常执行接触限力/回退预压/报警；日志带 `(thumb delayed X.XXs)`。参数用 `ParameterDescriptor(dynamic_typing=True)` 声明，`-p close_thumb_delay:=1` 不会崩；execute 传 `1.000` 浮点字面量。 |
 
 ### 夹住检测（重要）
 
@@ -218,6 +219,32 @@ index_0 0.798 / index_1 0.918`；7 指全健康、无 fault；**用户目视确�
 
 ---
 
+### 分阶段合手（I-64，2026-12-23 起；2026-12-24 真机成功）
+
+- **背景**：12-23 20:38 新瓶位真机同时合手时，拇指在瓶后、食/中指在瓶外侧同时
+  收拢，把自由站立的瓶子推走（`closed without contact`，瓶心 +48 mm）。
+- **机制**：新增 `close_thumb_delay`（0–2 s，默认 0 = 旧同时合手）。前 `delay`
+  秒只让食指/中指合，拇指保持；延迟窗口内不触发 `stalled`/`grasped`；之后
+  仍按原接触限力 `close_max_lead=0.35`、回退预压 `grasp_hold_preload=0.25`、
+  手故障监控执行。预算 `travel/velocity + still_time + 1 + close_thumb_delay`。
+- **参数面**：`hand_bridge` 参数 `close_thumb_delay`；三个 launch 参数
+  `hand_close_thumb_delay`（`g1.launch.py` / `g1_moveit.launch.py` /
+  `g1_real.launch.py`）；`execute --close-thumb-delay`；`prepare
+  --close-thumb-delay` 传给 `--sim-verify` 并记录在 preview，execute 省略时
+  继承（显式不同值告警）；`mujoco_play_staged.py` / `mujoco_view_staged.py`
+  `--close-thumb-delay` 可预演同一合手顺序。
+- **注意**：延迟窗口结束后，`stalled()` 按全部手指取最大速度；拇指还在移动时
+  会掩盖“延迟期间已停住的食指/中指”，接触要等拇指也停下后才登记（预算已含
+  延迟；真机 15°/10 cm 与 0°/8.5 cm 均正常报 `grasped`）。如果要更早判定，
+  需要改成逐指 stall，尚未真机验证。
+- **启动类型 bug**：execute 最初传 `hand_close_thumb_delay:=1`，ROS 2 按
+  INTEGER 解析，`hand_bridge` 声明 DOUBLE 直接崩溃（`/g1_hand/right/grip
+  is unavailable`，未发生接近）。已用 `ParameterDescriptor(dynamic_typing=True)`
+  + `:.3f` 浮点字面量修复；见 incidents I-64。
+- **真机**：12-23 21:32（15°/10 cm）与 12-24 14:20/14:28（0°/8.5 cm）均
+  `EXECUTE_OK`；手日志 `thumb delayed 1.00s`、`grasped ... 0.35 rad short;
+  backing off to contact + 0.25 rad preload`，5 s 保持 7 指健康。
+
 ## 6. 实测记录
 
 ### 开合（2026-12-12，`kp=1.5 kd=0.1`）
@@ -251,13 +278,20 @@ index_0 0.798 / index_1 0.918`；7 指全健康、无 fault；**用户目视确�
 
 手的闭合**不需要视觉**，视觉只负责把指尖送到目标点。
 
+当前真机抓取（2026-12-24，I-66；**不是**旧的掌心朝下顶抓）：
+
 ```
-预抓取（指尖在物体上方 8–10 cm，掌心朝下）
-  → 笛卡尔直线下降到物体中心偏上
-  → /g1_hand/<side>/grip {data: true}
-  → 看 message 是不是 "grasped"
-  → 抬起、保持
+闭手前向 staging（wind-up → forward lift → rise above table → q_pre）
+  → 右侧高位 pre-grasp（手从右后侧包住瓶身；0° 手掌竖直，与瓶轴平行）
+  → 开手
+  → 侧向低位下降到抓取高度（q_pre → q_g；目标 8.5 cm above table）
+  → 横向移入瓶身 → /g1_hand/right/grip {data: true}（拇指延后 1.0 s）
+  → 看 message 是不是 "grasped"（stall 0.35 rad short + 0.25 rad 预压）
+  → 5 s 保持 → 开手释放 → 同栈回 rest（不抬升）
 ```
+
+旧方案（掌心朝下顶抓）只适用于早期蓝盒子实验，已被 I-12/I-13/I-52/I-65/I-66
+取代；不要再按“掌心朝下”规划当前瓶位。
 
 要点：
 

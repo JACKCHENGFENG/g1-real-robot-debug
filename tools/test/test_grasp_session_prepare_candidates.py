@@ -1,4 +1,4 @@
-"""Tests for prepare's preferred pre-grasp height ordering (I-44)."""
+"""Tests for prepare candidate ordering/argv and sim-verify wiring (I-44..I-66)."""
 
 from __future__ import annotations
 
@@ -207,3 +207,25 @@ def test_prepare_cli_and_command_support_sag_compensated_grasp_height():
     )
     assert isinstance(cmd, list)
     assert cmd[cmd.index("--grasp-height-above-table") + 1] == "0.1100"
+
+
+def test_sim_verify_rehearses_the_prepared_staged_close():
+    """I-64: --sim-verify passes the thumb delay to the MuJoCo replay."""
+    plain = gs._sim_verify_command(0.0)
+    assert "--close-thumb-delay" not in plain
+    assert plain[plain.index("--plan") + 1] == str(gs.PLAN)
+    delayed = gs._sim_verify_command(1.0)
+    assert delayed[delayed.index("--close-thumb-delay") + 1] == "1.000"
+    assert delayed[-2:] == ["--close-thumb-delay", "1.000"]
+
+
+def test_prepare_command_supports_a_lower_upright_grasp():
+    """I-66: lower grasp height is forwarded together with the palm tilt."""
+    cmd = gs._planner_command(
+        0.25, 200, 120.0, 0.20,
+        side_approach=True, side_right=0.14, side_up=0.20,
+        side_low_up=0.0, forward_approach=True,
+        grasp_height_above_table=0.085, approach_down_deg=0.0,
+    )
+    assert cmd[cmd.index("--grasp-height-above-table") + 1] == "0.0850"
+    assert cmd[cmd.index("--approach-down-deg") + 1] == "0.00"

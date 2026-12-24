@@ -131,6 +131,56 @@ CLOSED: Dict[str, Tuple[float, ...]] = {
 #: sent for this long so the firmware settles on it before the service returns.
 GRASP_HOLD_SETTLE_S = 0.25
 
+#: Joint indices (``FINGERS`` order) belonging to the thumb.
+THUMB_JOINTS = (0, 1, 2)
+#: Longest accepted I-64 staged-close thumb delay (seconds).
+MAX_CLOSE_THUMB_DELAY_S = 2.0
+
+
+def close_stage_pending(elapsed_s: float, thumb_delay_s: float) -> bool:
+    """True while a staged close is still holding the thumb back.
+
+    I-64 (2026-12-23): the real hand pushed a free-standing bottle away during
+    a simultaneous close.  Closing the index/middle fingers first and the
+    thumb a moment later lets the fingers form the front/right stop before the
+    thumb (behind the bottle) pushes it into them.  A delay of 0 keeps the
+    original simultaneous close.
+    """
+    delay = float(thumb_delay_s)
+    if (
+        not math.isfinite(delay)
+        or delay < 0.0
+        or delay > MAX_CLOSE_THUMB_DELAY_S
+    ):
+        raise ValueError(
+            "thumb close delay must be in [0, "
+            f"{MAX_CLOSE_THUMB_DELAY_S:g}] s, got {thumb_delay_s!r}"
+        )
+    return delay > 0.0 and float(elapsed_s) < delay
+
+
+def stage_close_command(
+    commanded: Sequence[float],
+    target: Sequence[float],
+    max_velocity: float,
+    period: float,
+    *,
+    elapsed_s: float,
+    thumb_delay_s: float,
+) -> Tuple[float, ...]:
+    """Slew a closing command while optionally holding the thumb back.
+
+    The non-thumb fingers start immediately; the thumb keeps its current
+    commanded value until ``thumb_delay_s`` has elapsed, then slews normally.
+    """
+    next_command = list(
+        slew(commanded, target, float(max_velocity) * float(period))
+    )
+    if close_stage_pending(elapsed_s, thumb_delay_s):
+        for index in THUMB_JOINTS:
+            next_command[index] = float(commanded[index])
+    return tuple(next_command)
+
 
 def mode_bits(motor_id: int, status: int = 1, timeout: int = 0) -> int:
     """The ``HandCmd.motor_cmd[i].mode`` byte.
@@ -219,6 +269,7 @@ class Motion:
     closing: bool
     deadline: float
     commanded: Tuple[float, ...]
+    started_at: float = 0.0
     max_velocity: float = 1.0
     faults_at_start: Tuple["MotorFault", ...] = ()
     hold_target: Optional[Tuple[float, ...]] = None
@@ -370,6 +421,7 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
     import argparse
 
     import rclpy
+    from rcl_interfaces.msg import ParameterDescriptor
     from rclpy.callback_groups import ReentrantCallbackGroup
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.node import Node
@@ -392,6 +444,10 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.declare_parameter("close_velocity", 0.5)    # rad/s per joint
             self.declare_parameter("close_max_lead", 0.35)   # rad, contact cap
             self.declare_parameter("grasp_hold_preload", 0.25)  # rad
+            # I-64: dynamic typing so a manual launch with -p close_thumb_delay:=1
+            # (INTEGER) is accepted instead of failing the DOUBLE type check;
+            # execute passes a decimal literal and the value is float()'d below.
+            self.declare_parameter("close_thumb_delay", 0.0, ParameterDescriptor(dynamic_typing=True))  # s, staged close
             self.declare_parameter("stall_error", 0.20)      # rad
             self.declare_parameter("stall_velocity", 0.15)   # rad/s
             self.declare_parameter("stall_time", 0.25)       # s
@@ -409,6 +465,7 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
             self.close_velocity = float(gp("close_velocity").value)
             self.close_max_lead = float(gp("close_max_lead").value)
             self.grasp_hold_preload = float(gp("grasp_hold_preload").value)
+            self.close_thumb_delay = float(gp("close_thumb_delay").value)
             for name, value in (
                 ("max_velocity", self.max_velocity),
                 ("close_velocity", self.close_velocity),
@@ -433,6 +490,16 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 raise ValueError(
                     "grasp_hold_preload must be in [0, close_max_lead="
                     f"{self.close_max_lead}], got {self.grasp_hold_preload!r}"
+                )
+            if (
+                not math.isfinite(self.close_thumb_delay)
+                or self.close_thumb_delay < 0.0
+                or self.close_thumb_delay > MAX_CLOSE_THUMB_DELAY_S
+            ):
+                raise ValueError(
+                    "close_thumb_delay must be in [0, "
+                    f"{MAX_CLOSE_THUMB_DELAY_S:g}] s, got "
+                    f"{self.close_thumb_delay!r}"
                 )
             self.stall_velocity = float(gp("stall_velocity").value)
             self.stall_time = float(gp("stall_time").value)
@@ -633,13 +700,17 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     # loose to catch a stuck finger.
                     travel = max(abs(t - m) for t, m in zip(target, measured))
                     budget = travel / velocity + self.still_time + 1.0
+                    if request.data:
+                        budget += self.close_thumb_delay
                     budget = min(max(budget, 2.0), self.grasp_timeout)
+                    now = time.monotonic()
                     motion = Motion(
                         side=side,
                         target=target,
                         closing=bool(request.data),
-                        deadline=time.monotonic() + budget,
+                        deadline=now + budget,
                         commanded=measured,
+                        started_at=now,
                         max_velocity=velocity,
                         faults_at_start=existing,
                     )
@@ -648,6 +719,11 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     f"{side}: {'closing' if motion.closing else 'opening'} "
                     f"from {tuple(round(v, 3) for v in measured)} at "
                     f"{motion.max_velocity:.2f} rad/s"
+                    + (
+                        f" (thumb delayed {self.close_thumb_delay:.2f}s)"
+                        if motion.closing and self.close_thumb_delay > 0.0
+                        else ""
+                    )
                 )
                 motion.done.wait(budget + 1.0)
                 response.success = grip_succeeded(motion.message)
@@ -688,12 +764,14 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                     travel = max(abs(t - m) for t, m in zip(target, measured))
                     budget = travel / self.max_velocity + self.still_time + 1.0
                     budget = min(max(budget, 2.0), self.grasp_timeout)
+                    now = time.monotonic()
                     self.motions[side] = Motion(
                         side=side,
                         target=target,
                         closing=False,
-                        deadline=time.monotonic() + budget,
+                        deadline=now + budget,
                         commanded=measured,
+                        started_at=now,
                         max_velocity=self.max_velocity,
                         faults_at_start=existing,
                     )
@@ -738,14 +816,25 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                         self._finish(motion)
                     continue
 
-                next_command = slew(
-                    motion.commanded, motion.target, motion.max_velocity * period
-                )
                 if motion.closing and not motion.faults_at_start:
+                    # I-64: optionally close the fingers first and the thumb
+                    # after a short delay, so the thumb does not push a
+                    # free-standing bottle out before the fingers form a stop.
+                    next_command = stage_close_command(
+                        motion.commanded, motion.target,
+                        motion.max_velocity, period,
+                        elapsed_s=now - motion.started_at,
+                        thumb_delay_s=self.close_thumb_delay,
+                    )
                     # I-58: never let the command run far ahead of a blocked
                     # finger (the old full-target lead overloaded the thumb).
                     next_command = limit_lead(
                         next_command, measured, self.close_max_lead, side
+                    )
+                else:
+                    next_command = slew(
+                        motion.commanded, motion.target,
+                        motion.max_velocity * period,
                     )
                 motion.commanded = next_command
                 self._send(side, motion.commanded)
@@ -779,9 +868,16 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
                 # goes to zero. Only meaningful while closing, and only when
                 # the hand started fault-free: a faulted finger also looks
                 # "stalled", and must be reported as a hand fault instead.
-                if motion.closing and not motion.faults_at_start and stalled(
-                    measured, motion.commanded, self.velocities[side],
-                    self.stall_error, self.stall_velocity,
+                if (
+                    motion.closing
+                    and not motion.faults_at_start
+                    and not close_stage_pending(
+                        now - motion.started_at, self.close_thumb_delay
+                    )
+                    and stalled(
+                        measured, motion.commanded, self.velocities[side],
+                        self.stall_error, self.stall_velocity,
+                    )
                 ):
                     # Require it to persist: a finger that briefly lags the
                     # ramp is not an object, but one that has stopped following
@@ -850,22 +946,23 @@ def _ros_main(argv: Optional[Sequence[str]] = None) -> int:  # pragma: no cover
 
                 if time.monotonic() > motion.deadline:
                     current_faults = self.motor_faults[side]
+                    elapsed = max(0.0, time.monotonic() - motion.started_at)
+                    budget = max(0.0, motion.deadline - motion.started_at)
+                    detail = (
+                        f"timeout after {elapsed:.1f}s (budget {budget:.1f}s; "
+                        f"err {err:.2f} rad, commanded "
+                        f"{tuple(round(v, 2) for v in motion.commanded)})"
+                    )
                     if motion.closing and current_faults:
                         # Keep the hand-fault marker so a retrace close can
                         # still be identified as a protection fault rather
                         # than a generic timeout (see staged_executor).
                         motion.message = (
                             f"hand fault: {format_motor_faults(current_faults)}; "
-                            f"timeout after {self.grasp_timeout:.1f}s "
-                            f"(err {err:.2f} rad, commanded "
-                            f"{tuple(round(v, 2) for v in motion.commanded)})"
+                            + detail
                         )
                     else:
-                        motion.message = (
-                            f"timeout after {self.grasp_timeout:.1f}s "
-                            f"(err {err:.2f} rad, commanded "
-                            f"{tuple(round(v, 2) for v in motion.commanded)})"
-                        )
+                        motion.message = detail
                     self._finish(motion)
 
         def _finish(self, motion: Motion) -> None:

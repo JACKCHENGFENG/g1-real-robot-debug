@@ -7,12 +7,14 @@ Unitree G1（29 自由度）的运动规划、遥操作、相机接入与只读�
 
 ```
 unitree_ws/
-├── src/                    我们自己的代码，五个 ROS 2 包
+├── src/                    我们自己的代码，七个 ROS 2 包
 │   ├── g1_teleop/          关节级遥操作（CycloneDDS，不用 rclpy）
 │   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
 │   ├── g1_camera/          teleimager → sensor_msgs/Image 桥接 + 相机 TF
 │   ├── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
-│   └── g1_agent/           只读机器人智能体层（工具 / 安全门 / 审计 / 模型循环）
+│   ├── g1_core/            共享机器人模型、安全策略、artifact/runlog 合约
+│   ├── g1_agent/           只读机器人智能体层（工具 / 安全门 / 审计 / 模型循环）
+│   └── g1_rsi/             有界 RSI：Episode / golden 回放 / scorecard / PolicyBundle
 ├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库（恢复方法见第 8 节）
 │   ├── unitree_ros/        URDF / mesh（约 1.7G）
 │   └── unitree/            unitree_sdk2_python、unitree_mujoco
@@ -70,11 +72,11 @@ export PYTHONPATH=$PWD/src:$PYTHONPATH
 ```bash
 cd ~/Desktop/unitree_ws
 source /opt/ros/humble/setup.bash
-colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup g1_agent
+colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup g1_core g1_agent g1_rsi
 source install/setup.bash
 ```
 
-五个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
+七个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
 
 ## 3. 常用命令
 
@@ -146,7 +148,7 @@ ros2 service call /g1_hand/left/grip std_srvs/srv/SetBool "{data: false}"  # 张
 ## 6. 测试
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 731 passed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q   # 811 passed
 python3 tools/fk_test.py                                      # 正运动学自检
 ```
 
@@ -157,20 +159,22 @@ python3 tools/fk_test.py                                      # 正运动学自�
 
 `tools/urdf2mjcf.py` 把 **`g1_moveit` 用的同一份 URDF**（含 14 个手指关节、两个
 抓取帧）转成 MJCF，所以仿真里的机器人就是规划器眼里的机器人（55 个 link 的正运动
-学与 URDF 完全一致，0.0000 mm）。`tools/mujoco_grasp.py` 在实测的桌子/物体场景里
-重放真机的轨迹：
+学与 URDF 完全一致，0.0000 mm）。**当前抓取**用当前瓶场景 + 分段计划回放：
 
 ```bash
 pip3 install --user mujoco                     # 一次性
-python3 tools/mujoco_grasp.py probe            # 最终位姿的静态干涉
-MUJOCO_GL=glfw python3 tools/mujoco_grasp.py run \
-    --finger-level 0.55 --render /tmp/g1_mujoco/frames
-python3 tools/mujoco_grasp.py run --staged 0.10 --grasp-yaw -90 --servo 6
+# 回放当前分段计划（--long-table 用计划里的长桌 guard）；--close-thumb-delay 预演 I-64 分阶段合手
+python3 tools/mujoco_play_staged.py --long-table --close-thumb-delay 1.0
+# 交互查看（只在本机，不动真机）
+DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
+    --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
+回放直接使用计划内嵌的 `scene` 与 43 关节 `start_state`，所以旧计划也能对它当时
+的场景复现。`tools/mujoco_grasp.py` / `mujoco_view_bottle.py` 是 2026-12-14 蓝盒子
+失败样本的历史工具，只用于复现 I-5/I-9；**`failed_grasp_plan.json` 会把小臂压到
+桌面上、末端差 9 cm、全程没碰到物体——不要重放它。**
 结论和边界（哪些能信、哪些不能信）写在 [docs/mujoco.md](docs/mujoco.md)。
-最重要的一条：**录下来的那份 `grasp_plan.json` 会把小臂压到桌面上，末端差 9 cm，
-全程没碰到物体——不要重放它。**
 
 ## 6.6 机器人智能体层（只读）
 
@@ -194,126 +198,56 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 
 ## 6.7 重启后的快速抓取流程
 
-每次重启后瓶子/机器人的相对位置可能变，不能直接重放旧计划。2026-12-16 新增
-`./scripts/g1_grasp_session.sh`：
+每次重启后瓶子/机器人的相对位置可能变，不能直接重放旧计划。2026-12-24 的
+当前标准 = **0° 竖直手掌 + 8.5 cm 抓高 + 拇指延后 1.0 s**（前向+侧向接近；
+要求瓶位 `x≲0.39 m`，见 incidents I-66）。完整步骤、失败收尾和参数说明见
+[docs/fast-grasp.md](docs/fast-grasp.md)；历史状态见
+[docs/status-log.md](docs/status-log.md)。
 
 ```bash
-# 先在机器人上临时释放相机、启动只读 live scene 服务：
-#   python3 tools/robot_services.py switch video_hub_pc4 off
+# 1) 机器人开机后：释放 /arm_sdk 占用、让出相机
+python3 tools/robot_services.py switch g1_arm_example off
+python3 tools/robot_services.py switch video_hub_pc4 off
+# 等 3–5 s 后在机器人上启动只读 live scene 服务（AI 可用 g1_exec）：
 #   /usr/bin/python3 /home/unitree/live_scene_server.py \
 #       --host 192.168.123.164 --port 8765 --known-radius 0.0332
 
-./scripts/g1_grasp_session.sh prepare --sim-verify
-# 先看新的计划数字；只有用户明确确认后才执行：
-./scripts/g1_grasp_session.sh execute --yes
-# 中止/收尾（停相机服务、恢复视频）：
+# 2) 控制 PC：准备（只读 + 离线，不动臂；会刷新夹具、重测、重规划、跑 MuJoCo 预演）
+./scripts/g1_grasp_session.sh prepare --sim-verify --forward-approach \
+  --side-approach --side-right 0.14 --side-up 0.20 --side-low-up 0.0 \
+  --grasp-height-above-table 0.085 --approach-down-deg 0 --close-thumb-delay 1.0
+
+# 3) 把新数字给用户看，得到明确确认后才执行：
+./scripts/g1_grasp_session.sh execute --yes \
+  --forward-stage-checkpoints --scene-timeout 10 --close-thumb-delay 1.0 \
+  --gravity-waist --live-target-correction --live-table-angle-tol-deg 4.0 \
+  --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 --return-attempts 2 \
+  --return-after-close --post-run-hold-s 5
+
+# 4) 中止/收尾（停相机服务、恢复视频）：
 ./scripts/g1_grasp_session.sh cleanup
 ```
 
 `prepare` 只读刷新姿态/手态、重测桌面/瓶子、离线重规划并打印数字，不发送手臂
-命令。`execute` 校验计划和场景哈希、只关闭 `g1_arm_example`、启动一次真机栈、
-先做右肘 0.1 rad 自检，再运行 `run_live_grasp`：整个接近/张手/下探/合手在同一个
-arm_sdk 会话里，每个臂段前从当前实测状态和实时场景重新规划。它仍要求用户先看
-数字并确认。完整流程、当前场景/计划数字和限制见
-[docs/fast-grasp.md](docs/fast-grasp.md)。
+命令；`--sim-verify` 会用同一 `--close-thumb-delay` 回放分阶段合手。`execute`
+校验计划和场景哈希、只关闭 `g1_arm_example`、启动一次真机栈、先做右肘 0.1 rad
+自检，再运行 `run_live_grasp`：整个接近/张手/下探/合手在同一个 arm_sdk 会话里，
+每个臂段前从当前实测状态和实时场景重新规划；成功 5 s 保持后开手释放、同栈回
+rest，**仍不抬升**。`--close-thumb-delay` 在 execute 省略时继承 prepare 的
+preview 值；显式不同值会告警。省略 prepare 的全部 flags 会退回旧默认
+（30°/10 cm/同时合手），不是 I-66 标准。
 
-**2026-12-19 真机进展（I-47/I-48/I-49/I-50）**：17:54 无回撤 25 cm 在下探
-第 2 段 `settle timeout 0.062 rad` 中止，同栈自动回位首次成功；19:18 加
-20 mm 目标回撤后两段下探全部成功（end err 7.2 mrad），但合手只碰到/推开了
-瓶子，未抓住（手在瓶后 ~26 mm；主因是最终合手点被回撤 20 mm）。已实现
-**retract-then-forward**（`prepare --descent-retract-x`：回撤竖直下降 →
-前移到原抓取目标 → 合手）和 **`execute --return-after-close`**（opt-in，
-同栈先回 rest 再停栈；带物体回位需执行前确认）。另一 AI 离线补充了
-`--freeze-descent-correction`（opt-in，默认不启用）、C40 证据自检和
-blocker 判据；复核后已重建 `g1_moveit`、补全 execute 参数、修正交接 rest
-与 freeze 说明。离线 C40 的 MuJoCo 抬升 72.3 mm，**尚未真机复测**。
-全仓当前 **731 passed**；机器人当前在线但 preflight BLOCKED（boot rest
-腕 roll ~126 mrad、`g1_arm_example` owner），栈停、视频 on。下一次按
-[docs/c40-retest-checklist.md](docs/c40-retest-checklist.md) 重新 `prepare`、
-展示数字并等明确确认后执行。详见 [docs/incidents.md](docs/incidents.md)
-I-47–I-50。
-
-**2026-12-21 真机进展（I-51..I-57）**：`--grasp-height-above-table 0.115`
-让前向接近、张手、回撤下降和最后 30 mm 前移全部成功（`h=0.10` 时指尖离桌
-9.8 mm 触发 10 mm 桌面 guard）。19:54 第三次合手报 `grasped: fingers stalled
-1.07 rad short`、`EXECUTE_OK`，但右手 `thumb_2` 电机保护停机
-（`mode=0, motorstate=512`），中/食指合空、瓶子未夹住；保护锁存需断电重启。
-已修复：`hand_bridge`/`run_live_grasp` 检测 `mode/motorstate`，故障不再被报成
-`grasped`；合手速度降到 **0.5 rad/s**；`--return-after-close` 与失败回位改为
-**先 `--release-hand` 开手释放，再同栈 retrace 回 rest**（不携带物体）；
-`home_hands` 有电机故障时 exit 3，`return_right_arm.sh` 先刷新夹具再退出。
-触觉探针 `tools/read_hand_tactile.py` 已真机确认可用（未标定）。全仓当前
-**761 passed**；机器人已断电/重启中（20:20 SSH 不可达）。下一次：开机后先
-只读确认右手 7 指 `mode=1/motorstate=0` 且闭手 rest，再无接触开合自检、
-重新 `prepare`、展示数字并等明确确认后执行。详见
-[docs/incidents.md](docs/incidents.md) I-57 与
-[docs/hand-integration.md](docs/hand-integration.md)。
-
-**2026-12-22 下午进展（I-61；783 passed）**：为缩短动作时间，新增
-`execute --forward-stage-checkpoints`：接近只使用前向 4 阶段点（wind-up →
-forward lift → rise above table → `q_pre`）作为检查点，不再对每个
-≤0.45 rad 分段端点逐个 OMPL 重规划；每个阶段仍由 live runner 从实测规划、
-按 ≤0.45 rad / ≤8 s 切片，全部场景/guard/start/MotionGuard/温度/手电机
-门禁保留。新场景（瓶心 `(0.43073, 0.04988)`，比 21:46 移动约 113 mm）计划
-`29384bf006a6`，12 段 / 32.09 s。13:30 真机尝试（用户确认 4 检查点 +
-`--handover-rest-tolerance 0.14`）：**接近 11 臂段 / 62.6 s**（21:51 为
-19 段 / 92.8 s，节省约 30 s），右臂峰值 59 °C，到达 `q_pre` 残差 40.5 mrad，
-张手 + `descent_side` 两片成功；**随后 `descent pre-plan` 的 live scene 请求
-5 s 超时中止**（未合手、未夹持），失败自动回位成功（`return_right_arm.sh`
-exit 0，rest 9.8 mrad，右 44 °C / 左 41 °C，栈停、视频恢复）。已加
-`execute --scene-timeout`（2–30 s）与 live scene 超时一次重试；全仓
-**783 passed**、`g1_moveit` 已重建。**4 检查点接近已真机验证；完整抓取待重试**；
-当前机器人约 13:40 起不可达（控制 PC `enp7s0f1` DOWN/NO-CARRIER），需检查
-电源/网线后重新上线、按需 `prepare` 并重新确认。详见
-[docs/incidents.md](docs/incidents.md) I-61 与
-`log/g1_agent/evidence_2026-12-22_reduced_checkpoints/`。
-
-**2026-12-23 晚间进展（I-62/I-63；785 passed）**：19:57 用 4 检查点方案
-接近成功（**11 臂段 / 62.2 s**、`q_pre` 48.9 mrad、右 65 °C），但前向
-pre-grasp 分支评分只看肩 roll 离 rest 最近，选中 `random_55`（腕 roll
-**−1.322**，成功系是 +1.33～+1.45），张手 Cartesian 终点与初始 `q_g` 差
-**2.35 rad**（成功三次 0.50–0.87）并覆盖 `q_g`；横移重规划 187 点 / 6 段，
-第 1 段 1.9 s 时右肩 roll 跟踪 0.238 rad 触发 MotionGuard，未合手；
-自动回位 rest 8.0 mrad、瓶位事后移动 17.8 mm。已修：
-`grasp_offsets.forward_branch_comfort()` 加入与初始 `q_g` 的腕 roll/肩 yaw
-连续性惩罚；`moveit_plan_staged.py --max-descent-nullspace-dev` 默认
-1.2 rad 拒绝分支不连续；新增单测，全仓 **785 passed**、`g1_moveit` 已重建。
-20:20 重测瓶心 `(0.42929, 0.00082)` → 计划 `280149fd2f03280e`，选回成功系
-`random_34`（`q_pre` 肩 roll −0.888/腕 roll +1.419；`q_g` 肩 roll −0.210/
-腕 roll +1.031），终点偏差 0.431 rad、descent 3 段。20:24 真机（用户确认）：
-接近 11 臂段 / **59.6 s**、`q_pre` 43.0 mrad、右 65 °C；`descent_side`
-2 段 + `descent` 39 点 / 1 段 / 3.72 s（tracking 0.047 rad）；合手
-`grasped ... 0.35 rad short; backing off to contact + 0.25 rad preload`，
-5 s 保持 7 指健康，**`EXECUTE_OK`**；开手释放 + retrace 回 rest 8.6 mrad、
-栈停、视频恢复、preflight 无 blocker；**用户目视确认“夹住稳定”**；仍不
-抬升/不搬运。详见 [docs/incidents.md](docs/incidents.md) I-62/I-63 与
-`log/g1_agent/evidence_2026-12-23_branch_fix_confirmed/`。
-
-**2026-12-21 晚间进展（I-58/I-59/I-60；当前抓取标准 = 混合方案）**：手部控制新增
-接触限力 `close_max_lead=0.35 rad`、`grasped` 后回退 `grasp_hold_preload=0.25 rad`，
-并把 `--post-run-hold-s` 移入 `run_live_grasp` 做保持期手电机监控。21:17
-混合方案（前向 wind-up 上桌 + 右侧高位 pre-grasp + 右侧低位横移）真机完整
-跑通：合手报 `grasped ... 0.35 rad short; backing off to contact + 0.25 rad
-preload`，5 s 保持期 7 指全 `mode=1/motorstate=0`、无 thumb fault；
-`return_right_arm.sh` exit 0、rest 9.5 mrad；右臂峰值 70 °C。21:51 标准复验
-（瓶位更近，`side_up` 0.20→0.18；仍 200 mm guard、wind-up 第一步）：接近
-19 臂段 / 92.8 s、右臂峰值 68 °C；合手保持 5 s 手态稳定、7 指全健康无
-thumb fault；**用户目视确认“夹住了，保持稳定”**；回位 exit 0、rest 9.1 mrad、
-preflight 无 blocker。**没有抬升**；合手保持窗口触觉无变化，21:49:07
-`module 7` 出现一次异常跳变（30k→340–426k、lost +1410，随后恢复），疑为
-该模块瞬时异常，待查。纯前向两次尝试均安全
-中止、未到合手（① `/lowstate` stale 1 s；② 手掌遮挡橙盖使 descent pre-plan
-失败），**不再真机测试**；右臂第二次峰值 78 °C。标准 prepare 命令见
-[docs/incidents.md](docs/incidents.md) I-58/I-59/I-60。全仓 **770 passed**；
-机器人当前栈停、右手健康闭合、右臂 rest 9.1 mrad、最高 52 °C、视频 on。
-证据：`log/g1_agent/evidence_2026-12-21_hybrid_grasp2_confirmed/`（21:51 确认
-成功）、`evidence_2026-12-21_hybrid_grasp/`（21:17 首次）、
-`evidence_2026-12-21_forward_attempts/`。
+**2026-12-24 最新结果（I-64/I-65/I-66）**：`0°/8.5 cm/拇指延后 1.0 s` 两次
+真机 `EXECUTE_OK`（瓶心 `(0.37893,0.00362)` / `(0.38121,0.01623)`，接近 10 段
+59.0/55.8 s，5 s 保持健康，回 rest 9.5/9.1 mrad），用户确认“可以的，还不错”
+并录像；12-23 的 15°/10 cm 分阶段合手也夹住过。详见
+[docs/incidents.md](docs/incidents.md) I-64/I-65/I-66 与
+`log/g1_agent/evidence_2026-12-24_upright_low_grasp/`。
 
 ## 6.8 自进化（有界 RSI）架构评估
 
-仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-63 的事故记录、
-785 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
+仓库已有确定性执行/安全内核、版本化 artifact、运行记录、I-66 的事故记录、
+811 个测试和 MoveIt/MuJoCo 离线验证，具备做**有界 RSI（Safety-Constrained
 RSI）**的良好基础；缺的是统一 Episode、自动评测 scorecard、versioned
 PolicyBundle 与“提议→离线评测→人工审批→小规模 canary→晋升/回滚”的闭环。
 **P0/P1 首批离线闭环已在控制 PC 上跑通**：26 个历史 run 的 Episode、

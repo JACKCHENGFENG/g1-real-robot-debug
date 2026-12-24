@@ -1,5 +1,16 @@
 # MuJoCo rehearsal
 
+> **2026-12-24 update (I-64/I-65/I-66):** current grasping uses the measured
+> bottle scene (`tools/fixtures/bottle_scene.json`) with
+> `tools/mujoco_play_staged.py --long-table [--close-thumb-delay 1.0]` for the
+> staged plan and `tools/mujoco_view_staged.py --plan <plan> --close-thumb-delay 1.0
+> --long-table` for interactive viewing. Both now replay the plan's embedded
+> `scene` and 43-joint `start_state`, so archived plans reproduce their own
+> setup. The blue-box `mujoco_grasp.py` / `failed_grasp_plan.json` sections below
+> are historical (I-5/I-9); they are not the current bottle task. The staged-close
+> replay takes `--close-thumb-delay` so `prepare --sim-verify` rehearses the same
+> close order as `execute --close-thumb-delay 1.0`.
+
 A simulator that disagrees with the planner is worse than no simulator. So this
 setup does not have its own robot model: `tools/urdf2mjcf.py` translates *the
 same* `g1_29dof_with_hand_rev_1_0.urdf` that `g1_moveit` gives to

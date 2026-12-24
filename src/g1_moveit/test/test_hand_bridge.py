@@ -174,6 +174,46 @@ def test_close_velocity_default_is_gentler_than_opening():
     # I-58: contact-limited lead and backed-off hold preload.
     assert 'declare_parameter("close_max_lead", 0.35)' in source
     assert 'declare_parameter("grasp_hold_preload", 0.25)' in source
+    # I-64: staged close holds the thumb back while the fingers close first.
+    # Dynamic typing accepts a manual launch with -p close_thumb_delay:=1
+    # (INTEGER) instead of dying on the DOUBLE declaration.
+    assert (
+        'declare_parameter("close_thumb_delay", 0.0, '
+        "ParameterDescriptor(dynamic_typing=True))"
+    ) in source
+
+
+def test_stage_close_holds_the_thumb_until_its_delay():
+    target = hb.CLOSED["right"]
+    # 0.4 s into a close with a 0.8 s thumb delay: fingers moved, thumb held.
+    cmd = hb.stage_close_command(
+        (0.0,) * 7, target, 0.5, 0.1, elapsed_s=0.4, thumb_delay_s=0.8
+    )
+    assert cmd[:3] == pytest.approx((0.0, 0.0, 0.0))
+    assert all(abs(cmd[i]) > 0.0 for i in (3, 4, 5, 6))
+    # Once the delay has passed the thumb follows the same slew.
+    cmd = hb.stage_close_command(
+        (0.0,) * 7, target, 0.5, 0.1, elapsed_s=0.9, thumb_delay_s=0.8
+    )
+    assert all(abs(cmd[i]) > 0.0 for i in range(7))
+    # Delay zero keeps the original simultaneous close.
+    cmd = hb.stage_close_command(
+        (0.0,) * 7, target, 0.5, 0.1, elapsed_s=0.0, thumb_delay_s=0.0
+    )
+    assert all(abs(cmd[i]) > 0.0 for i in range(7))
+
+
+def test_close_stage_pending_rejects_a_negative_delay():
+    assert hb.close_stage_pending(0.4, 0.8)
+    assert not hb.close_stage_pending(0.8, 0.8)
+    assert not hb.close_stage_pending(0.0, 0.0)
+    assert hb.close_stage_pending(1.9, hb.MAX_CLOSE_THUMB_DELAY_S)
+    with pytest.raises(ValueError):
+        hb.close_stage_pending(0.1, hb.MAX_CLOSE_THUMB_DELAY_S + 0.01)
+    with pytest.raises(ValueError):
+        hb.close_stage_pending(0.0, -0.1)
+    with pytest.raises(ValueError):
+        hb.close_stage_pending(0.0, float("nan"))
 
 
 def test_grip_succeeded_never_counts_a_hand_fault_or_timeout():

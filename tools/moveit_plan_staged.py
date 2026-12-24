@@ -69,6 +69,7 @@ WS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WS / "tools"))
 sys.path.insert(0, str(WS / "src"))
 
+import grasp_limits  # noqa: E402
 import ik  # noqa: E402
 import mujoco_bottle as mb  # noqa: E402
 from g1_core.artifacts import (  # noqa: E402
@@ -271,23 +272,7 @@ def state_validity(state, label):
     return response
 
 
-def main(argv=None) -> int:
-    import rclpy
-    from rclpy.node import Node
-    from sensor_msgs.msg import JointState
-    from moveit_msgs.msg import Constraints, JointConstraint, RobotState
-    from moveit_msgs.srv import (
-        ApplyPlanningScene,
-        GetCartesianPath,
-        GetMotionPlan,
-        GetPlanningScene,
-        GetStateValidity,
-    )
-    from geometry_msgs.msg import Point, Pose, Quaternion
-    from moveit_msgs.msg import PlanningSceneComponents
-
-    global node, validity_client
-
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -305,7 +290,18 @@ def main(argv=None) -> int:
              "real-arm sag seen in the 2026-12-21 forward run while keeping "
              "the open hand clear of the continuous 10 mm table guard; the "
              "closed hand then lands near the nominal 10 cm grasp height.  "
-             "Allowed range [0.10, 0.13] m.",
+             "I-66: with an upright palm (--approach-down-deg <= 5) the "
+             "fingers extend horizontally and the open hand keeps about "
+             "36-56 mm of table clearance, so a lower grasp down to 0.08 m "
+             "is validated; lower heights with a tilted palm are refused.  "
+             "Allowed range [0.08, 0.13] m.",
+    )
+    parser.add_argument(
+        "--approach-down-deg", type=float, default=float(mb.APPROACH_DOWN),
+        help="downward tilt of the palm approach axis in degrees (default "
+             "30 deg, the validated 2026-12-21/22 orientation).  Smaller "
+             "values keep the palm more upright/vertical (I-65); the grasp "
+             "target position is unchanged.  Allowed range [0, 30] deg.",
     )
     parser.add_argument(
         "--target-retract-x", type=float, default=0.0,
@@ -436,7 +432,16 @@ def main(argv=None) -> int:
         "--long-table-x-max", type=float, default=1.2,
         help="the guard table extends to at least this x (default 1.2 m)",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def validate_options(args) -> tuple[float, float, float]:
+    """Validate planner options before ROS/MoveIt are touched (I-65/I-66).
+
+    Returns ``(target_retract_x, pre_grasp_retract_x, descent_retract_x)``.
+    Kept pure so the shared grasp-height/tilt limits and their error ordering
+    can be unit-tested without launching the offline stack.
+    """
     try:
         target_retract_x, pre_grasp_retract_x = resolve_retractions(
             args.target_retract_x, args.pre_grasp_retract_x
@@ -481,16 +486,14 @@ def main(argv=None) -> int:
             )
     if args.table_top_margin < 0.0:
         raise SystemExit("--table-top-margin must be >= 0")
-    if (
-        not np.isfinite(float(args.grasp_height_above_table))
-        or not 0.10 - 1e-9 <= float(args.grasp_height_above_table) <= 0.13 + 1e-9
-    ):
-        raise SystemExit(
-            "--grasp-height-above-table must be in [0.10, 0.13] m "
-            "(0.10 is the MuJoCo-validated default; values below 0.10 leave "
-            "too little open-hand table clearance, values above 0.13 leave "
-            "the bottle body)"
+    # I-65/I-66: shared validator checks the tilt range first, then the
+    # height range, then the upright-palm rule for heights below 0.10 m.
+    try:
+        grasp_limits.resolve_grasp_pose(
+            args.grasp_height_above_table, args.approach_down_deg
         )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     if args.approach_back_x < 0.0 or args.approach_back_x > 0.30:
         raise SystemExit("--approach-back-x must be in [0, 0.30] m")
     if args.ompl_retries < 1:
@@ -498,6 +501,28 @@ def main(argv=None) -> int:
     if args.long_table_y <= 0.0 or args.long_table_x_max <= 0.0:
         raise SystemExit("--long-table-y/--long-table-x-max must be > 0")
 
+    return target_retract_x, pre_grasp_retract_x, descent_retract_x
+
+
+def main(argv=None) -> int:
+    import rclpy
+    from rclpy.node import Node
+    from sensor_msgs.msg import JointState
+    from moveit_msgs.msg import Constraints, JointConstraint, RobotState
+    from moveit_msgs.srv import (
+        ApplyPlanningScene,
+        GetCartesianPath,
+        GetMotionPlan,
+        GetPlanningScene,
+        GetStateValidity,
+    )
+    from geometry_msgs.msg import Point, Pose, Quaternion
+    from moveit_msgs.msg import PlanningSceneComponents
+
+    global node, validity_client
+
+    args = build_parser().parse_args(argv)
+    target_retract_x, pre_grasp_retract_x, descent_retract_x = validate_options(args)
     os_env = __import__("os").environ
     if os_env.get("ROS_DOMAIN_ID", "0") in ("", "0"):
         raise SystemExit("refusing to run on ROS_DOMAIN_ID=0; use the offline domain")
@@ -711,8 +736,10 @@ def main(argv=None) -> int:
         # from the old values as seeds.
         model, data, scene, base, quat = mb.build_scene()
         base_target, R = mb.grasp_pose(
-            scene, base, height=float(args.grasp_height_above_table)
+            scene, base, height=float(args.grasp_height_above_table),
+            approach_down_deg=float(args.approach_down_deg),
         )
+        print(f"palm approach down: {float(args.approach_down_deg):.1f} deg")
         print(
             "grasp height above table: "
             f"{float(args.grasp_height_above_table) * 100:.1f} cm"
@@ -1414,6 +1441,7 @@ def main(argv=None) -> int:
             "source_plan": str(args.source_plan),
             "target": {
                 "grasp_height_above_table": float(args.grasp_height_above_table),
+                "approach_down_deg": float(args.approach_down_deg),
                 "target_dy": float(mb.TARGET_DY),
                 "target_retract_x_m": float(target_retract_x),
                 "pre_grasp_retract_x_m": float(pre_grasp_retract_x),
