@@ -59,3 +59,7 @@ tools/fixtures/moveit_plan_staged_above_table.json
 
 # Local agent workspace (not part of the project)
 /.workbuddy/
+
+# Regenerable offline analysis / visualisation outputs (see tools/mujoco_view_lidar.py,
+# tools/grasp_fusion_eval.py, tools/mujoco_lidar.py)
+/out/

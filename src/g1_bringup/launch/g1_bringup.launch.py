@@ -3,12 +3,14 @@
     ros2 launch g1_bringup g1_bringup.launch.py
     ros2 launch g1_bringup g1_bringup.launch.py camera:=false
     ros2 launch g1_bringup g1_bringup.launch.py moveit:=false          # camera only
+    ros2 launch g1_bringup g1_bringup.launch.py lidar:=true            # opt-in read-only MID-360
     ros2 launch g1_bringup g1_bringup.launch.py interface:=enp7s0f1 domain_id:=0
 
 This file contains no logic of its own; it includes
 
 * ``g1_moveit/launch/g1_moveit.launch.py`` -- bridge, executor, move_group, RViz
 * ``g1_camera/launch/camera.launch.py``     -- teleimager ZMQ bridge and TF
+* ``g1_lidar/launch/lidar.launch.py``       -- opt-in read-only MID-360 relay (``lidar:=true``)
 
 Each include runs inside a ``GroupAction(scoped=True)``. That matters: an
 ``IncludeLaunchDescription`` writes its launch arguments into the *shared*
@@ -39,6 +41,7 @@ SRC = PKG.parent  # src/ in a checkout, share/ when installed
 LAUNCH_ARGS = (
     ("moveit", "true", "start the MoveIt2 arm stack"),
     ("camera", "true", "start the head camera bridge"),
+    ("lidar", "false", "start the read-only MID-360 relay (needs livox_ros_driver2 upstream)"),
     ("hand", "true", "start the Dex3 hand bridge"),
     # --- arm stack pass-through -------------------------------------------
     ("dof", "29", "Degrees of freedom: 23 or 29"),
@@ -56,6 +59,14 @@ LAUNCH_ARGS = (
     ("publish_tf", "true", "broadcast the static camera transforms"),
     ("parent_frame", "d435_link", "URDF link the camera is mounted on"),
     ("baseline", "0.06", "stereo baseline, metres"),
+    # --- lidar pass-through (opt-in, read-only) -----------------------------
+    ("lidar_cloud_topic", "/livox/lidar", "upstream MID-360 PointCloud2 topic"),
+    ("lidar_output_topic", "/lidar/cloud", "published filtered PointCloud2"),
+    ("lidar_status_topic", "/lidar/status", "published JSON status"),
+    ("lidar_self_radius", "0.30", "self-scan horizontal dead-band radius, m"),
+    ("lidar_self_z_half", "0.24", "self-scan vertical dead-band half-height, m"),
+    ("lidar_publish_tf", "false", "broadcast static MID-360 transform (OFF: uncalibrated)"),
+    ("lidar_parent_frame", "mid360_link", "URDF link the MID-360 is mounted on"),
 )
 
 
@@ -82,15 +93,19 @@ def _launch_setup(context: LaunchContext) -> list:
     arg = {name: LaunchConfiguration(name).perform(context) for name, _, _ in LAUNCH_ARGS}
     actions: list = []
 
-    if arg["moveit"] != "true" and arg["camera"] != "true":
-        return [LogInfo(msg="[g1_bringup] moveit:=false and camera:=false: nothing to do")]
+    if arg["moveit"] != "true" and arg["camera"] != "true" and arg["lidar"] != "true":
+        return [
+            LogInfo(
+                msg="[g1_bringup] moveit:=false camera:=false lidar:=false: nothing to do"
+            )
+        ]
 
     actions.append(
         LogInfo(
             msg=(
                 f"[g1_bringup] moveit={arg['moveit']} camera={arg['camera']} "
-                f"interface={arg['interface']} domain_id={arg['domain_id']} "
-                f"rviz={arg['rviz']}"
+                f"lidar={arg['lidar']} interface={arg['interface']} "
+                f"domain_id={arg['domain_id']} rviz={arg['rviz']}"
             )
         )
     )
@@ -136,6 +151,29 @@ def _launch_setup(context: LaunchContext) -> list:
                             "publish_tf": arg["publish_tf"],
                             "parent_frame": arg["parent_frame"],
                             "baseline": arg["baseline"],
+                        }.items(),
+                    )
+                ],
+            )
+        )
+
+    if arg["lidar"] == "true":
+        actions.append(
+            GroupAction(
+                scoped=True,
+                actions=[
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(
+                            str(_launch_file("g1_lidar", "lidar.launch.py"))
+                        ),
+                        launch_arguments={
+                            "cloud_topic": arg["lidar_cloud_topic"],
+                            "output_cloud_topic": arg["lidar_output_topic"],
+                            "status_topic": arg["lidar_status_topic"],
+                            "self_radius": arg["lidar_self_radius"],
+                            "self_z_half": arg["lidar_self_z_half"],
+                            "publish_tf": arg["lidar_publish_tf"],
+                            "parent_frame": arg["lidar_parent_frame"],
                         }.items(),
                     )
                 ],

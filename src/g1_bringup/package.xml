@@ -13,6 +13,7 @@
 
   <exec_depend>g1_moveit</exec_depend>
   <exec_depend>g1_camera</exec_depend>
+  <exec_depend>g1_lidar</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

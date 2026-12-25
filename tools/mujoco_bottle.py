@@ -80,7 +80,7 @@ def _quat_z_to(n: np.ndarray) -> np.ndarray:
     return np.r_[math.cos(angle / 2), axis * math.sin(angle / 2)]
 
 
-def build_scene(scene_override=None):
+def build_scene(scene_override=None, return_mjcf=False):
     scene = json.loads(SCENE.read_text()) if scene_override is None else scene_override
     n = np.asarray(scene["table"]["plane_normal"], float)
     n /= np.linalg.norm(n)
@@ -131,6 +131,8 @@ def build_scene(scene_override=None):
 
     model = mujoco.MjModel.from_xml_string(ET.tostring(mj, encoding="unicode"))
     data = mujoco.MjData(model)
+    if return_mjcf:
+        return model, data, scene, base, q, mj
     return model, data, scene, base, q
 
 

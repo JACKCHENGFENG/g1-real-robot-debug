@@ -547,6 +547,33 @@ proposal → offline hard gates → offline scorecard → human review
   KPI 对比）；热预算/暂停-恢复策略（candidate 因此不能晋升）；真实
   canary；held-out 场景随机化；审批/晋升表。
 
+> **P1.5 离线多计划力矩选择（2026-12-25，纯离线，未真机验证）**：
+> `src/g1_rsi/plan_selection.py` 对已通过 MoveIt 全部 guard/碰撞校验的候选
+> 计划按离线重力力矩代理（`∫τ²` 70% / 峰值 20% / 时长 10%，对候选集最大值
+> 归一化）确定性排序；`tools/grasp_session.py prepare --plan-samples N`
+> （1–5，默认 1 = 原“首个可行即采纳”行为）在同一可行配置下独立采样 N 个
+> OMPL 计划并采纳最低成本者，决策明细写入 `grasp_preview.json.plan_selection`。
+> 排序只作用于已验证计划，不放松任何安全门禁；力矩代理不是绕组温度认证，
+> 两个晋升 blocker 仍需真机 canary。48 个历史 run 的计划均可提取特征，
+> `∫τ²` 跨度 624–1463（2.3×），说明候选间存在可优化空间。全仓 824 passed。
+>
+> **接近时长剖析（`tools/approach_timing.py`，纯离线，未真机验证）**：把
+> ~59 s 接近的墙钟拆成「运动」与「门禁开销」，并对 saved / forward-stage /
+> direct 三种检查点策略给出 `<=0.45 rad` 切片的几何下界（不是 OMPL 回放）。
+> 三次成功 run 的分解高度一致：
+>
+> | run | wall | 运动 | 运动下界(Σexcursion/0.15) | 门禁开销 | 段 / OMPL hold / scene 刷新 |
+> |---|---|---|---|---|---|
+> | I-63 12-23 20:24 | 59.6 s | 30.82 s | 29.23 s | 28.78 s | 11 / 4 / 12 |
+> | I-66 12-24 14:20 | 59.0 s | 32.05 s | 27.09 s | 26.95 s | 10 / 4 / 11 |
+> | I-66 12-24 14:28 | 55.8 s | 28.62 s | 25.89 s | 27.18 s | 10 / 4 / 11 |
+>
+> **结论**：运动已贴近 0.15 rad/s slew 物理下限（实际 ≈ 下界 + 3–5 s 加减速），
+> 其余 27–29 s 是每段 live RGB-D 刷新 + 4 次 OMPL 重规划等安全门禁；
+> 4 检查点已把 OMPL hold 从 13 降到 4（I-61 省约 30 s）。再减检查点只会把
+> 门禁 hold 换成更长的 live 腿和 IK 分支翻转风险（I-62），**不得在无人监督下
+> 改 live runner，须真机复验**。全仓 830 passed。
+
 > 说明：I-45 的 114°C 是操作者读数，事件中为 96°C 警告、日志为 95°C 停机；
 > candidate 覆盖了“能走到下降第 2 段”的 permissive 条件，但**没有解决
 > 热失控与自动回位首次失败**，所以 `promotion_ready` 必须保持 false。

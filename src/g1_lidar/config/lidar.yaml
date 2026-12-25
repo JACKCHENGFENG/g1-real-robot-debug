@@ -1,0 +1,43 @@
+# Defaults for the read-only G1 MID-360 LiDAR interface.
+#
+#   ros2 launch g1_lidar lidar.launch.py
+#   ros2 run g1_lidar lidar --ros-args --params-file <this file>
+#
+# This node only SUBSCRIBES to sensor topics and publishes filtered cloud +
+# JSON status. It never writes to /arm_sdk or any joint/hand topic.
+g1_lidar:
+  ros__parameters:
+    # --- upstream livox_ros_driver2 topics ---------------------------------
+    # livox_ros_driver2 must be launched with xfer_format=0 so it publishes
+    # a standard sensor_msgs/PointCloud2 (PointXYZRTLT) on /livox/lidar.
+    cloud_topic: /livox/lidar
+    imu_topic: /livox/imu
+    frame_id: livox_frame
+
+    # --- outputs -----------------------------------------------------------
+    output_cloud_topic: /lidar/cloud
+    status_topic: /lidar/status
+    publish_cloud: true
+    publish_status: true
+    status_period_s: 1.0
+
+    # --- self-scan suppression ---------------------------------------------
+    # The MID-360 sits inside the G1 head/torso and sees its own body at close
+    # range. These values come from the real-robot SLAM notes
+    # (unitree_g1_vibes/notes.txt): LIDAR_SELF_FILTER_RADIUS=0.30,
+    # LIDAR_SELF_FILTER_Z=0.24. Set either to <=0 to disable that bound.
+    self_radius: 0.30
+    self_z_half: 0.24
+
+    # --- range gate (metres, from LiDAR origin) ----------------------------
+    min_range: 0.0
+    max_range: 30.0
+
+    # --- transform ---------------------------------------------------------
+    # OFF by default: the MID-360 mount pose on this specific G1 is NOT
+    # calibrated. mid360_link already exists in the URDF (see g1.srdf).
+    # Measure the true pose before setting publish_tf: true.
+    publish_tf: false
+    parent_frame: mid360_link
+    mount_xyz: [0.0, 0.0, 0.0]
+    mount_rpy: [0.0, 0.0, 0.0]

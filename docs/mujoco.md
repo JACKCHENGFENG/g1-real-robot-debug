@@ -214,3 +214,62 @@ Next, in this order:
 4. **Send `tau` for gravity** (F5), measured on the robot.
 5. **Close the loop with the D435i** (F6) before expecting a 5 cm object to be
    caught open-loop.
+
+## MID-360 LiDAR simulation (`tools/mujoco_lidar.py`)
+
+The same MJCF can simulate the Livox MID-360 via MuJoCo's native `mj_multiRay`.
+Rays are cast from the `mid360_link` body (URDF:
+`xyz=(0.00028, 0.00003, 0.428434)`, `rpy=(pi, 0.0511, 0)` relative to
+`torso_link`; world origin `(-0.0037, 0, 0.4724)`), over the MID-360 nominal
+FOV of 360 deg azimuth x 59 deg elevation (-7..+52 deg).  Points are returned
+in the **LiDAR body frame** so `src/g1_lidar/cloud.py` filters and summarises
+them by the exact same code path as the real sensor.
+
+```bash
+python3 tools/mujoco_lidar.py                        # default 360x10 rays
+python3 tools/mujoco_lidar.py --az 720 --el 20 \
+    --json out/lidar.json --ply out/lidar.ply         # denser + diagnostics
+python3 tools/mujoco_lidar.py --env-only              # table/bottle only
+python3 tools/mujoco_lidar.py --include-head          # reproduce real self-scan
+python3 tools/mujoco_lidar.py --ros --rate 10         # offline PointCloud2 on /livox/lidar
+```
+
+To *see* the scan in the scene, `tools/mujoco_view_lidar.py` injects the kept
+points as visual-only spheres (cyan = table, orange = bottle, green = other
+env, purple = kept robot points, red = dropped):
+
+```bash
+DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_lidar.py            # interactive window
+MUJOCO_GL=glfw python3 tools/mujoco_view_lidar.py --no-window --still out/lidar.png --view close
+MUJOCO_GL=glfw python3 tools/mujoco_view_lidar.py --include-head --show-dropped --still out/selfscan.png
+```
+
+`--view` accepts `wide | close | table | top`; `--cam DIST AZ EL` overrides the
+camera.  The spheres have `contype=0 conaffinity=0`, so they never affect
+physics.  Example renders: `out/lidar_wide.png`, `out/lidar_close.png`,
+`out/lidar_selfscan.png`.
+
+Measured on the 2026-12-25 bottle scene (`3600` rays):
+
+| mode | raycast | hits | kept after `g1_lidar` filter | what is seen |
+|---|---|---|---|---|
+| default (`bodyexclude=head_link`) | 9.2 ms | 423 | **317** | `table_geom` 212, `bottle_body` 14, `bottle_cap` 5 |
+| `--env-only` (group 0 only) | 2.6 ms | 317 | 317 | `table_geom` 298, `bottle_body` 14, `bottle_cap` 5 |
+| `--include-head` (raw URDF) | 56.7 ms | 3600 | **0** | 100% `head_link` coarse box at 2.5–7.8 cm |
+
+**Model caveat:** the URDF `head_link` has a coarse solid box collision geom
+that encloses `mid360_link`.  Left enabled it absorbs every ray, and the
+`g1_lidar` self-filter (`r=0.30 m`, `|z|<0.24 m`) correctly wipes the cloud to
+zero — geometrically reproducing the real robot's head self-scan.  By default
+the simulator passes `bodyexclude=head_link` so self-scan of the head shell is
+excluded *in the raytracer*; arm/torso points that fall inside the dead band are
+still removed by `cloud.filter_cloud`, so both layers are exercised.
+
+**Fidelity boundary:** this is a geometry-level raycast — no `intensity` /
+reflectivity, range noise, non-repetitive scan accumulation, motion distortion,
+built-in IMU or multipath; the uniform ray grid only approximates MID-360's
+FOV.  It is for algorithm development, self-filter tuning, and offline
+data-flow testing of `g1_lidar` (a test feeds the simulated `PointCloud2`
+straight into `G1LidarNode._on_cloud` and checks identical filter stats).  It
+is **not** part of the grasp safety gate and cannot replace the D435i RGB-D
+for the 8.5 cm low grasp height.  See `docs/lidar-integration.md`.

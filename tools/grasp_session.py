@@ -36,6 +36,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -581,6 +582,7 @@ def _planner_command(
     approach_back_x: float = 0.0,
     grasp_height_above_table: float | None = None,
     approach_down_deg: float | None = None,
+    out: Path | None = None,
 ) -> list[str]:
     """Build the offline planner argv, including the retraction mode flags."""
     cmd = [
@@ -590,6 +592,8 @@ def _planner_command(
         "--attempts", str(attempts),
         "--plan-time", str(plan_time),
     ]
+    if out is not None:
+        cmd += ["--out", str(out)]
     if side_approach:
         cmd += [
             "--side-approach",
@@ -620,6 +624,62 @@ def _planner_command(
     return cmd
 
 
+def _select_best_plan(
+    candidate_paths: list[Path],
+    *,
+    selection_out: dict | None = None,
+) -> Path:
+    """Rank accepted offline plans by torque/duration and install the winner.
+
+    All candidates have already passed MoveIt collision/guard validation inside
+    ``moveit_plan_staged.py``; this only orders them by the offline gravity
+    torque proxy.  When metrics are unavailable, fall back to the first
+    candidate (the historical first-accepted behaviour) rather than failing.
+    """
+    from g1_rsi import plan_selection
+
+    if not candidate_paths:
+        raise SessionError("no candidate plans to select from")
+    decision = plan_selection.select_plan(candidate_paths, workspace=WS)
+    ranked = decision["decision"]["ranking"]
+    rejected = decision["decision"]["rejected"]
+    if selection_out is not None:
+        selection_out.update({
+            "enabled": True,
+            "available": decision["available"],
+            "reason": decision.get("reason"),
+            "weights": decision["decision"]["weights"],
+            "candidates": len(candidate_paths),
+            "ranking": [
+                {
+                    "rank": entry["rank"],
+                    "score": entry["score"],
+                    "tau2_sum": entry["features"]["tau2_sum"],
+                    "peak_max_nm": entry["features"]["peak_max_nm"],
+                    "duration_total_s": entry["features"]["duration_total_s"],
+                }
+                for entry in ranked
+            ],
+            "rejected": rejected,
+        })
+    chosen = Path(decision["selected"] or decision["fallback"])
+    print("plan selection (offline torque/duration proxy):")
+    for entry in ranked:
+        f = entry["features"]
+        print(f"  #{entry['rank']} {Path(entry['label']).name}: "
+              f"score={entry['score']:.4f} "
+              f"∫τ²={f['tau2_sum']:.1f} "
+              f"peak={f['peak_max_nm']:.2f} Nm "
+              f"dur={f['duration_total_s']:.2f} s")
+    if rejected:
+        print(f"  {len(rejected)} candidate(s) had unusable metrics")
+    if chosen.resolve() != PLAN.resolve():
+        doc = json.loads(chosen.read_text(encoding="utf-8"))
+        write_json_atomic(PLAN, doc)
+    print(f"selected plan: {chosen.name}")
+    return chosen
+
+
 def _generate_plan(
     preferred_height: float | None = None,
     target_retract_x: float = 0.0,
@@ -634,9 +694,12 @@ def _generate_plan(
     approach_back_x: float = 0.0,
     grasp_height_above_table: float | None = None,
     approach_down_deg: float | None = None,
+    plan_samples: int = 1,
+    selection_out: dict | None = None,
 ):
     env = _offline_env()
     log_path = Path("/tmp/g1_grasp_offline_plan.log")
+    candidate_dir = FIXTURES / ".plan_selection_candidates"
     print("starting isolated offline MoveIt (domain 77, interface lo) ...")
     with log_path.open("wb") as log:
         launch = subprocess.Popen(
@@ -670,35 +733,52 @@ def _generate_plan(
                 candidates = [(height, 200, 120.0, approach_margin)]
             else:
                 candidates = _prepare_candidates(preferred_height)
+            samples = max(1, int(plan_samples))
             for height, attempts, plan_time, approach_margin in candidates:
                 print(f"trying pre-grasp height {height * 100:.0f} cm "
                       f"(attempts={attempts}, plan_time={plan_time:.0f}s, "
                       f"approach guard {approach_margin * 1000:.0f} mm) ...",
                       flush=True)
-                planner = _run(
-                    _planner_command(
-                        height,
-                        attempts,
-                        plan_time,
-                        approach_margin,
-                        target_retract_x=target_retract_x,
-                        pre_grasp_retract_x=pre_grasp_retract_x,
-                        descent_retract_x=descent_retract_x,
-                        approach_staging=approach_staging,
-                        side_approach=side_approach,
-                        side_right=side_right,
-                        side_up=side_up,
-                        side_low_up=side_low_up,
-                        forward_approach=forward_approach,
-                        approach_back_x=approach_back_x,
-                        grasp_height_above_table=grasp_height_above_table,
-                        approach_down_deg=approach_down_deg,
-                    ),
-                    timeout=300.0, env=env, check=False,
-                )
-                if planner.returncode == 0:
+                accepted: list[Path] = []
+                for sample in range(1, samples + 1):
+                    if samples > 1:
+                        candidate_dir.mkdir(parents=True, exist_ok=True)
+                        out = candidate_dir / f"h{height:.2f}_s{sample}.json"
+                    else:
+                        out = PLAN
+                    planner = _run(
+                        _planner_command(
+                            height,
+                            attempts,
+                            plan_time,
+                            approach_margin,
+                            target_retract_x=target_retract_x,
+                            pre_grasp_retract_x=pre_grasp_retract_x,
+                            descent_retract_x=descent_retract_x,
+                            approach_staging=approach_staging,
+                            side_approach=side_approach,
+                            side_right=side_right,
+                            side_up=side_up,
+                            side_low_up=side_low_up,
+                            forward_approach=forward_approach,
+                            approach_back_x=approach_back_x,
+                            grasp_height_above_table=grasp_height_above_table,
+                            approach_down_deg=approach_down_deg,
+                            out=out,
+                        ),
+                        timeout=300.0, env=env, check=False,
+                    )
+                    if planner.returncode != 0:
+                        print(f"pre-grasp height {height * 100:.0f} cm "
+                              f"sample {sample}/{samples} rejected")
+                        break
+                    accepted.append(out)
+                if accepted:
                     print(f"offline plan accepted at pre-grasp height "
-                          f"{height * 100:.0f} cm")
+                          f"{height * 100:.0f} cm "
+                          f"({len(accepted)} sample(s))")
+                    if samples > 1:
+                        _select_best_plan(accepted, selection_out=selection_out)
                     return height
                 print(f"pre-grasp height {height * 100:.0f} cm rejected; "
                       "trying the next candidate")
@@ -708,6 +788,8 @@ def _generate_plan(
             )
         finally:
             _stop_process_group(launch)
+            if candidate_dir.exists():
+                shutil.rmtree(candidate_dir, ignore_errors=True)
             try:
                 _wait_no_stack(20.0)
             except SessionError as exc:
@@ -843,7 +925,8 @@ def _print_plan(plan: dict, scene: dict) -> None:
 
 
 def _write_preview(
-    plan: dict, scene: dict, close_thumb_delay: float | None = None
+    plan: dict, scene: dict, close_thumb_delay: float | None = None,
+    selection: dict | None = None,
 ) -> None:
     doc = {
         "prepared_at": _now().isoformat(timespec="seconds"),
@@ -898,6 +981,9 @@ def _write_preview(
         "plan_artifact_id": plan.get("artifact_id"),
         "plan_schema_version": plan.get("schema_version"),
         "scene_artifact_id": scene.get("artifact_id"),
+        # P1.5: offline torque/duration ranking of accepted candidates
+        # (None / absent when --plan-samples was not used).
+        "plan_selection": selection or None,
         "safety_profile": DEFAULT_SAFETY_PROFILE.descriptor(),
         "provenance": {"code": git_revision(WS)},
     }
@@ -972,6 +1058,11 @@ def prepare(args) -> int:
         )
     except ValueError as exc:
         raise SessionError(str(exc)) from exc
+    plan_samples = int(getattr(args, "plan_samples", 1))
+    if not 1 <= plan_samples <= 5:
+        raise SessionError("--plan-samples must be between 1 and 5, got "
+                           f"{plan_samples}")
+    selection: dict = {}
     selected_height = _generate_plan(
         preferred_height,
         target_retract_x,
@@ -986,6 +1077,8 @@ def prepare(args) -> int:
         float(getattr(args, "approach_back_x", 0.0)),
         grasp_height,
         approach_down_deg,
+        plan_samples=plan_samples,
+        selection_out=selection,
     )
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
     try:
@@ -1007,7 +1100,7 @@ def prepare(args) -> int:
         print("selected mode: forward/sagittal approach (I-53)")
     else:
         print(f"selected pre-grasp height: {selected_height * 100:.0f} cm")
-    _write_preview(plan, scene, close_thumb_delay)
+    _write_preview(plan, scene, close_thumb_delay, selection or None)
     print()
     print("PREPARE_READY")
     print("No arm or hand command was sent.  The real stack is still stopped.")
@@ -2224,6 +2317,17 @@ def build_parser() -> argparse.ArgumentParser:
              "(default 30; 0-30 allowed).  Smaller values keep the palm more "
              "upright/vertical; the grasp target position is unchanged.  "
              "Example: 10 or 15.",
+    )
+    prep.add_argument(
+        "--plan-samples",
+        type=int,
+        default=1,
+        help="P1.5: independently sample this many accepted OMPL plans at the "
+             "first feasible configuration (1-5; default 1 = historical "
+             "first-accepted behaviour) and pick the lowest offline gravity "
+             "torque/duration proxy among them.  All candidates still pass "
+             "the full MoveIt guard/collision checks; ranking never relaxes "
+             "a safety gate.  Recording in grasp_preview.json.",
     )
 
     exe = sub.add_parser("execute")

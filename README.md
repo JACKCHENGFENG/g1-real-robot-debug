@@ -7,11 +7,12 @@ Unitree G1（29 自由度）的运动规划、遥操作、相机接入与只读�
 
 ```
 g1-real-robot-debug/
-├── src/                    我们自己的代码，七个 ROS 2 包
+├── src/                    我们自己的代码，八个 ROS 2 包
 │   ├── g1_teleop/          关节级遥操作（CycloneDDS，不用 rclpy）
 │   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
 │   ├── g1_camera/          teleimager → sensor_msgs/Image 桥接 + 相机 TF
-│   ├── g1_bringup/         汇总启动（机械臂 + 相机 + 手，只含 launch）
+│   ├── g1_lidar/           Livox MID-360 只读点云接口 + 自扫滤除 + 状态
+│   ├── g1_bringup/         汇总启动（机械臂 + 相机 + 手 + 可选雷达，只含 launch）
 │   ├── g1_core/            共享机器人模型、安全策略、artifact/runlog 合约
 │   ├── g1_agent/           只读机器人智能体层（工具 / 安全门 / 审计 / 模型循环）
 │   └── g1_rsi/             有界 RSI：Episode / golden 回放 / scorecard / PolicyBundle
@@ -19,7 +20,7 @@ g1-real-robot-debug/
 │   ├── unitree_ros/        URDF / mesh（约 1.7G）
 │   └── unitree/            unitree_sdk2_python、unitree_mujoco
 ├── scripts/                run_g1_teleop.sh、run_g1_moveit.sh（单实例启停）
-├── tools/                  fk_test.py（正运动学自检）、urdf2mjcf.py、mujoco_grasp.py
+├── tools/                  fk_test.py（正运动学自检）、urdf2mjcf.py、mujoco_grasp.py、mujoco_lidar.py
 │   └── fixtures/           可复现的失败样本（MuJoCo 的默认输入）
 ├── docs/                   布局说明、相机接入、灵巧手接入、迁移对照、**事故记录**
 ├── AGENTS.md               **给 AI 助手的第一页（硬规则）**
@@ -72,11 +73,11 @@ export PYTHONPATH=$PWD/src:$PYTHONPATH
 ```bash
 cd ~/Desktop/g1-real-robot-debug
 source /opt/ros/humble/setup.bash
-colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup g1_core g1_agent g1_rsi
+colcon build --packages-select g1_teleop g1_moveit g1_camera g1_lidar g1_bringup g1_core g1_agent g1_rsi
 source install/setup.bash
 ```
 
-七个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
+八个包都能编译通过。`build/ install/ log/` 已在 `.gitignore` 里。
 
 ## 3. 常用命令
 
@@ -89,6 +90,7 @@ source install/setup.bash
 | 真机（有线） | `ros2 launch g1_moveit g1_real.launch.py interface:=enp7s0f1 domain_id:=0` |
 | 真机 + 相机一起 | `ros2 launch g1_bringup g1_bringup.launch.py interface:=enp7s0f1 domain_id:=0` |
 | 只跑相机 | `ros2 launch g1_camera camera.launch.py` 或 `ros2 launch g1_bringup g1_bringup.launch.py moveit:=false` |
+| 只读雷达（需上游驱动） | `ros2 launch g1_lidar lidar.launch.py` 或 `ros2 launch g1_bringup g1_bringup.launch.py lidar:=true` |
 | 手臂小幅度测试 | RViz 里 `Planning Group=left_arm`、`Goal State=test_left_elbow_up` |
 | 命令行执行增量动作 | `ros2 run g1_moveit execute_plan --delta left_elbow_joint=0.10` |
 | 回放存好的分段抓取计划 | `ros2 run g1_moveit run_staged_plan --through approach_closed_1 --return` |
@@ -124,6 +126,18 @@ TF：`d435_link → camera_head_optical_frame`（REP-103 光学坐标系）。RV
 
 为什么这样设计、标定怎么补、腕部相机和点云怎么加，见
 [docs/camera-integration.md](docs/camera-integration.md)。
+
+### 4.1 激光雷达（Livox MID-360）
+
+本机 G1 还搭载了 **Livox MID-360**（不是 Unitree L1/L2），`src/g1_lidar` 是
+**只读点云接口**：订阅上游 `livox_ros_driver2` 的 `/livox/lidar`
+（`xfer_format=0`，PointXYZRTLT），滤除头部/躯干自扫与超距点，发布
+`/lidar/cloud` 和 1 Hz 的 `/lidar/status`（JSON）。它不碰 `/arm_sdk`、
+不参与抓取安全门禁；MID-360 厘米级精度也不替代 D435i 做桌面抓取定位。
+上游驱动安装、网络配置、外参未标定的说明见
+[docs/lidar-integration.md](docs/lidar-integration.md)。真机停摆期也可用
+`python3 tools/mujoco_lidar.py` 在 MuJoCo 里离线仿真 MID-360 射线并喂给
+`g1_lidar` 节点做数据流测试（几何级仿真，详见 `docs/mujoco.md`）。
 
 ## 5. 灵巧手（Dex3-1）
 
