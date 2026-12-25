@@ -39,7 +39,7 @@ g1_moveit / g1_camera / g1_teleop  （未来；当前没有 motion 能力）
 源码树模式（不需要 `colcon build`）：
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 PYTHONPATH=src python3 -m g1_agent tools
 PYTHONPATH=src python3 -m g1_agent inspect-plan
 PYTHONPATH=src python3 -m g1_agent health      # 会跑只读 ./scripts/ai_preflight.sh

@@ -6,7 +6,7 @@
 ## 0. 先做一件事
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 ./scripts/ai_preflight.sh
 ```
 
@@ -178,7 +178,7 @@ MoveIt 状态：右臂的轨迹不会命令左臂，但 arm_sdk 交接/释放时
 `src/g1_agent` 是执行层之上的 Agent 层，当前只注册只读工具：
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 PYTHONPATH=src python3 -m g1_agent tools          # 名字 / 类型 / 风险
 PYTHONPATH=src python3 -m g1_agent inspect-plan   # 只读计划摘要
 PYTHONPATH=src python3 -m g1_agent health         # preflight + 世界 + 计划偏差

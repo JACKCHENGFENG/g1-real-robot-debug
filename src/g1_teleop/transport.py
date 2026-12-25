@@ -227,7 +227,7 @@ class UnitreeDdsTransport:
         except ImportError as exc:  # pragma: no cover - depends on host
             raise TransportError(
                 "unitree_sdk2py is not importable. Install it, or add "
-                "unitree_ws/unitree/unitree_sdk2_python to PYTHONPATH, or run "
+                "third_party/unitree/unitree_sdk2_python to PYTHONPATH, or run "
                 "with --dry-run."
             ) from exc
 

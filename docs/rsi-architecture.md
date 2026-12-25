@@ -1,6 +1,6 @@
 # 从 G1 抓取栈到有界 RSI 架构评估与落地路线
 
-**2026-12-19；面向当前 `unitree_ws` 仓库。**
+**2026-12-19；面向当前 `g1-real-robot-debug` 仓库。**
 本文只做架构评估与设计，不改变任何真机行为。相关背景见
 [AGENTS.md](../AGENTS.md)、[docs/architecture.md](architecture.md)、
 [docs/agent-architecture.md](agent-architecture.md) 和

@@ -213,7 +213,7 @@ llm:
 ## 使用
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 PYTHONPATH=src python3 -m g1_agent tools
 PYTHONPATH=src python3 -m g1_agent inspect-plan
 PYTHONPATH=src python3 -m g1_agent health

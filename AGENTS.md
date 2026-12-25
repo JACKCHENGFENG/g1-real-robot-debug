@@ -310,7 +310,7 @@ MoveIt 复现；**未真机验证**。详见 I-29。
 ## 上真机的固定顺序
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 ./scripts/ai_preflight.sh                 # 先只读体检；有 BLOCKERS 先处理
 ./scripts/arm_health.sh                   # 只读：双臂 mode/温度/motorstate/rest 偏差
 ./scripts/run_g1_moveit.sh status        # 先确认没有残留

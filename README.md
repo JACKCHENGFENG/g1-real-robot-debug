@@ -6,7 +6,7 @@ Unitree G1（29 自由度）的运动规划、遥操作、相机接入与只读�
 `ros2 run` / `ros2 launch`。
 
 ```
-unitree_ws/
+g1-real-robot-debug/
 ├── src/                    我们自己的代码，七个 ROS 2 包
 │   ├── g1_teleop/          关节级遥操作（CycloneDDS，不用 rclpy）
 │   ├── g1_moveit/          状态桥、/arm_sdk 轨迹执行器、Dex3 手桥、MoveIt 配置
@@ -59,7 +59,7 @@ export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces>
 **A. 直接从源码树跑（改代码立即生效，推荐日常使用）**
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 set +u
 source /opt/ros/humble/setup.bash
 source ~/unitree_ros2/cyclonedds_ws/install/setup.bash
@@ -70,7 +70,7 @@ export PYTHONPATH=$PWD/src:$PYTHONPATH
 **B. 编译后跑（`ros2 run` / `ros2 launch` 用包名）**
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 source /opt/ros/humble/setup.bash
 colcon build --packages-select g1_teleop g1_moveit g1_camera g1_bringup g1_core g1_agent g1_rsi
 source install/setup.bash
@@ -184,7 +184,7 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
 状态是 `tools/fixtures` 的带时间戳快照，明确标记 `live=false`。
 
 ```bash
-cd ~/Desktop/unitree_ws
+cd ~/Desktop/g1-real-robot-debug
 PYTHONPATH=src python3 -m g1_agent tools          # 列出能力和风险等级
 PYTHONPATH=src python3 -m g1_agent inspect-plan   # 只读计划摘要
 PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 计划检查

@@ -1,8 +1,9 @@
 """G1 reach-to-table: extend along +X first, then slide in Y over the table."""
 import sys, math
 from pathlib import Path
-sys.path.insert(0,'/home/kailab0003/Desktop/unitree_ws/tools')
-sys.path.insert(0,'/home/kailab0003/Desktop/unitree_ws/src')
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'src'))
 import numpy as np, mujoco
 from PIL import Image
 import mujoco_bottle as mb, ik

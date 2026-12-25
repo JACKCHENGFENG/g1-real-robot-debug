@@ -74,8 +74,8 @@ ros2 launch src/g1_moveit/launch/g1_moveit.launch.py
 整理前打了基线提交 `cbd278d`，含全部 36 个文件：
 
 ```bash
-git -C ~/Desktop/unitree_ws log --oneline
-git -C ~/Desktop/unitree_ws diff cbd278d --stat        # 看改了什么
+git -C ~/Desktop/g1-real-robot-debug log --oneline
+git -C ~/Desktop/g1-real-robot-debug diff cbd278d --stat        # 看改了什么
 ```
 
 `third_party/` 不在这个提交里（它们有自己的仓库），回滚不受影响。

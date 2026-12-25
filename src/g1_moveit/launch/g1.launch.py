@@ -55,7 +55,7 @@ def _workspace_root() -> Path:
     raise RuntimeError(
         "cannot find the workspace root (the directory containing "
         "third_party/unitree_ros). Run the launch file from a checkout, or "
-        "export G1_WS=/path/to/unitree_ws, or pass urdf:=/path/to/g1.urdf."
+        "export G1_WS=/path/to/g1-real-robot-debug, or pass urdf:=/path/to/g1.urdf."
     )
 
 
