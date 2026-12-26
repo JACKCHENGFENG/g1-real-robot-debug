@@ -3140,6 +3140,43 @@ execute/prepare log、0°/8.5/9.0/10.0 cm 计划、旧 15° vs 新 0° 对比图
 
 ---
 
+## I-67｜腿部原地踏步暴走：整栈并发接入 domain 0 触发 `ai_sport` 联动（2026-12-26）
+
+**日期** 2026-12-26　**严重度** 高（真机失控，用户两次主动断电）
+
+**现象**
+按硬规则关 `g1_arm_example`、启真机栈准备接管手臂时，机器人腿部突然原地踏步
+暴走，用户看到腿动后主动断电。两次（15:47、16:15）模式一致：启栈后约 6–8 s
+起踏步，左右髋/膝反相摆动，膝偏差最大 1.348 rad、腿角速度 28.97 rad/s、
+IMU gyro 7.81 rad/s，`mode_machine` 全程 5。断电是处置结果，不是原因。
+
+**根因**
+触发条件是 `run_g1_moveit.sh start` 一次性把整栈 5 个节点并发接入 DDS domain 0，
+触动机器人端 `ai_sport`/DDS 层的联动而进入原地踏步；**不是我方下发运动命令**
+（全仓无 locomotion/sport 发布者，`g1_trajectory` 复现时 `0 frames sent so far`，
+一帧 `/arm_sdk` 未发），也不是 I-1 式双发布者互锁（`/arm_sdk` 发布者已归 0）。
+逐节点隔离证明任何单个节点单独接入都不触发，只有"整栈并发"才触发。
+**具体哪条 DDS 发现/联动消息未能 100% 钉死**（PC 侧无 `ai_sport` 日志）。
+
+**证据**
+新增只读监视器 `tools/loco_watch.py` + `tools/test/test_loco_watch.py`（9 passed）。
+对照：只关服务不启栈 519 s / 零节点静止 600 s ×3 全程无踏步；逐节点单独接入
+`state_bridge` / `trajectory` / `hand_bridge` / 纯 ROS 参与者 / `move_group` 各 12–14 s
+均 0 告警；整栈复现 662 告警样本集中在 7 s 窗口。完整时间线、量化峰值、12 关节
+形态、逐节点对照表与原始日志索引见 **`docs/leg-stepping-incident-2026-12-26.md`**
+（自包含，另一个 AI 可直接读）。原始逐帧 JSONL 在本机 `log/g1_agent/loco_watch_2026-12-26*.jsonl`
+（约 3.7 GB，被 `.gitignore` 忽略，未入库）。
+
+**现在的防线**
+尚未落地代码级规避（需用户确认方向）。建议：① 改 `run_g1_moveit.sh start` 为
+错峰/逐节点启动，间隔 10–15 s 避开并发 discovery 冲击；② 接管手臂期间常驻运行
+`tools/loco_watch.py`，腿部/IMU 一有异常立即停栈，并加"连续 N 帧确认"防抖剔除
+`/lowstate` 偶发单帧 `mode=0` 坏样本；③ 若要彻底钉死触发消息，需机器人端 `ai_sport`
+日志或受控的逐节点累加实验（须有断电预案）。硬规则仍禁止碰 `ai_sport`；
+`robot_services.py --json status` 语义为 `0=on、1=off`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。
