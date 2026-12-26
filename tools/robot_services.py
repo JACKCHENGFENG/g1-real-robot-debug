@@ -24,9 +24,6 @@ import sys
 import time
 from pathlib import Path
 
-for _key in ("CYCLONEDDS_URI", "RMW_IMPLEMENTATION", "ROS_DOMAIN_ID"):
-    os.environ.pop(_key, None)
-
 SDK = Path(os.environ.get("UNITREE_SDK_PATH", "/home/kailab0003/unitree_sdk2_python"))
 if str(SDK) not in sys.path:
     sys.path.insert(0, str(SDK))
@@ -34,8 +31,39 @@ if str(SDK) not in sys.path:
 ALLOWED = ("g1_arm_example", "video_hub_pc4")
 FORBIDDEN = {"ai_sport"}
 
+# Unitree's ServiceList status is inverted relative to the service-switch
+# boolean: 0 means running (on), 1 means stopped (off).  Keep the mapping in
+# these helpers so the CLI, the session code and the tests cannot drift apart.
+STATUS_ON = 0
+STATUS_OFF = 1
+
+
+def service_is_on(status):
+    """Return True only for Unitree's running status (0)."""
+    return status == STATUS_ON
+
+
+def service_status(want_on: bool) -> int:
+    """Return the ServiceList status expected after switching on/off."""
+    return STATUS_ON if want_on else STATUS_OFF
+
+
+def service_meaning(status) -> str:
+    """Human-readable status label; unknown values stay visible as '?'."""
+    if status == STATUS_ON:
+        return "on"
+    if status == STATUS_OFF:
+        return "off"
+    return "?"
+
 
 def _client(interface: str):
+    # The SDK uses its own DDS layer, not ROS; drop ROS discovery settings
+    # before the SDK is imported (do this here so importing this module for
+    # tests does not mutate the caller's environment).
+    for key in ("CYCLONEDDS_URI", "RMW_IMPLEMENTATION", "ROS_DOMAIN_ID"):
+        os.environ.pop(key, None)
+
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize
     from unitree_sdk2py.go2.robot_state.robot_state_client import RobotStateClient
 
@@ -80,8 +108,7 @@ def main(argv=None) -> int:
             print(json.dumps(_selected(before), sort_keys=True))
         else:
             for name, value in sorted(_selected(before).items()):
-                meaning = "off" if value == 1 else "on" if value == 0 else "?"
-                print(f"{name}: status={value} ({meaning})")
+                print(f"{name}: status={value} ({service_meaning(value)})")
         return 0
 
     name = args.name
@@ -94,12 +121,12 @@ def main(argv=None) -> int:
             f"refusing to switch {name}: only {', '.join(ALLOWED)} are allowed"
         )
     want_on = args.state == "on"
-    currently_on = before.get(name) == 0
+    currently_on = service_is_on(before.get(name))
     if currently_on != want_on:
         code = client.ServiceSwitch(name, want_on)
         if code != 0:
             raise SystemExit(f"ServiceSwitch({name}, {want_on}) failed: code={code}")
-    wanted_status = 0 if want_on else 1
+    wanted_status = service_status(want_on)
     # ServiceSwitch() returns before the supervisor has necessarily refreshed
     # ServiceList().  Poll briefly so a successful switch is not reported as a
     # failure (observed on g1_arm_example right after a reboot).  On 2026-12-18
