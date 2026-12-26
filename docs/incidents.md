@@ -3177,6 +3177,46 @@ IMU gyro 7.81 rad/s，`mode_machine` 全程 5。断电是处置结果，不是�
 
 ---
 
+## I-68｜I-67 复核：成功参数启栈 + 右肘 0.1 rad 自检未复现踏步；5 节点并发不是充分条件（2026-12-26 晚）
+
+**日期** 2026-12-26 17:19–17:37　**性质** 现场复核实验（只读检查 + 一组经确认的
+右肘 0.1 rad 动作；未改代码/安全门禁）
+
+**历史反证**
+`log/g1_agent/*.log` 顶层 46 个日志含 `run_g1_moveit.sh start`，其中 16 个含
+`EXECUTE_OK`（12-19 至 12-24）。12-24 14:20/14:28 两次成功抓取同样由一条
+`ros2 launch` 拉起 5 个节点，launch 日志显示 5 个进程约 1 ms 内启动；12-26 事故
+的 15:47/16:15 launch 日志也是同一模式。因此 I-67 的“整栈并发接入 domain 0 触发”
+**不是充分条件**，旧报告未对照历史成功记录，**根因仍未钉死**。
+
+**本次**
+- 17:19 刚启动机器人；只关 `g1_arm_example`（不动 `ai_sport`），`/arm_sdk` 1→0；
+  双臂健康/rest；preflight 唯一 blocker 是内置服务占用 `/arm_sdk`。
+- 与事故不同的环境：显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`；用 12-24 成功参数
+  `gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00`；
+  DSH 沙箱、`ROS_LOG_DIR` 工作区、后台保持会话；全程 `loco_watch`。
+- **只启栈**：5 节点 / `/arm_sdk` 唯一 `g1_trajectory` / `/joint_states` ~600 Hz；
+  稳定运行 >60 s；150 s 监视 135,637 样本，最大腿角偏差 12.6 mrad、gyro 0.123 rad/s，
+  280 个告警样本均为右踝 roll speed 噪声；无 leg angle/imu/mode 告警。
+- **右肘自检**：干跑 `+0.9831 → +0.8831`；实际 outbound `+0.8833` SUCCESS、return
+  `+0.9917` SUCCESS；停栈后右肘 `+0.9999`（比初始高约 17 mrad）；150 s 监视 135,304
+  样本，最大腿角偏差 11.2 mrad、gyro 0.103 rad/s，3,433 个 speed-only 告警；无
+  leg angle/imu/mode 告警。
+- **测试后的小姿态变化（用户报告）**：17:34 只读核查无栈、`/arm_sdk` 0、
+  `g1_arm_example off`、`ai_sport on`；对比 17:28 夹具，右腿小重排
+  （hip pitch -0.041 rad、ankle pitch +0.030、knee -0.013），双臂基本不变；
+  8 s 监视最大腿角偏差 1.8 mrad、0 告警。17:29–17:34 无连续日志，原因未定，
+  更像 `ai_sport` 小姿势调整/外部扰动；不是 I-67 型踏步证据。17:37 复核稳定，
+  preflight 无 blocker，夹具已刷新。
+- 结论：未复现 I-67 型踏步；5 节点并发不是充分条件；成功参数 vs 默认参数、RMW、
+  进程环境、机器人状态均为未验证嫌疑。**不要把错峰启动当已验证修复。**
+- 证据：`docs/leg-stepping-incident-2026-12-26.md` §8；
+  `log/g1_agent/loco_watch_2026-12-26_{pretest_baseline,stacktest,stacktest2,selfcheck,after_move_check}.jsonl`；
+  `log/g1_agent/evidence_2026-12-26_stack_start_selfcheck/{NOTES.md,summary.json}`；
+  历史 launch.log 见 §8.1。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

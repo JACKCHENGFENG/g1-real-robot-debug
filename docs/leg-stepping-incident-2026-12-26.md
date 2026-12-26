@@ -7,6 +7,13 @@
 >
 > 动真机前先读 `AGENTS.md`、`docs/incidents.md` 和本文件。
 
+> **⚠ 2026-12-26 晚复核更正（另一 AI 会话，见 §8）**：后续实验 + 历史日志显示，
+> 同样的“5 个节点并发启动”在 12-19～12-24 的 16 次成功抓取和 2026-12-26 晚的
+> 成功参数启栈中都出现过，却没有触发 I-67 型踏步（本次仅在测试后观察到右腿
+> 约 2° 的小姿态调整，见 §8.4）。因此 §0 把“整栈并发接入”写成触发条件并不
+> 充分：它只是 12-26 两次事故的现场相关性，根因仍未钉死。不要把“错峰启动”
+> 当成已验证的修复。
+
 ## 0. 一句话结论
 
 **两次"暴走"都是腿部原地踏步（由 `ai_sport` 步态层产生），触发条件是
@@ -177,3 +184,115 @@ print('peak leg_dev:', max(d['max_leg_angle_dev'] for d in sm),
       'peak gyro:', max(d['imu_gyro_norm'] or 0 for d in sm))
 PY
 ```
+
+## 8. 2026-12-26 晚复核实验（17:19–17:37，另一 AI 会话）
+
+**目的**：在用户在场、有断电预案、只读 `loco_watch` 监视下，尝试用 12-24
+成功路径启动真机栈并做右肘 0.1 rad 自检，看是否复现 I-67。
+**没有改代码/安全门禁；只发了经用户确认的这一组右肘动作。**
+
+### 8.1 先发现的历史反证
+
+- `log/g1_agent/*.log` 顶层 46 个日志包含 `run_g1_moveit.sh start`，其中 16 个
+  同时包含 `EXECUTE_OK`（12-19 至 12-24）。
+- 12-24 14:20 / 14:28 两次成功抓取的启动命令都是
+  `run_g1_moveit.sh start rviz:=false gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00`
+  （见 `log/g1_agent/evidence_2026-12-24_upright_low_grasp/` 下两份 execute log）。
+- 对应 12-24 的 ROS launch 日志（`/home/kailab0003/.ros/log/2026-12-24-14-20-06-309877-kailab0003-MB-K700-190021/launch.log`
+  与 `.../2026-12-24-14-27-28-031452-kailab0003-MB-K700-193645/launch.log`）
+  显示 `robot_state_publisher-1`、`python3-2/3/4`、`move_group-5` 五个进程在
+  约 1 ms 内启动；12-26 事故的 15:47 / 16:15 两份 `launch.log` 也是同样的
+  5 节点、约 1 ms 模式。
+- 因此“5 个节点并发接入 domain 0”是**长期正常路径**，不是 12-26 才出现的新变量。
+  I-67 的“只有整栈并发才触发”不成立（至少不是充分条件）；旧报告没有对照这些
+  历史成功记录。§0 的结论应带上本节的限定。
+
+### 8.2 实验 A：只启栈（成功参数）
+
+- 前提：17:19 刚启动机器人（uptime ~3 min）；`ai_sport on`、`video_hub_pc4 on`、
+  `g1_arm_example` 初始 on。只把 `g1_arm_example` 切到 off；
+  `/arm_sdk` 发布者从 `_CREATED_BY_BARE_DDS_APP_` → 0。
+  双臂健康/rest：左 44°C/3.4 mrad、右 48°C/43.2 mrad；preflight 唯一 blocker 是
+  `/arm_sdk` 被内置服务占用。
+- 启栈命令（12-24 成功路径；显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`）：
+
+```bash
+./scripts/run_g1_moveit.sh start rviz:=false gravity_ff:=true \
+  auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00
+```
+
+- DSH 沙箱的 `~/.ros/log` 只读；第一次不带 `ROS_LOG_DIR` 时 `ros2 launch`
+  在写日志阶段退出，**没有节点起来**，不是机器人动作。之后设
+  `ROS_LOG_DIR=$PWD/.roslog`。
+- 第一次成功起栈只持续 ~12 s（启动命令所在的沙箱后台会话结束后节点被回收）；
+  12 s 内无腿告警。随后用保持会话的方式重试，栈稳定运行 >60 s：
+  - 5 节点：`/g1_state_bridge`、`/g1_trajectory`、`/g1_hand`、`/move_group`、
+    `/robot_state_publisher`；
+  - `/arm_sdk` 唯一发布者 Node name = `g1_trajectory`；`/joint_states` ~600 Hz；
+  - 150 s `loco_watch`（17:22:18–17:24:48）：135,637 样本，280 个告警样本
+    **全部 leg_speed**（右踝 roll 0.40–0.56 rad/s 噪声）；最大腿角偏差
+    12.6 mrad、IMU gyro 0.123 rad/s；无 leg angle / imu / mode_machine 告警。
+- 停栈后 `/arm_sdk` 0、节点消失；preflight 无 blocker。
+
+### 8.3 实验 B：右肘 0.1 rad 自检
+
+- 17:27:12–17:29:42 监视（同样成功参数/环境；`g1_arm_example` 仍 off）。
+- 干跑 `ros2 run g1_moveit execute_plan --group right_arm --delta right_elbow_joint=-0.10`
+  → live `+0.9831`，target `+0.8831`，规划校验通过（DRY RUN）。
+- 实际：同一命令加 `--yes`：
+  - outbound `+0.9833 → +0.8833`，`error_code=0 (SUCCESS)`；
+  - return target `+0.9917`（工具的 return 逻辑 = 执行后实测位置 +0.10 rad），
+    `error_code=0 (SUCCESS)`；
+  - 停栈后右肘 `+0.9999`，比初始高约 17 mrad；rest 偏差 45.8 mrad，
+    右 49°C / 左 45°C，无故障。
+- 150 s `loco_watch`：135,304 样本，3,433 个告警样本**全部 leg_speed**
+  （右踝 roll，峰值 0.717 rad/s）；最大腿角偏差 11.2 mrad、IMU gyro 0.103 rad/s；
+  无 leg angle / imu / mode_machine 告警。
+- 停栈后 `/arm_sdk` 0、节点消失；preflight 无 blocker；服务：
+  `ai_sport on`、`g1_arm_example off`、`video_hub_pc4 on`。
+
+### 8.4 测试后的一个小姿态变化（用户报告，已只读核查）
+
+- 17:28:29 夹具 → 17:34:27 实测：右腿小幅重排
+  `right_hip_pitch -0.041 rad (~2.3°)`、`right_ankle_pitch +0.030 rad`、
+  `right_knee -0.013 rad`；其余腿 <0.01 rad，双臂基本不变，手指 6.5/14.5 mrad。
+- 17:34 只读检查：无栈、`/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`；
+  8 s `loco_watch` 最大腿角偏差 1.8 mrad、0 告警；用户确认机器人随后不动。
+- 17:37 重新保存夹具；preflight 无 blocker；右臂 rest 45.3 mrad、左 7.8 mrad，
+  温度 49/46°C。
+- 原因未定；更像 `ai_sport` 的小姿势/重心调整或外部扰动。17:29:42–17:34:27
+  无连续监视日志，不能排除短暂动作；但没有 I-67 那种大角度/高速度踏步证据。
+  **这也是“这次没有踏步”的限定：I-67 型动作没有复现，但测试后观察到右腿约 2°
+  的姿态变化。**
+
+### 8.5 与 12-26 事故的差异（未定因）
+
+| 项 | 12-26 事故 | 本次复核 |
+|---|---|---|
+| 启动参数 | `run_g1_moveit.sh start emulate_tty:=false rviz:=false`（默认 `gravity_ff=false` 等） | 成功参数 `gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00` |
+| RMW | 事故记录未写清 | 显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` |
+| 5 节点并发 | 是（约 1 ms 内起 5 进程） | 是（同一 `run_g1_moveit.sh start`，节点列表同为 5 个） |
+| 机器环境 | 手动启栈 | DSH 沙箱、`ROS_LOG_DIR` 工作区、保持后台会话；**差异可能影响 discovery/时序，未验证** |
+| 监视 | 16:15 那次有 `loco_watch` | 全程有 |
+| 机器人状态 | 当天两次事故；重启 | 新启动；此前已有一次成功启栈 |
+
+- `emulate_tty` 在当前 `g1_moveit.launch.py` 里不是声明的 launch 参数
+  （`g1.launch.py` 中 `emulate_tty=True` 是硬编码），本次未传；其影响无法判断。
+- **结论**：本次用成功参数启栈 + 右肘 0.1 rad 自检都没有复现 I-67 型踏步；
+  结合历史 16 次成功，5 节点并发不是充分条件。根因仍未钉死；成功参数 vs
+  默认参数、RMW 环境、DSH 进程环境、机器人状态都是未验证嫌疑。不要把
+  “错峰启动”当成已验证修复。下一步若做判别实验，应在用户在场、断电预案和
+  `loco_watch` 下，用 12-26 的默认参数起栈做对照；风险仍在。
+
+### 8.6 证据
+
+- `log/g1_agent/loco_watch_2026-12-26_pretest_baseline.jsonl`（8 s，17:19:51–59）
+- `log/g1_agent/loco_watch_2026-12-26_stacktest.jsonl`（17:21:21–17:22:15）
+- `log/g1_agent/loco_watch_2026-12-26_stacktest2.jsonl`（150 s，17:22:18–17:24:48）
+- `log/g1_agent/loco_watch_2026-12-26_selfcheck.jsonl`（150 s，17:27:12–17:29:42）
+- `log/g1_agent/loco_watch_2026-12-26_after_move_check.jsonl`（8 s，17:34:27–35）
+- 证据说明和小结：`log/g1_agent/evidence_2026-12-26_stack_start_selfcheck/NOTES.md`；
+  解析摘要 `summary.json`。
+- 本次 launch 日志写到工作区临时 `.roslog` 后已清理，**未保留 ms 级 launch.log**；
+  节点列表和 `/arm_sdk` 信息来自上述会话记录。历史 12-24 成功 launch.log 路径见
+  §8.1；事故 launch.log 在 `/home/kailab0003/.ros/log/2026-12-26-{15-47-13,16-15-11}-*/`。
