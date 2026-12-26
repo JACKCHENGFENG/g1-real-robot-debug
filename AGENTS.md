@@ -11,7 +11,13 @@
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
 
-> **最新（2026-12-26，I-70 / I-69 / I-67/I-68；全仓 906 passed）**：
+> **最新（2026-12-26，RMW 护栏 / I-70 / I-69 / I-67/I-68；全仓 908 passed）**：
+> - **RMW 默认护栏（I-71，已落地）**：`run_g1_moveit.sh` 现在默认导出
+>   `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`（调用者显式值仍优先），由
+>   `tools/test/test_run_g1_moveit_rmw.py` 2 项离线测试锁定。I-67 的 RMW 线索已做
+>   §9 正向单变量对照（显式 CycloneDDS、其余同事故，600 s 无踏步），但未做反向
+>   Fast DDS 复现，根因仍未 100% 钉死；硬规则 14 的监视/防护不变。详见
+>   [docs/rmw-mismatch-analysis-2026-12-26.md](docs/rmw-mismatch-analysis-2026-12-26.md)。
 > - **video_hub 静默 off（2026-12-26 18:04 发现，I-70）**：I-69 收尾打印
 >   `video_hub_pc4 on` 时，ServiceList 的 0 是 30 次保护重试窗口内的假 on。
 >   D435i 随 live scene 启停发生 UVC 重枚举，`/dev/videoN` 从 0–5 变成 1–6；
@@ -25,9 +31,9 @@
 > - **腿部原地踏步（I-67）**：12-26 两次 `run_g1_moveit.sh start`（5 节点并发接入 domain 0）后约 6–8 s 出现原地踏步，用户断电处理；`g1_trajectory` 一帧 `/arm_sdk` 未发；逐节点/静止对照不触发。**但 12-19～12-24 的 16 次成功抓取也同为 5 节点并发启动且未触发，I-68 复核也未复现，故“整栈并发”不是充分条件，根因仍未钉死。**
 > - **I-68 复核（2026-12-26 17:19–17:37）**：用 12-24 成功参数（`gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00`，显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`）启栈并做右肘 0.1 rad 自检，全程开 `loco_watch`；栈稳定、无 I-67 型踏步（最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s；仅右踝速度噪声）。测试后 17:34 曾见右腿约 2° 小姿态调整，无命令源，原因未定。**根因未定，错峰启动未验证；防护仍按硬规则 14。** 详见 [docs/incidents.md](docs/incidents.md) I-68 与 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) §8。
 > - **在根因和代码级缓解验证前：启栈前必须另开终端常驻 `python3 tools/loco_watch.py`（只读，确认能看到 `/lowstate`），用户在场、机器人周围清空、有断电预案；禁止无准备复现或逐节点累加实验；不得绕过 `run_g1_moveit.sh` 手工逐节点启动。**
-> - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)（§8 为 I-68 复核、§8.7 为 I-69 后续）与 [docs/incidents.md](docs/incidents.md) I-67/I-68/I-69；`run_g1_moveit.sh start` 当前仍是并发启动，尚无代码级规避。
+> - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)（§8 为 I-68 复核、§8.7 为 I-69 后续）与 [docs/incidents.md](docs/incidents.md) I-67/I-68/I-69；`run_g1_moveit.sh start` 当前仍是并发启动；2026-12-26 已加 RMW 默认护栏（I-71），但根因未确认、不等同修复，监视/防护要求不变。
 > - **雷达（2026-12-25）**：新增只读 `g1_lidar`（Livox MID-360）包，`g1_bringup lidar:=false` 默认关；不接入抓取安全门（评估见 [docs/lidar-integration.md](docs/lidar-integration.md)）。
-> - 测试：`906 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项 + `robot_services.py` 服务状态 0/1 语义回归 5 项）。
+> - 测试：`908 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项 + `robot_services.py` 服务状态 0/1 语义回归 5 项 + `run_g1_moveit.sh` RMW 默认 2 项）。
 >
 > **上一条（2026-12-24 14:30，I-64/I-65/I-66；当时 811 passed）**：
 > - **I-64 分阶段合手**：`hand_bridge` 新增 `close_thumb_delay`（0–2 s，默认 0；拇指 0–1–2 延后，食指/中指先合），execute `--close-thumb-delay 1.0`；修复 `hand_close_thumb_delay:=1` 被 ROS 2 当 INTEGER 导致的启动崩溃（dynamic typing + 传 `1.00`）。12-23 21:32 真机 15°/h=0.10 夹住（`EXECUTE_OK`），但用户反馈手仍斜、瓶没夹正。
@@ -334,6 +340,17 @@ MoveIt 复现；**未真机验证**。详见 I-29。
 I-69（17:47–17:50）同样在成功参数下完成标准抓取并 `EXECUTE_OK`，腿部 0 告警
 （225,075 样本）；这仍不能定位根因，防护/监视要求不变。
 
+**2026-12-26 I-71 补充线索**：两次事故是裸调 `run_g1_moveit.sh start`（未设
+`RMW_IMPLEMENTATION`），落回 ROS 2 默认 `rmw_fastrtps_cpp`；而机器人本体与所有成功
+启栈路径都显式锁 `rmw_cyclonedds_cpp`（脚本只设 `CYCLONEDDS_URI`，对 Fast DDS 无效）。
+这是目前与全部成功路径系统性对应的最强差异（另一个事故独有差异是
+`emulate_tty:=false`）。§9 已做正向单变量对照，未做反向 Fast DDS 复现，根因仍未
+100% 钉死。脚本缺 RMW 锁定已由默认护栏补上（`RMW_IMPLEMENTATION` 默认锁定
+CycloneDDS、调用者显式值优先，2 项离线测试）；详见
+[docs/rmw-mismatch-analysis-2026-12-26.md](docs/rmw-mismatch-analysis-2026-12-26.md)
+与 `docs/incidents.md` I-71。**脚本已内置默认 CycloneDDS；显式设置仍优先。
+监视/防护要求不变。**
+
 ## 已知事实，别重新测
 
 | 事实 | 值 |
@@ -361,8 +378,9 @@ I-69（17:47–17:50）同样在成功参数下完成标准抓取并 `EXECUTE_OK
 > **2026-12-26 I-67 起（启栈前必须）**：`run_g1_moveit.sh start` 目前仍是 5 个
 > 节点并发接入 domain 0，曾两次在 6–8 s 后触发腿部原地踏步。启动前必须另开
 > 终端常驻只读 `python3 tools/loco_watch.py --duration 1800`（确认能看到
-> `/lowstate` 基线），并确认用户在场、机器人周围清空、有断电预案；尚无代码级
-> 规避。详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
+> `/lowstate` 基线），并确认用户在场、机器人周围清空、有断电预案。已加的 RMW
+> 默认护栏（I-71）只覆盖一条强线索，不等于根因修复。详见
+> [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
 
 ```bash
 cd ~/Desktop/g1-real-robot-debug
@@ -419,8 +437,8 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   踏步，用户断电处置；我方未发任何 `/arm_sdk` 帧，触发与整栈 5 节点并发接入
   domain 0 强相关，具体 DDS 消息未钉死。据事故记录 17:00：`carrier=1`、
   `ai_sport on`、`g1_arm_example off`、真机栈 `not running`、腿稳定站立。
-  **代码级规避尚未落地；下次启栈必须按硬规则 14 先开 `tools/loco_watch.py`、
-  用户在场、断电预案。**
+  **根因尚未钉死；已落地的 RMW 默认护栏只覆盖一条强线索，不等同修复。下次启栈
+  必须按硬规则 14 先开 `tools/loco_watch.py`、用户在场、断电预案。**
 - **2026-12-26 17:19–17:37 复核（I-68）**：用成功参数 + 显式 CycloneDDS 启栈、
   右肘 0.1 rad 自检；5 节点并发、`/arm_sdk` 唯一 `g1_trajectory`；腿/IMU 全程
   无 I-67 型踏步（最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s；只有右踝速度
@@ -440,7 +458,7 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
 - **上一次成功抓取（2026-12-24，I-66）**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
   `EXECUTE_OK`；14:20 同参数另一次成功；用户确认“可以的，还不错”并录像。
   两次都只抓不抬升，5 s 保持后开手释放、同栈回 rest。
-- **测试**：全仓 `906 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
+- **测试**：全仓 `908 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
 - **上一次成功抓取收尾（2026-12-24 14:30）**：真机栈已停、`/arm_sdk`
   发布者 0、`g1_arm_example off`、`video_hub_pc4 on`、`ai_sport on`；
   双臂 rest 7.4 / 9.5 mrad、右 42 °C / 左 39 °C、手无故障；

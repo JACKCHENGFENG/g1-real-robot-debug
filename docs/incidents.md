@@ -3310,6 +3310,56 @@ robot 侧 `/unitree/var/log/master_service/master_service.LOG` 与
 
 ---
 
+## I-71｜I-67 补充分析：事故两次启栈落回 Fast DDS（RMW 错配），成功路径全锁 CycloneDDS（2026-12-26 18:14–18:30）
+
+**日期** 2026-12-26 18:14–18:30（离线核对 + §9 真机判别实验；护栏随后落地）
+**性质** 代码/日志核对 + §9 真机单变量判别实验；未改安全门禁。
+
+**发现**：机器人本体（`ai_sport`/`/lowstate`/`/arm_sdk`）跑 CycloneDDS（`enp7s0f1`），
+所有成功启栈路径都显式锁 `rmw_cyclonedds_cpp`；唯独 I-67 两次事故是裸调
+`./scripts/run_g1_moveit.sh start emulate_tty:=false rviz:=false`——该脚本只设
+`ROS_DOMAIN_ID` 和 `CYCLONEDDS_URI`、**不设 `RMW_IMPLEMENTATION`**，其 source 的
+setup.bash 也都不设，于是落回 ROS 2 Humble 默认 `rmw_fastrtps_cpp`（Fast DDS），
+且 `CYCLONEDDS_URI` 对 Fast DDS 无效。这是目前**与全部成功路径系统性对应、
+且有代码证据的最强差异**（另一个事故独有差异 `emulate_tty:=false` 见下文）。
+
+**同时排除 §8.5 的「默认参数」嫌疑**：`trajectory.py` 在 `CommandState.IDLE`（启栈后
+无轨迹目标）时 `tick()` 直接 `return None`，`auto_release_after` / `gravity_ff` /
+`hand_close_thumb_delay` 都只在收到轨迹后才起作用，故这些默认值在事故窗口一帧
+`/arm_sdk` 都不发，不是踏步触发。第二差异是事故独有的 `emulate_tty:=false`，经
+`execute_local.py:541` 确认会覆盖 `g1.launch.py` 硬编码的 `emulate_tty=True`。
+
+**边界**：§9 已做正向单变量对照（显式 CycloneDDS 未复现踏步），但**未做反向
+Fast DDS 复现**，**根因仍未 100% 钉死**；`run_g1_moveit.sh` 缺 RMW 锁定是明确工程
+缺口。硬规则 14 的监视/防护要求不变。**护栏已落地（用户确认后）**：脚本默认导出
+`RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"`，调用者显式值
+仍优先；`tools/test/test_run_g1_moveit_rmw.py` 的 2 项离线测试锁住（属降低风险
+护栏，不等于已修复根因）。
+
+**证据**：[docs/rmw-mismatch-analysis-2026-12-26.md](rmw-mismatch-analysis-2026-12-26.md)
+（含完整证据链、复核命令、§9 真机判别实验）。
+
+**§9 真机判别实验（18:20–18:30）**：用户在场 + 断电预案，与事故**只差一个变量**
+`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`（其余 `emulate_tty:=false rviz:=false`、默认参数
+完全相同），常驻 `loco_watch` 下启栈，覆盖 6–8 s 触发窗；600 s / 593,636 样本**零踏步**
+（最大腿角偏差 19.6 mrad、gyro 0.037、mode_machine 全程 5；仅 1 帧 `mode=0` 坏样本），
+机器人 healthy/rest、链路无断链。强力支持 RMW 错配假设，但未做反向 Fast DDS 复现
+（风险高、不做），根因仍未 100% 钉死，硬规则 14 防护不变。证据见报告 §9。
+
+---
+
+## I-72｜抓取尝试被机器人侧 live scene 服务阻塞（SSH 认证被拒，2026-12-26 18:47–18:49）
+
+**日期** 2026-12-26 18:47–18:49　**性质** 只读体检 + 前置条件核查；**未启栈、未发任何运动命令、未改代码或安全门禁、未猜密码**。
+
+**诉求与结论**：用户要求「尝试抓取桌子上的瓶子」。`prepare` 依赖机器人本机只读 live scene 服务（`192.168.123.164:8765`）实时测瓶心/桌面并校验源码哈希；该服务当前未启动（`8765` 连接被拒、`/health` 空），且本会话无法 SSH 登录机器人（`root`/`unitree` 均 `Permission denied (publickey,password)`，agent 仅一把 `g1-ssh-plugin@JACKCHENGFENG` 机器人端不认，无 `g1_exec` 工具）去拉起它。因此抓取未执行，用户要求记录下来交给另一边 AI 解决。
+
+**状态**：链路 `carrier=1`、ping 0% 丢包；`ai_sport on` / `g1_arm_example off` / `video_hub_pc4 on`；真机栈 not running；后台进程 CLEAN。手臂已完成 `/arm_sdk` 权重交接测试（1532 帧、零位置变化、不碰手指），未做单关节动作。安全护栏（硬规则 14 + 显式 CycloneDDS + 站立不张手 + I-70 相机重编号）不变。
+
+**交接与解除路径**：自包含记录见 [docs/grasp-blocked-live-scene-2026-12-26.md](grasp-blocked-live-scene-2026-12-26.md)（含完整只读证据、为什么必须有 live scene、I-69 成功启动方式、两条解除路径 A 用户本机启动 / B 配 SSH 公钥、标准抓取命令、当前安全态）。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

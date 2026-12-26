@@ -38,7 +38,8 @@ g1-real-robot-debug/
 > **2026-12-26 I-67 — 启栈可能触发腿部原地踏步**：两次 `run_g1_moveit.sh start`
 > 把 5 个节点并发接入 domain 0 后约 6–8 s，机器人腿突然原地踏步（我方未发任何
 > `/arm_sdk` 帧），用户断电处置。单节点/静止对照不触发，整栈并发可复现；具体
-> DDS 消息未钉死，**尚无代码级规避**。启栈前必读
+> DDS 消息未钉死。2026-12-26 已加 RMW 默认护栏（I-71），但根因未确认、不等同
+> 修复。启栈前必读
 > [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)，
 > 并按 AGENTS 硬规则 14：另开终端运行只读 `tools/loco_watch.py`，用户在场、
 > 周围清空、有断电预案；禁止无准备复现。
@@ -236,7 +237,8 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 > **启栈风险（I-67，2026-12-26）**：`execute` 会调用 `run_g1_moveit.sh start`，
 > 当前整栈并发启动可能触发腿部原地踏步。执行前必须按 AGENTS 硬规则 14：
 > 另开终端常驻 `python3 tools/loco_watch.py --duration 3600`（只读、确认有
-> `/lowstate`）、用户在场、周围清空、断电预案；尚无代码级规避前不要跳过。
+> `/lowstate`）、用户在场、周围清空、断电预案；已加的 RMW 默认护栏不替代这些
+> 步骤。
 > 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
 
 ```bash

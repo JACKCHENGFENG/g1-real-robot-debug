@@ -17,7 +17,8 @@
 > I-64/I-65/I-66。
 
 > **2026-12-26 I-67（必读）**：`run_g1_moveit.sh start` / `execute` 启动整栈
-> 可能触发腿部原地踏步（两次复现，未发 `/arm_sdk` 帧）；尚无代码级规避。
+> 可能触发腿部原地踏步（两次复现，未发 `/arm_sdk` 帧）；2026-12-26 已加 RMW
+> 默认护栏（I-71），但根因未确认、不等同修复。
 > 启栈前必须按 AGENTS 硬规则 14：另开终端常驻只读 `python3 tools/loco_watch.py`，
 > 用户在场、周围清空、有断电预案；详见
 > [leg-stepping-incident-2026-12-26.md](leg-stepping-incident-2026-12-26.md)。

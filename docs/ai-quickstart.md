@@ -16,7 +16,7 @@ cd ~/Desktop/g1-real-robot-debug
 > **最新（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 整栈并发接入
 > domain 0 后约 6–8 s，机器人腿突然原地踏步（我方未发 `/arm_sdk` 帧），用户
 > 断电处置。单节点/静止对照不触发，整栈并发可复现；具体 DDS 消息未钉死，
-> **尚无代码级规避**。启栈前必读
+> 2026-12-26 已加 RMW 默认护栏（I-71），但根因未确认、不等同修复。启栈前必读
 > [leg-stepping-incident-2026-12-26.md](leg-stepping-incident-2026-12-26.md)，并按
 > AGENTS 硬规则 14：另开终端常驻只读 `python3 tools/loco_watch.py`、用户在场、
 > 周围清空、有断电预案。**2026-12-26 晚 I-68 复核**：成功参数启栈 + 右肘 0.1 rad

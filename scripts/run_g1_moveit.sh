@@ -22,6 +22,11 @@ INTERFACE="${INTERFACE:-enp7s0f1}"
 DOMAIN_ID="${DOMAIN_ID:-0}"
 LOG="${G1_MOVEIT_LOG:-/tmp/g1_moveit_stack.log}"
 
+# The robot and every successful grasp path use CycloneDDS.  A bare
+# invocation must not quietly fall back to ROS 2's default Fast DDS
+# (I-67/I-71); an explicit caller value still wins.
+export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+
 # Every pattern that can write /arm_sdk or drive the hand.
 ARM_PATTERNS=(
     'g1_moveit.launch.py'
