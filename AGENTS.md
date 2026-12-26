@@ -11,7 +11,17 @@
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
 
-> **最新（2026-12-26，RMW 护栏 / I-70 / I-69 / I-67/I-68；全仓 908 passed）**：
+> **需要在机器人上执行命令时**（启动 live scene、看进程/日志）：任何 AI 都用
+> `./scripts/robot_ssh.sh '<command>'`；本机 `ssh g1` 也可用。不要假设 AI 一定有
+> `g1_exec`。共享专用 key 在 `~/.ssh/g1_robot_ed25519`，配置、安全边界和排障见
+> [docs/robot-ssh.md](docs/robot-ssh.md)。
+
+> **最新（2026-12-26，跨 AI SSH / RMW 护栏 / I-70 / I-69 / I-67/I-68；全仓 912 passed）**：
+> - **跨 AI 机器人 SSH（2026-12-26）**：控制 PC 新增项目专用 key
+>   `~/.ssh/g1_robot_ed25519`，机器人 `unitree` 的 `authorized_keys` 已授权；
+>   本机 `ssh g1` 与 `./scripts/robot_ssh.sh '<cmd>'` 均可用，不依赖 `g1_exec`。
+>   已用 `env -u SSH_AUTH_SOCK` 验证 key 单独登录成功。**这只是访问通道；动作
+>   安全规则不变。** 详见 [docs/robot-ssh.md](docs/robot-ssh.md)。
 > - **RMW 默认护栏（I-71，已落地）**：`run_g1_moveit.sh` 现在默认导出
 >   `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`（调用者显式值仍优先），由
 >   `tools/test/test_run_g1_moveit_rmw.py` 2 项离线测试锁定。I-67 的 RMW 线索已做
@@ -33,7 +43,7 @@
 > - **在根因和代码级缓解验证前：启栈前必须另开终端常驻 `python3 tools/loco_watch.py`（只读，确认能看到 `/lowstate`），用户在场、机器人周围清空、有断电预案；禁止无准备复现或逐节点累加实验；不得绕过 `run_g1_moveit.sh` 手工逐节点启动。**
 > - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)（§8 为 I-68 复核、§8.7 为 I-69 后续）与 [docs/incidents.md](docs/incidents.md) I-67/I-68/I-69；`run_g1_moveit.sh start` 当前仍是并发启动；2026-12-26 已加 RMW 默认护栏（I-71），但根因未确认、不等同修复，监视/防护要求不变。
 > - **雷达（2026-12-25）**：新增只读 `g1_lidar`（Livox MID-360）包，`g1_bringup lidar:=false` 默认关；不接入抓取安全门（评估见 [docs/lidar-integration.md](docs/lidar-integration.md)）。
-> - 测试：`908 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项 + `robot_services.py` 服务状态 0/1 语义回归 5 项 + `run_g1_moveit.sh` RMW 默认 2 项）。
+> - 测试：`912 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项 + `robot_services.py` 服务状态 0/1 语义回归 5 项 + `run_g1_moveit.sh` RMW 默认 2 项 + `robot_ssh.sh` 4 项）。
 >
 > **上一条（2026-12-24 14:30，I-64/I-65/I-66；当时 811 passed）**：
 > - **I-64 分阶段合手**：`hand_bridge` 新增 `close_thumb_delay`（0–2 s，默认 0；拇指 0–1–2 延后，食指/中指先合），execute `--close-thumb-delay 1.0`；修复 `hand_close_thumb_delay:=1` 被 ROS 2 当 INTEGER 导致的启动崩溃（dynamic typing + 传 `1.00`）。12-23 21:32 真机 15°/h=0.10 夹住（`EXECUTE_OK`），但用户反馈手仍斜、瓶没夹正。
@@ -60,6 +70,8 @@
     （从本文件拆出；只查历史时看）
 11. [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) —
     I-67 腿部原地踏步的诊断、对照实验与启栈监视要求（**启栈前必读**）
+12. [docs/robot-ssh.md](docs/robot-ssh.md) — 任何 AI 都能用的机器人 SSH 入口：
+    共享专用 key、`scripts/robot_ssh.sh`、安全边界和连接排障
 
 ## 省时间（2026-12-14 用户要求"不要每次想这么久"）
 
@@ -421,8 +433,15 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
     --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
-## 当前状态（2026-12-26 18:11 最后更新）
+## 当前状态（2026-12-26 19:07 最后更新）
 
+- **2026-12-26 19:06（跨 AI SSH）**：控制 PC 新增专用 key
+  `~/.ssh/g1_robot_ed25519`（600，不入库），机器人 `unitree` 的
+  `authorized_keys` 已授权该公钥（加之前该文件不存在；已核对目录 700/文件 600）。
+  新增 `scripts/robot_ssh.sh`、`docs/robot-ssh.md` 和 4 项离线测试；本机
+  `~/.ssh/config` 增加 `ssh g1`/机器人 IP 的 key 映射（已备份原 config）。
+  已从无 ssh-agent 环境验证登录成功；`g1_exec` 不再是必要条件。未启栈、未动臂，
+  也未启动 live scene。
 - **2026-12-26 18:04–18:11（I-70）**：I-69 收尾的 `video_hub_pc4 on` 是
   protect 重试窗口内的假 on；实际视频服务于 17:53 已停。原因为 live scene
   收尾后 D435i UVC 重枚举、`/dev/videoN` 编号变化，`videohub_pc4` 硬编码的
@@ -458,7 +477,7 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
 - **上一次成功抓取（2026-12-24，I-66）**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
   `EXECUTE_OK`；14:20 同参数另一次成功；用户确认“可以的，还不错”并录像。
   两次都只抓不抬升，5 s 保持后开手释放、同栈回 rest。
-- **测试**：全仓 `908 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
+- **测试**：全仓 `912 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
 - **上一次成功抓取收尾（2026-12-24 14:30）**：真机栈已停、`/arm_sdk`
   发布者 0、`g1_arm_example off`、`video_hub_pc4 on`、`ai_sport on`；
   双臂 rest 7.4 / 9.5 mrad、右 42 °C / 左 39 °C、手无故障；
@@ -505,4 +524,5 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   `/usr/bin/python3 /home/unitree/live_scene_server.py --host 192.168.123.164
   --port 8765 --known-radius 0.0332`；刚切换就起偶尔报
   `Frame didn't arrive within 5000`，重启即可。重启后 `g1_arm_example` 会恢复
-  on，需 `switch g1_arm_example off`。
+  on，需 `switch g1_arm_example off`。跨 AI SSH 入口见
+  [docs/robot-ssh.md](docs/robot-ssh.md)（`./scripts/robot_ssh.sh`）。

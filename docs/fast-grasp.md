@@ -93,14 +93,16 @@ I-66 的可达边界（`x≲0.39 m` 才可用 0°+8.5 cm）。
 python3 tools/robot_services.py switch video_hub_pc4 off
 ```
 
-在机器人上启动只读 live scene 服务（需要能 SSH 到机器人；也可以通过 AI 的
-`g1_exec` 工具执行）：
+在机器人上启动只读 live scene 服务。任何 AI 都可以用项目共享 SSH 入口（见
+[docs/robot-ssh.md](robot-ssh.md)），不再需要 `g1_exec`：
 
 ```bash
-/usr/bin/python3 /home/unitree/live_scene_server.py \
-    --host 192.168.123.164 --port 8765 --known-radius 0.0332
+./scripts/robot_ssh.sh 'setsid nohup /usr/bin/python3 /home/unitree/live_scene_server.py \
+    --host 192.168.123.164 --port 8765 --known-radius 0.0332 \
+    >/tmp/live_scene_server.log 2>&1 </dev/null &'
 ```
 
+如果已经交互登录机器人（`ssh g1`），也可以直接在前台运行同一个 Python 命令。
 这个服务只读相机，不碰 `/arm_sdk`，也不驱动手。服务支持 `POST /shutdown`
 来释放相机，方便自动化收尾。它用 66.4 mm 的已知瓶径约束瓶心拟合；透明瓶的
 自由圆拟合半径会偏小，不能直接拿来当目标中心。
@@ -294,9 +296,10 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
   20 mm guard 下能规划回 rest；若当前状态已碰撞/回位不可行，或缓存场景
   过期/不可用，会按设计失败并交给操作者。目标修正依赖 live 场景准确，
   默认严格门禁更保守。
-- **相机服务不是自动启动的**：机器人上的 live scene 服务仍需要 SSH 或机器人
-  工具来启动；本地 `execute` 只使用已经可达的 `--scene-url`。服务停止和视频
-  恢复由 `execute` / `cleanup` 完成。
+- **相机服务不是自动启动的**：机器人上的 live scene 服务需要 SSH 或等价机器人
+  通道启动（任何 AI 用 `./scripts/robot_ssh.sh`，见
+  [docs/robot-ssh.md](robot-ssh.md)）；本地 `execute` 只使用已经可达的
+  `--scene-url`。服务停止和视频恢复由 `execute` / `cleanup` 完成。
 - **真机复测状态**：截至 **2026-12-24 14:30**，`0° / 8.5 cm / 拇指延后 1.0 s`
   的完整抓取（接近 → 张手 → 侧向低位下探 → 合手 → 5 s 保持 → 开手释放 →
   同栈回 rest）已**连续两次真机成功**（14:20 / 14:28，`EXECUTE_OK`，用户确认

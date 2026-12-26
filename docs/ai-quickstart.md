@@ -82,8 +82,8 @@ python3 tools/save_hand_state.py
 ## 2.5 重启后的快速抓取流程（2026-12-16 新增）
 
 机器人重启后**不要复用旧计划**。先临时让出相机、在机器人上启动只读 live scene
-服务（命令见 [docs/fast-grasp.md](fast-grasp.md)；AI 可以通过 `g1_exec` 启动），
-然后在控制 PC 上：
+服务（命令见 [docs/fast-grasp.md](fast-grasp.md)；任何 AI 可以用
+`./scripts/robot_ssh.sh`，见 [docs/robot-ssh.md](robot-ssh.md)），然后在控制 PC 上：
 
 当前标准（0°/8.5 cm/拇指延后 1.0 s；省略 flags 会退回旧 30°/10 cm 默认）：
 

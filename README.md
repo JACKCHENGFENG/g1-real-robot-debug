@@ -19,7 +19,7 @@ g1-real-robot-debug/
 ├── third_party/            上游仓库，各自独立 git 历史，不纳入本仓库（恢复方法见第 8 节）
 │   ├── unitree_ros/        URDF / mesh（约 1.7G）
 │   └── unitree/            unitree_sdk2_python、unitree_mujoco
-├── scripts/                run_g1_teleop.sh、run_g1_moveit.sh（单实例启停）
+├── scripts/                run_g1_teleop.sh、run_g1_moveit.sh（单实例启停）、robot_ssh.sh（跨 AI SSH）
 ├── tools/                  fk_test.py（正运动学自检）、urdf2mjcf.py、mujoco_grasp.py、mujoco_lidar.py
 │   └── fixtures/           可复现的失败样本（MuJoCo 的默认输入）
 ├── docs/                   布局说明、相机接入、灵巧手接入、迁移对照、**事故记录**
@@ -34,6 +34,11 @@ g1-real-robot-debug/
 > 用 AI 编程助手的话，`AGENTS.md` / `CLAUDE.md` 会被自动载入。
 > 新 AI 会话的最短路径：读 [docs/ai-quickstart.md](docs/ai-quickstart.md)，然后跑
 > `./scripts/ai_preflight.sh`（只读；有 BLOCKERS 就不要动真机）。
+
+> **任何 AI 都能登录机器人**：控制 PC 已配置项目专用 SSH key，入口是
+> `./scripts/robot_ssh.sh '<command>'`（本机 `ssh g1` 也可用），不再依赖
+> `g1_exec`。配置、安全边界和排障见 [docs/robot-ssh.md](docs/robot-ssh.md)。
+> 这只是访问通道，机械臂/手爪的动作安全规则不变。
 
 > **2026-12-26 I-67 — 启栈可能触发腿部原地踏步**：两次 `run_g1_moveit.sh start`
 > 把 5 个节点并发接入 domain 0 后约 6–8 s，机器人腿突然原地踏步（我方未发任何
@@ -245,9 +250,10 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 # 1) 机器人开机后：释放 /arm_sdk 占用、让出相机
 python3 tools/robot_services.py switch g1_arm_example off
 python3 tools/robot_services.py switch video_hub_pc4 off
-# 等 3–5 s 后在机器人上启动只读 live scene 服务（AI 可用 g1_exec）：
-#   /usr/bin/python3 /home/unitree/live_scene_server.py \
-#       --host 192.168.123.164 --port 8765 --known-radius 0.0332
+# 等 3–5 s 后用项目共享 SSH 入口在机器人后台启动只读 live scene（任意 AI 可用）：
+#   ./scripts/robot_ssh.sh 'setsid nohup /usr/bin/python3 /home/unitree/live_scene_server.py \
+#       --host 192.168.123.164 --port 8765 --known-radius 0.0332 \
+#       >/tmp/live_scene_server.log 2>&1 </dev/null &'
 
 # 2) 控制 PC：准备（只读 + 离线，不动臂；会刷新夹具、重测、重规划、跑 MuJoCo 预演）
 ./scripts/g1_grasp_session.sh prepare --sim-verify --forward-approach \

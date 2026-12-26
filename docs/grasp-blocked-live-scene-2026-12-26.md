@@ -78,3 +78,11 @@
 - `docs/fast-grasp.md`：标准抓取流程与 live scene 启动方式
 - `docs/rmw-mismatch-analysis-2026-12-26.md`：RMW 判别实验
 - `docs/leg-stepping-incident-2026-12-26.md`：踏步事件与监视器
+
+## 8. 后续更新（2026-12-26 19:07）
+
+本记录中的 SSH 认证阻塞已解决：控制 PC 已配置项目专用 key 和
+`scripts/robot_ssh.sh`，任何 AI 都可以用标准 SSH 登录机器人，不再需要
+`g1_exec`。配置与安全边界见 [docs/robot-ssh.md](robot-ssh.md)。实际 live
+scene 服务尚未由本记录作者启动；继续抓取时用新入口按 §4 / `docs/fast-grasp.md`
+启动即可。

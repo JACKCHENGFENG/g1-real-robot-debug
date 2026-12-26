@@ -145,8 +145,8 @@ effort 来自 `LowState.motor_state[].tau_est`。
 - 目标（`q_pre` / `q_g` / 抓取位置）不在运行中重新用 IK 求解；如果桌面/瓶子/
   腰明显变化，live scene 或 waist 门禁会让它中止并要求重新 prepare；
 - 不做力/接触闭环，也没有抬升/搬运；合手后结束；
-- 服务启动仍然需要外部 SSH/机器人工具；`execute` 只负责使用它并在结束时
-  关闭；
+- 服务启动仍然需要外部 SSH/机器人通道（任何 AI 可用 `./scripts/robot_ssh.sh`，
+  见 [docs/robot-ssh.md](robot-ssh.md)）；`execute` 只负责使用它并在结束时关闭；
 - 目前只在离线 MoveIt 和 MuJoCo 上验证，尚未真机跑过。
 
 ## 现在还没做到的
@@ -336,7 +336,8 @@ python3 tools/robot_services.py switch video_hub_pc4 off
 `run_live_grasp`，然后停栈；启动前会做臂健康门禁，失败时自动回 handover rest
 并在确认 rest 后停栈（不健康则停栈 + POWER OFF 提示）。`execute` /
 `cleanup` 都会关闭相机服务并恢复默认视频服务。相机服务的启动不属于
-`execute`（本地没有自动 SSH），需要人工或 AI 通过机器人通道启动；服务也支持
+`execute`（本地没有自动 SSH），需要人工或 AI 通过机器人通道启动；任何 AI 可用
+`./scripts/robot_ssh.sh`（见 [docs/robot-ssh.md](robot-ssh.md)）。服务也支持
 `POST /shutdown` 来释放 D435i。
 
 **不要在机器人没有新鲜测量、没有 live 场景服务或 `/arm_sdk` 不是恰好一个
