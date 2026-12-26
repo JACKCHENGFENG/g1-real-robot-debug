@@ -11,11 +11,12 @@
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
 
-> **最新（2026-12-26，I-67/I-68；全仓 901 passed）**：
+> **最新（2026-12-26，I-69 / I-67/I-68；全仓 901 passed）**：
+> - **I-69 标准抓取复验成功（2026-12-26 17:47–17:50）**：再次按 0° / 8.5 cm / 拇指延后 1.0 s 的标准配方抓取，新瓶心 `(0.355726, 0.025105)`、目标 `[0.3489, −0.0213, 0.0521]`；`EXECUTE_OK`，手部 `grasped` 并保持 5 s 健康，随后开手释放、同栈回 rest（17.6 mrad）。全程 `loco_watch` **225,075 样本、0 告警**（最大腿角偏差 8.55 mrad、gyro 0.038 rad/s）。**用户目视确认“OK, 还不错”**；只抓不抬升。详见 [docs/incidents.md](docs/incidents.md) I-69 与 `log/g1_agent/evidence_2026-12-26_grasp_after_I68/`。
 > - **腿部原地踏步（I-67）**：12-26 两次 `run_g1_moveit.sh start`（5 节点并发接入 domain 0）后约 6–8 s 出现原地踏步，用户断电处理；`g1_trajectory` 一帧 `/arm_sdk` 未发；逐节点/静止对照不触发。**但 12-19～12-24 的 16 次成功抓取也同为 5 节点并发启动且未触发，I-68 复核也未复现，故“整栈并发”不是充分条件，根因仍未钉死。**
 > - **I-68 复核（2026-12-26 17:19–17:37）**：用 12-24 成功参数（`gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00`，显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`）启栈并做右肘 0.1 rad 自检，全程开 `loco_watch`；栈稳定、无 I-67 型踏步（最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s；仅右踝速度噪声）。测试后 17:34 曾见右腿约 2° 小姿态调整，无命令源，原因未定。**根因未定，错峰启动未验证；防护仍按硬规则 14。** 详见 [docs/incidents.md](docs/incidents.md) I-68 与 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) §8。
 > - **在根因和代码级缓解验证前：启栈前必须另开终端常驻 `python3 tools/loco_watch.py`（只读，确认能看到 `/lowstate`），用户在场、机器人周围清空、有断电预案；禁止无准备复现或逐节点累加实验；不得绕过 `run_g1_moveit.sh` 手工逐节点启动。**
-> - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)（§8 为 I-68 复核）与 [docs/incidents.md](docs/incidents.md) I-67/I-68；`run_g1_moveit.sh start` 当前仍是并发启动，尚无代码级规避。
+> - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)（§8 为 I-68 复核、§8.7 为 I-69 后续）与 [docs/incidents.md](docs/incidents.md) I-67/I-68/I-69；`run_g1_moveit.sh start` 当前仍是并发启动，尚无代码级规避。
 > - **雷达（2026-12-25）**：新增只读 `g1_lidar`（Livox MID-360）包，`g1_bringup lidar:=false` 默认关；不接入抓取安全门（评估见 [docs/lidar-integration.md](docs/lidar-integration.md)）。
 > - 测试：`901 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项）。
 >
@@ -316,6 +317,8 @@ MoveIt 复现；**未真机验证**。详见 I-29。
 （最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s），测试后仅见右腿约 2° 小姿态调整
 （无命令源，原因未定）；历史 16 次成功也同为 5 节点并发。**根因未定，错峰启动
 不是已验证修复；不要因此放松监视/防护。**
+I-69（17:47–17:50）同样在成功参数下完成标准抓取并 `EXECUTE_OK`，腿部 0 告警
+（225,075 样本）；这仍不能定位根因，防护/监视要求不变。
 
 ## 已知事实，别重新测
 
@@ -332,9 +335,9 @@ MoveIt 复现；**未真机验证**。详见 I-29。
 | 手张开时的夹持开口 | 平面插入时拇指指腹到食指/中指指腹约 **3.8 cm**（I-9）；**先接近再合手能包住 6.6 cm 瓶身**——2026-12-23/24 真机已多次夹住（只抓不抬升；I-64/I-66） |
 | 真机手位 | 左右手实测都是闭合手形（不在 /lowstate，见 `current_hands.json`；时间以文件 `saved_at` 为准） |
 | 抓取目标（默认 vs 验证配方） | 默认 `GRASP_HEIGHT=0.10`、`approach_down=30°`、`TARGET_DY=-0.045`、`xdir=(0,0,-1)`；**I-66 验证配方 = `h=0.085` + `0°` 竖直手掌**（范围 [0.08,0.13]，`h<0.10` 必须 `approach_down<=5°`）。旧 30°/15° 倾斜下 `h<0.10` 曾碰桌/回放不稳；0° 时手指水平，开手间隙更大（h=0.085 开/合手 40.8/43.1 mm）。`xdir=(0,0,1)` 是翻手 180° 的 I-12 错误 |
-| 当前物体与场景 | 以 `tools/fixtures/bottle_scene.json` 为准（每次 `prepare` 覆盖）。2026-12-24 14:25 最后测量：橙盖 PET 瓶，直径 66.4 mm、高 **172.1 mm**、瓶身到 h=115 mm；中心 **(0.381205, 0.016231)**，桌面 z@瓶心 **−0.03339**（已知瓶径 0.0332 m，I-13）。瓶位会移动，别复用旧值 |
+| 当前物体与场景 | 以 `tools/fixtures/bottle_scene.json` 为准（每次 `prepare` 覆盖）。2026-12-26 17:42:49 最后测量（I-69 prepare）：橙盖 PET 瓶，直径 66.4 mm、瓶身到 h=115 mm、瓶盖顶 **170.8 mm**；中心 **(0.355726, 0.025105)**，桌面 z@瓶心 **−0.03260**（已知瓶径 0.0332 m，I-13）。瓶位会移动，别复用旧值 |
 | 竖直手掌的可达边界 | 肩到指尖 54.1 cm。`0° + h=0.085`：瓶位 `x≤0.39 m` 可用（x=0.39 IK 0.08 mm；x=0.395 0.99 mm；x=0.40 3.9 mm；x=0.427 20.6 mm 不可达）；`h=0.08` 时侧向 waypoint IK 失败（2.8 mm），所以 8.5 cm 是当前最低。瓶位在 `x≈0.43` 时只能斜抓（8–10°）或把瓶子挪近 |
-| 当前分段计划 | 以 `tools/fixtures/moveit_plan_staged.json` 为准；2026-12-24 14:26 计划 `4acf8bb1…`：h=0.085/0°、前向+侧向、approach 10 段/27.44 s、descent 4 段/13.79 s。14:20 与 14:28 两次真机跑通；瓶位变了必须重测重规划 |
+| 当前分段计划 | 以 `tools/fixtures/moveit_plan_staged.json` 为准；2026-12-26 17:43:59 计划 `63b13a16…`：h=0.085/0°、前向+侧向、approach 11 段/29.72 s、descent 4 段/12.57 s。17:47 I-69 真机复验跑通；瓶位变了必须重测重规划 |
 | 深度相机 | D435i，fx 604.121 / fy 603.755 / cx 323.267 / cy 244.263，深度单位 mm；serial 243122075771 |
 | URDF | 用 `g1_29dof_with_hand_rev_1_0.urdf`（**不是** `g1_29dof_rev_1_0.urdf`，那个是橡胶手） |
 | 测试 | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q` |
@@ -386,7 +389,7 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
     --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
-## 当前状态（2026-12-26 17:37 最后更新）
+## 当前状态（2026-12-26 17:52 最后更新）
 
 - **最新事件（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 后腿部原地
   踏步，用户断电处置；我方未发任何 `/arm_sdk` 帧，触发与整栈 5 节点并发接入
@@ -398,27 +401,33 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   右肘 0.1 rad 自检；5 节点并发、`/arm_sdk` 唯一 `g1_trajectory`；腿/IMU 全程
   无 I-67 型踏步（最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s；只有右踝速度
   噪声告警）。测试后 17:34 观察到右腿约 2° 小姿态调整，无命令源，8 s 检查稳定、
-  原因未定。当前：栈停、`/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`、
+  原因未定。当时（17:37）：栈停、`/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`、
   双臂 rest 健康（rest 45.3/7.8 mrad，49/46°C）、preflight 无 blocker；夹具已刷新。
   **5 节点并发不是充分条件，根因未钉死；不要把错峰启动当已验证修复。**
-- **最后一次成功抓取（2026-12-24）**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
+- **最新成功抓取（2026-12-26 17:47–17:50，I-69）**：标准配方 0°/8.5 cm/拇指
+  延后 1.0 s；新瓶心 `(0.355726, 0.025105)`，目标 `[0.3489,−0.0213,0.0521]`；
+  `EXECUTE_OK`，手部 `grasped` 并保持 5 s 健康，随后开手释放、同栈回 rest
+  （17.6 mrad）；run `20261226T084731Z-grasp_execute-5-73c4e9`，wall 191.84 s。
+  `loco_watch` 17:47:23–17:52:17：225,075 样本、0 告警（最大腿角 8.55 mrad、
+  gyro 0.038 rad/s）；**用户确认“OK, 还不错”**；只抓不抬升。当前：栈停、
+  `/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`、`video_hub_pc4 on`；
+  双臂 rest 健康（左 47°C/16.0 mrad，右 52°C/17.6 mrad）、preflight 无 blocker；
+  `current_pose.json`/`current_hands.json` 已刷新。
+- **上一次成功抓取（2026-12-24，I-66）**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
   `EXECUTE_OK`；14:20 同参数另一次成功；用户确认“可以的，还不错”并录像。
   两次都只抓不抬升，5 s 保持后开手释放、同栈回 rest。
 - **测试**：全仓 `901 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
-- **上次成功抓取收尾（2026-12-24 14:30）**：真机栈已停、`/arm_sdk`
+- **上一次成功抓取收尾（2026-12-24 14:30）**：真机栈已停、`/arm_sdk`
   发布者 0、`g1_arm_example off`、`video_hub_pc4 on`、`ai_sport on`；
   双臂 rest 7.4 / 9.5 mrad、右 42 °C / 左 39 °C、手无故障；
   `ai_preflight.sh` 无 blocker。下次动作前仍要重新只读检查。
 - **夹具（`tools/fixtures/`，下次 `prepare` 会覆盖）**：`bottle_scene.json`
-  为 2026-12-24 14:25:53 实测，瓶心 **(0.381205, 0.016231)**、高 172.1 mm、
-  桌面 z@瓶心 −0.03339；`moveit_plan_staged.json` 为 14:26:56 计划
-  `4acf8bb1…`（h=0.085、0°、前向+侧向、10 段/27.44 s + 4 段/13.79 s）；
-  `grasp_preview.json` 为 14:27:16 生成（**没有** `close_thumb_delay_s`
-  字段，是在 I-64 预览字段加入前生成的；execute 显式传 `--close-thumb-delay 1.0`
-  即可）。瓶位在最后一次释放后可能又移动，**下次必须重新测量/准备**。
-  **2026-12-26 17:37 已刷新 `current_pose.json` / `current_hands.json`（测后实际
-  状态）；`bottle_scene.json` / `moveit_plan_staged.json` 仍是 12-24 的，未重新
-  测量/规划。**
+  为 2026-12-26 17:42:49 实测（I-69 prepare），瓶心 **(0.355726, 0.025105)**，
+  桌面 z@瓶心 −0.03260；`moveit_plan_staged.json` 为 17:43:59 计划
+  `63b13a16…`（h=0.085、0°、前向+侧向、11 段/29.72 s + 4 段/12.57 s）；
+  `grasp_preview.json` 为 17:44:19 生成（`close_thumb_delay_s=1.0`）。
+  `current_pose.json` / `current_hands.json` 在 17:52 抓取收尾后刷新。
+  瓶位可能被本次释放推动，**下次必须重新测量/准备**。
 - **当前标准配方**：
   - prepare：`--sim-verify --forward-approach --side-approach --side-right 0.14
     --side-up 0.20 --side-low-up 0.0 --grasp-height-above-table 0.085
@@ -432,9 +441,9 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   - `0°` 竖直 + 8.5 cm 要求瓶位 **x≲0.39 m**；更远（如 x≈0.43）时 0° IK 差
     ~20 mm，需要把瓶子挪近或改用 8–10° 倾角。
 - 历史状态（2026-12-14 至 2026-12-23）：[docs/status-log.md](docs/status-log.md)；
-  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-68；I-67 专项
+  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-69；I-67 专项
   [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)，
-  其中 §8 为 I-68 复核）。
+  其中 §8 为 I-68 复核、§8.7 为 I-69 后续）。
 
 ## 其他约定
 

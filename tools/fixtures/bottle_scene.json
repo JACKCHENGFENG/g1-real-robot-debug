@@ -1,57 +1,57 @@
 {
- "measured_at": "2026-12-24T14:25:53+09:00",
- "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-24T13:25:53+08:00",
- "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-24T14:25:53+09:00 from /lowstate (read-only), waist joints [0.0020, -0.0036, -0.0281]",
+ "measured_at": "2026-12-26T17:42:49+09:00",
+ "method": "head D435i through the robot-side live_scene_server (5-frame median); orange-cap axis with known-radius body fallback; live service reported 2026-12-26T16:42:49+08:00",
+ "pose_source": "tools/fixtures/current_pose.json refreshed 2026-12-26T17:42:49+09:00 from /lowstate (read-only), waist joints [0.0021, 0.0003, -0.0247]",
  "frame": "pelvis (x forward, y left, z up)",
  "table": {
   "plane_normal": [
-   -0.07077669582214674,
-   -0.011788174990416567,
-   0.9974225274470665
+   -0.08011635118328501,
+   -0.016329331330235286,
+   0.9966517562375453
   ],
-  "plane_offset": -0.060477165975966446,
+  "plane_offset": -0.06139945413980526,
   "note": "n . p = offset; n points up; z(x,y)=(offset-nx*x-ny*y)/nz",
-  "z_at_origin": -0.06063344702145399,
+  "z_at_origin": -0.061605725124685484,
   "note_edges": "visible tabletop edges from the live RGB-D capture; the planning long-table guard enlarges them conservatively",
-  "x_min": 0.27039024977773884,
-  "x_max": 0.6939460346705981,
-  "y_min": -0.3355090738186309,
-  "y_max": 0.3911981553686017
+  "x_min": 0.2553340240801467,
+  "x_max": 0.6621599292666039,
+  "y_min": -0.3222647378413379,
+  "y_max": 0.40204328822911095
  },
  "bottle": {
   "type": "PET tea/coffee bottle with an orange cap (label reads kafe-o-le)",
   "axis_base_xy": [
-   0.3812052672005656,
-   0.016231163464289943
+   0.35572567983890363,
+   0.02510531327067544
   ],
   "axis_point": [
-   0.3812052672005656,
-   0.016231163464289943,
-   0.04160855352491097
+   0.35572567983890363,
+   0.02510531327067544,
+   0.04240079223556915
   ],
   "body_radius_m": 0.0332,
   "body_top_h_m": 0.115,
   "shoulder_top_h_m": 0.135,
   "neck_radius_m": 0.0145,
-  "cap_top_h_m": 0.1721472593119793,
-  "top_z_m": 0.13884599428190547,
+  "cap_top_h_m": 0.17084541927631358,
+  "top_z_m": 0.1384382713991965,
   "mass_kg": null,
-  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 172.1 mm; transparent PET body free-fit diagnostic centre [0.38202016614481193, 0.016312736076798933]; heights are above the table plane",
+  "note": "bottle axis base at the table plane from the live RGB-D service; orange cap top is the preferred opaque axis anchor, with the known 66.4 mm diameter body fit as fallback/diagnostic; measured total height 170.8 mm; transparent PET body free-fit diagnostic centre [0.35966750022631183, 0.027826444891623753]; heights are above the table plane",
   "axis_source": "orange_cap",
   "axis_base_xy_body": [
-   0.3799614117944027,
-   0.016460489633431195
+   0.3540958353887835,
+   0.02799935156003462
   ],
   "axis_base_xy_free": [
-   0.38202016614481193,
-   0.016312736076798933
+   0.35966750022631183,
+   0.027826444891623753
   ],
   "axis_direction": "along the table normal"
  },
  "reach": {
   "max_shoulder_to_grasp_link_m": 0.5412,
-  "right_shoulder_to_bottle_mid_body_m": 0.46585165632456915,
-  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.4628577295117318,
+  "right_shoulder_to_bottle_mid_body_m": 0.471003488970938,
+  "right_shoulder_to_bottle_at_grasp_h0.08_m": 0.4680686583316556,
   "note": "shoulder = right_shoulder_pitch_link origin in the refreshed stance; computed by tools/grasp_session.py; the planning stack proves reachability with IK from the actual scene"
  },
  "schema_version": 1,
@@ -64,10 +64,10 @@
  },
  "provenance": {
   "code": {
-   "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "42ec4dcd7f4b48c65dd396795ad13e2fea4dd652",
+   "root": "/home/kailab0003/Desktop/g1-real-robot-debug",
+   "commit": "4864448a21bef997c55ff8116b0186f97270572e",
    "dirty": true
   }
  },
- "artifact_id": "8ef442f83750c1910cc21ef426d519cab92cd03759b60bc46929e9dd53b608c1"
+ "artifact_id": "6cd619c90f07116152e5883fcd0a64877253902d359b08deabfbfa0bf506c9a9"
 }

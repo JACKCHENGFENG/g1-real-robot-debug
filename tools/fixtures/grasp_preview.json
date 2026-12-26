@@ -1,19 +1,20 @@
 {
- "prepared_at": "2026-12-24T14:27:16+09:00",
- "plan_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/moveit_plan_staged.json",
- "scene_path": "/home/kailab0003/Desktop/unitree_ws/tools/fixtures/bottle_scene.json",
- "plan_sha256": "414f8c5e3c2ed9c9e0e62d4f4b86f92c31cd6e05dda0f41b7bbedf47522fec77",
- "scene_sha256": "bfa5d39351132929b129c72125284695c3d4ef109c16800ea860cfd7a4ceb759",
- "plan_created_at": "2026-12-24T14:26:56+09:00",
- "scene_measured_at": "2026-12-24T14:25:53+09:00",
+ "prepared_at": "2026-12-26T17:44:19+09:00",
+ "plan_path": "/home/kailab0003/Desktop/g1-real-robot-debug/tools/fixtures/moveit_plan_staged.json",
+ "scene_path": "/home/kailab0003/Desktop/g1-real-robot-debug/tools/fixtures/bottle_scene.json",
+ "plan_sha256": "cbf9e373c462feb3f0b64b5d8dcc61044c3fc591a482ee59642802ea795964a6",
+ "scene_sha256": "002f1794a4a828bde2bde876ef6c9d3929d2ecc131fa6e9c480032c079bf0891",
+ "plan_created_at": "2026-12-26T17:43:59+09:00",
+ "scene_measured_at": "2026-12-26T17:42:49+09:00",
  "bottle_xy": [
-  0.3812052672005656,
-  0.016231163464289943
+  0.35572567983890363,
+  0.02510531327067544
  ],
  "table_guard_top_margin_m": 0.02,
  "approach_table_guard_top_margin_m": 0.2,
  "grasp_height_above_table_m": 0.085,
  "approach_down_deg": 0.0,
+ "close_thumb_delay_s": 1.0,
  "pre_grasp_height_m": 0.25,
  "target_retract_x_m": 0.0,
  "pre_grasp_retract_x_m": 0.0,
@@ -24,9 +25,10 @@
  "side_approach_right_m": 0.14,
  "side_approach_up_m": 0.2,
  "side_approach_low_up_m": 0.0,
- "plan_artifact_id": "4acf8bb17936ac5913ea8cea9b5c621fc0ef21aefdb06c370fc9c0f46466b084",
+ "plan_artifact_id": "63b13a16c0c063f68168bc71665412432980d00c5bb7efc7d32d3adf8d6b085e",
  "plan_schema_version": 1,
- "scene_artifact_id": "8ef442f83750c1910cc21ef426d519cab92cd03759b60bc46929e9dd53b608c1",
+ "scene_artifact_id": "6cd619c90f07116152e5883fcd0a64877253902d359b08deabfbfa0bf506c9a9",
+ "plan_selection": null,
  "safety_profile": {
   "name": "real_default",
   "schema_version": 1,
@@ -34,13 +36,13 @@
  },
  "provenance": {
   "code": {
-   "root": "/home/kailab0003/Desktop/unitree_ws",
-   "commit": "42ec4dcd7f4b48c65dd396795ad13e2fea4dd652",
+   "root": "/home/kailab0003/Desktop/g1-real-robot-debug",
+   "commit": "4864448a21bef997c55ff8116b0186f97270572e",
    "dirty": true
   }
  },
  "schema_version": 1,
  "kind": "grasp_preview",
  "producer": "tools/grasp_session.py",
- "artifact_id": "1cc4d1bbe306168e2a6b8c4da5db59c0dbbcca853f27a9757ad290f1eba0d969"
+ "artifact_id": "8fe6bc011807a69bc93a9a7f5f353d24a87fd4b16df1a285da8791482c9567f5"
 }

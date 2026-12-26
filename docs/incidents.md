@@ -3217,6 +3217,52 @@ IMU gyro 7.81 rad/s，`mode_machine` 全程 5。断电是处置结果，不是�
 
 ---
 
+## I-69｜I-67/I-68 后标准抓取复验成功：0°/8.5 cm/拇指延后 1.0 s，腿部全程无踏步（2026-12-26 17:42–17:52）
+
+**日期** 2026-12-26 17:42–17:52　**性质** 真机抓取复验（标准配方；只抓不抬升；
+用户在场并确认“OK, 还不错”）
+
+**场景与计划（prepare，17:42–17:44）**
+- 瓶心 **(0.355726, 0.025105) m**（比 12-24 旧瓶位移动 **27.0 mm**），桌面
+  z@瓶心 **−0.03260 m**；`bottle_scene.json` artifact `6cd619c9…`。
+- 目标 `[0.3489, −0.0213, 0.0521]`；`q_pre=[−0.381,−0.607,0.010,−0.485,0.846,0.748,−0.508]`；
+  `q_g=[−0.327,0.110,0.424,0.805,0.063,−0.458,−0.498]`。
+- 计划 artifact `63b13a16…`：前向+侧向、接近 **11 段/29.72 s**、下探
+  **4 段/12.57 s**；approach guard 200 mm / descent guard 20 mm；`--close-thumb-delay 1.0`。
+- MuJoCo `--sim-verify`：瓶身接触（最大穿透 2.6 mm），最终 rise 55.3 mm / tilt 6.1°；
+  无桌面接触。prepare 后 preflight 无 blocker，计划 start_state 偏差 1.4 mrad。
+
+**执行（execute，run `20261226T084731Z-grasp_execute-5-73c4e9`）**
+- 17:47:31 开始；17:47:46.5 `stack_started`（成功参数）；17:47:56.1 右肘 0.1 rad
+  自检通过（+1.0008 → +0.9008 rad 去/回）；17:49:32.6 live session `succeeded`
+  / `grasp_complete`；17:50:36.5 post-close 回 handover rest；17:50:43.2 run_finished
+  status=ok，**wall 191.84 s**。
+- 接近 4 个 forward-stage checkpoint，实际接近 **11 段 / 62.5 s wall**；
+  共 15 个 replanned arm segments、17 个 action。live scene 漂移：瓶心最大约
+  7.0 mm、桌面倾角最大约 1.48°；target 修正最大 xy `(−6.9,+1.0) mm`、z
+  `+6.7 mm`，均在门限内；descent guard 10 mm（20 mm 计划 / 5 mm floor）。
+- 合手：**`grasped: fingers stalled 0.35 rad short of the closed pose; backing off
+  to contact + 0.25 rad preload`**；右手 7 电机 modes=[1]*7 / motorstates=[0]*7；
+  保持 **5.0 s** 健康后打印 **EXECUTE_OK**。
+- 收尾：同一 engaged 栈开手释放、回 handover rest（最大偏差 17.6 mrad at
+  `right_shoulder_roll_joint`）；停真机栈、停 live scene、恢复
+  `video_hub_pc4 on`；收尾 preflight 无 blocker。
+- 腿部/IMU：`loco_watch` 17:47:23–17:52:17，**225,075 样本，0 告警**；最大腿角
+  偏差 8.55 mrad（左膝）、最大 gyro 0.038 rad/s、最大腿速 0.276 rad/s；
+  12 个腿关节全程 mode=1、motorstate=0、`mode_machine=5`。**启动窗口和全流程
+  均无 I-67 型踏步。**
+- 最终：`/arm_sdk` 0、真机栈 not running；`ai_sport on`、`g1_arm_example off`、
+  `video_hub_pc4 on`；双臂 rest 健康（左 47°C / 16.0 mrad，右 52°C / 17.6 mrad）；
+  preflight 无 blocker；`current_pose.json`/`current_hands.json` 收尾后刷新。
+- 用户目视确认：**“OK, 还不错。”** 只抓不抬升；合手保持 5 s 后开手释放、同栈
+  回 rest。瓶位可能被推动，下一次须重新 `prepare`。
+
+**证据**：`log/g1_agent/evidence_2026-12-26_grasp_after_I68/`（NOTES.md、
+prepare.log、execute.log、loco_watch_execute.jsonl、run 目录副本、pre/后夹具快照）。
+背景见 I-67/I-68 与 `docs/leg-stepping-incident-2026-12-26.md` §8。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。
