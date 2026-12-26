@@ -105,7 +105,9 @@ def test_scan_scene_reuses_g1_lidar_filter_and_stats():
 
 def test_env_only_removes_robot_self_scan():
     res = ml.scan_scene(geomgroup=ml.ENV_ONLY_GROUPS, apply_self_filter=False)
-    assert set(res["geom_counts"]).issubset({"table_geom", "bottle_body", "bottle_cap"})
+    assert set(res["geom_counts"]).issubset(
+        {"table_geom", "bottle_body", "bottle_shoulder", "bottle_neck", "bottle_cap"}
+    )
     assert res["geom_counts"]["bottle_body"] >= 1
 
 

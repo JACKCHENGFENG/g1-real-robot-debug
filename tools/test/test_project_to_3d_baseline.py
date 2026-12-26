@@ -2,7 +2,7 @@
 
 Locks the numerical findings from comparing ``kahramanmk/unitree_g1_dex3_stack``'s
 ``project_to_3d_node.cpp`` against this workspace's real D435i intrinsics and
-2026-12-24 bottle scene.  Pure numpy; no ROS, no DDS, no robot.
+the frozen 2026-12-24 bottle scene.  Pure numpy; no ROS, no DDS, no robot.
 """
 
 import math

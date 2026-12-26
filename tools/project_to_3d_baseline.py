@@ -14,7 +14,8 @@ Why this matters for the G1 grasp stack
   ``g1_camera/frames.py``), and with ideal depth its centroid is within
   ~2 mm of the bottle's horizontal centre.
 * However it returns the centroid of the **visible depth points**, not the
-  bottle axis: on the real 2026-12-24 scene that is ~14 mm below the axis
+  bottle axis: on the frozen 2026-12-24 scene
+  (`tools/fixtures/bottle_scene_2026-12-24.json`) that is ~14 mm below the axis
   midpoint.  A systematic depth bias of +/-20..40 mm (the transparent-PET
   failure mode of I-30/I-31) pushes the horizontal error to 11..27 mm,
   beyond the I-29 live bottle-centre gate (<=20 mm).  Random noise is
@@ -48,7 +49,7 @@ import numpy as np
 
 WS = Path(__file__).resolve().parents[1]
 LOC_URDF = WS / "third_party/unitree_ros/robots/g1_description/g1_29dof_lock_waist_with_hand_rev_1_0.urdf"
-SCENE = WS / "tools/fixtures/bottle_scene.json"
+SCENE = WS / "tools/fixtures/bottle_scene_2026-12-24.json"
 CAM_CFG = WS / "src/g1_camera/config/camera.yaml"
 
 # D435i 640x480@30 calibration read from the sensor on 2026-12-12 (camera.yaml).

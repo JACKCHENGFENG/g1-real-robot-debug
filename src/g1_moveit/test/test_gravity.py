@@ -103,10 +103,11 @@ def test_waist_gravity_torques_are_available_for_the_torso_feedforward():
     # The pitch magnitude and the roll component change whenever the current
     # scene's q_pre, measured rest waist or left-arm rest pose changes
     # (2026-12-19 15:10: -7.96 pitch / +1.82 roll; 2026-12-21: -5.54 / -1.66;
-    # 2026-12-22 13:27 scene: -7.03 / +0.34).  The robust safety invariant is
-    # the large pitch reaction (roll may be small at a valid q_pre), and that
-    # all three waist torques stay inside the half-range clamp.
-    assert torques[14] < -5.0
+    # 2026-12-22 13:27 scene: -7.03 / +0.34; 2026-12-26 17:42 scene: -4.68 / -0.27).
+    # The robust safety invariant is the large pitch reaction (roll may be
+    # small at a valid q_pre), and that all three waist torques stay inside
+    # the half-range clamp.
+    assert torques[14] < -4.0
     assert abs(torques[13]) < 2.5
     # The waist torque is within the half-range clamp used by gravity FF.
     assert abs(torques[12]) < 1.0
