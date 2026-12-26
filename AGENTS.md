@@ -11,7 +11,16 @@
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
 
-> **最新（2026-12-26，I-69 / I-67/I-68；全仓 906 passed）**：
+> **最新（2026-12-26，I-70 / I-69 / I-67/I-68；全仓 906 passed）**：
+> - **video_hub 静默 off（2026-12-26 18:04 发现，I-70）**：I-69 收尾打印
+>   `video_hub_pc4 on` 时，ServiceList 的 0 是 30 次保护重试窗口内的假 on。
+>   D435i 随 live scene 启停发生 UVC 重枚举，`/dev/videoN` 从 0–5 变成 1–6；
+>   厂商 `videohub_pc4` 硬编码 `/dev/video4`，于是起不来并最终停在 off。
+>   **18:08–18:11 用户确认后已恢复**：停开机起的 action4 gst（占用旧
+>   `video0`）→ `sudo modprobe -r uvcvideo` + `sudo modprobe uvcvideo debug=0`
+>   → 节点回到 0–5 → `switch video_hub_pc4 on`；新 PID 稳定存活、状态 on。
+>   全程未动手臂、`/arm_sdk`、`ai_sport`。**以后 live scene 收尾要查实际
+>   `videohub_pc4` 子进程，不要只信 ServiceList；恢复步骤见 I-70。**
 > - **I-69 标准抓取复验成功（2026-12-26 17:47–17:50）**：再次按 0° / 8.5 cm / 拇指延后 1.0 s 的标准配方抓取，新瓶心 `(0.355726, 0.025105)`、目标 `[0.3489, −0.0213, 0.0521]`；`EXECUTE_OK`，手部 `grasped` 并保持 5 s 健康，随后开手释放、同栈回 rest（17.6 mrad）。全程 `loco_watch` **225,075 样本、0 告警**（最大腿角偏差 8.55 mrad、gyro 0.038 rad/s）。**用户目视确认“OK, 还不错”**；只抓不抬升。详见 [docs/incidents.md](docs/incidents.md) I-69 与 `log/g1_agent/evidence_2026-12-26_grasp_after_I68/`。
 > - **腿部原地踏步（I-67）**：12-26 两次 `run_g1_moveit.sh start`（5 节点并发接入 domain 0）后约 6–8 s 出现原地踏步，用户断电处理；`g1_trajectory` 一帧 `/arm_sdk` 未发；逐节点/静止对照不触发。**但 12-19～12-24 的 16 次成功抓取也同为 5 节点并发启动且未触发，I-68 复核也未复现，故“整栈并发”不是充分条件，根因仍未钉死。**
 > - **I-68 复核（2026-12-26 17:19–17:37）**：用 12-24 成功参数（`gravity_ff:=true auto_release_after:=0.0 gravity_waist:=true hand_close_thumb_delay:=1.00`，显式 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`）启栈并做右肘 0.1 rad 自检，全程开 `loco_watch`；栈稳定、无 I-67 型踏步（最大腿角偏差 ~12.6 mrad、gyro ~0.123 rad/s；仅右踝速度噪声）。测试后 17:34 曾见右腿约 2° 小姿态调整，无命令源，原因未定。**根因未定，错峰启动未验证；防护仍按硬规则 14。** 详见 [docs/incidents.md](docs/incidents.md) I-68 与 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) §8。
@@ -73,6 +82,11 @@
    抓取流程用 `python3 tools/robot_services.py switch video_hub_pc4 off` 让出相机，
    再启动机器人侧 live scene 服务；结束后 `switch video_hub_pc4 on` 恢复视频。
    只有 waist 三个关节影响 pelvis→camera 变换；live scene 启动/重试见“其他约定”。
+   **I-70（2026-12-26）**：live scene 启停会导致 D435i UVC 重枚举，V4L2 节点
+   编号可能从 0–5 变成 1–6，厂商 video_hub 硬编码 `/dev/video4` 会静默起不来；
+   ServiceList 在 30 次保护重试期间仍报 0（假 on）。收尾后要查实际
+   `videohub_pc4` 子进程；恢复和注意事项见
+   [docs/incidents.md](docs/incidents.md) I-70。
 5. 测量脚本/数据都放 `tools/fixtures/` 或 `tools/`，**不放 `/tmp`**。
 6. **MoveIt 场景规划/回放走 [docs/moveit-plan.md](docs/moveit-plan.md)。** 离线栈用
    隔离 domain（`g1_plan.launch.py` 会拒绝 domain 0），没有 `/arm_sdk`；流程是
@@ -389,9 +403,19 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
     --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
-## 当前状态（2026-12-26 17:52 最后更新）
+## 当前状态（2026-12-26 18:11 最后更新）
 
-- **最新事件（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 后腿部原地
+- **2026-12-26 18:04–18:11（I-70）**：I-69 收尾的 `video_hub_pc4 on` 是
+  protect 重试窗口内的假 on；实际视频服务于 17:53 已停。原因为 live scene
+  收尾后 D435i UVC 重枚举、`/dev/videoN` 编号变化，`videohub_pc4` 硬编码的
+  `/dev/video4` 指向无格式节点。用户确认后停 action4 gst、重载 `uvcvideo`、
+  重启 video_hub；18:11 节点回到 0–5、PID 10439 稳定、状态 on。`action4`
+  留在停止状态（它原本就已 `not-negotiated`；5002 端口不监听）。详见
+  [docs/incidents.md](docs/incidents.md) I-70 与
+  `log/g1_agent/evidence_2026-12-26_video_hub_index_shift/`。
+  当前服务：`ai_sport on`、`g1_arm_example off`、`video_hub_pc4 on`；
+  真机栈 not running、`/arm_sdk` 0。
+- **腿部事件（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 后腿部原地
   踏步，用户断电处置；我方未发任何 `/arm_sdk` 帧，触发与整栈 5 节点并发接入
   domain 0 强相关，具体 DDS 消息未钉死。据事故记录 17:00：`carrier=1`、
   `ai_sport on`、`g1_arm_example off`、真机栈 `not running`、腿稳定站立。
@@ -441,7 +465,8 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   - `0°` 竖直 + 8.5 cm 要求瓶位 **x≲0.39 m**；更远（如 x≈0.43）时 0° IK 差
     ~20 mm，需要把瓶子挪近或改用 8–10° 倾角。
 - 历史状态（2026-12-14 至 2026-12-23）：[docs/status-log.md](docs/status-log.md)；
-  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-69；I-67 专项
+  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-70；I-69 抓取成功；
+  I-67 专项
   [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)，
   其中 §8 为 I-68 复核、§8.7 为 I-69 后续）。
 

@@ -3263,6 +3263,53 @@ prepare.log、execute.log、loco_watch_execute.jsonl、run 目录副本、pre/�
 
 ---
 
+## I-70｜live scene 启停后 D435i 节点重编号，video_hub 静默 off（2026-12-26 18:04–18:11）
+
+**日期** 2026-12-26　**严重度** 低（只影响相机/视频服务，不涉及手臂或
+`ai_sport`；当时真机栈未运行）
+
+**现象**：I-69 收尾在 17:52 打印 `video_hub_pc4 on`，本地快照也是 0；
+用户说没有动过任何东西。18:04 只读查询却是 `ai_sport on`、
+`g1_arm_example off`、**`video_hub_pc4 off`**。
+
+**原因与证据**（robot 日志时间为 CST，JST = CST + 1 h）：
+- 厂商 `/unitree/module/video_hub_pc4/videohub_pc4` 硬编码
+  `/dev/video4`，要求 `YUYV 1920x1080 @15`。
+- D435i 在 live scene 启停同一时刻发生 UVC 重枚举：
+  `17:41:37`、`17:50:41` JST 有 `uvcvideo: Found UVC ... RealSense 435i`。
+  `/dev/videoN` 从 0–5 变成 1–6，`video4` 成了无格式 metadata 节点，
+  真正的 YUYV 彩色流在 `video5`。启停与重枚举相关，但是否由 librealsense
+  的 USB reset 直接触发尚未再隔离。
+- 开机起的 `action4` gst（PID 852）仍占着已删除的旧 `/dev/video0`；它的
+  `/tmp/action4-stream.log` 在开机时已有 `not-negotiated`，不是可用视频流。
+- `master_service.LOG`：17:41:29 我们切 video_hub off；17:50:42 收尾 start
+  success 后每 5 s 重试一次，`ret:1`，到 17:53:17 `protect count:30` 才放弃。
+  这 30 次重试期间 ServiceList 仍报 0，所以 17:52 的收尾快照是**假 on**。
+- 同样问题在 12-24 I-66 收尾后已出现过（robot 日志 13:23、13:30 CST 两次
+  进入 30 次 protect 重试；当时收尾也打印 `on`）。这是长期潜伏问题，不是
+  I-69 新引入的。
+
+**恢复（用户确认后执行）**：停 `action4` 推流释放旧 `video0` →
+`sudo modprobe -r uvcvideo` → `sudo modprobe uvcvideo debug=0` →
+节点回到 0–5，`video4` 恢复 YUYV/BYR2 → `robot_services.py switch
+video_hub_pc4 on`。新 PID 10439 保持存活（>2 min，无重试），18:09–18:11
+恢复完成。全程未操作手臂、`/arm_sdk`、`ai_sport`；`action4` 留在停止状态
+（它的 5002 端口已不监听；当前 `/dev/video0` 是 Z16 depth，不能按它的
+MJPEG 1920x1080 假设重启）。
+
+**后续要求**：live scene 停掉、切回 video_hub 后不要只看 ServiceList 的
+即时 0；在保护重试窗口内它可能是假 on。先查机器人侧
+`/unitree/var/run/videohub_pc4.pid` 对应进程是否存活，再等过重试窗口确认。
+若 off 且节点编号为 1–6，按上面的三步恢复（先停占用旧 `video0` 的
+`action4`，再重载 `uvcvideo`，最后切 on）。抓取流程本身不依赖 video_hub；
+这与手臂安全/腿部监视无关。
+
+**证据**：`log/g1_agent/evidence_2026-12-26_video_hub_index_shift/NOTES.md`；
+robot 侧 `/unitree/var/log/master_service/master_service.LOG` 与
+`/var/log/kern.log` 的上述时间点。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。

@@ -215,6 +215,17 @@ OMPL 能找到路径，但 MoveIt 的时间参数化检查发现中间插值状�
 7. 成功：停止本次启动的真机栈，关掉相机服务，默认恢复 `video_hub_pc4`；
 8. 打印 `EXECUTE_OK`，再做一次只读 preflight。
 
+> **I-70（2026-12-26）**：live scene 停掉后打印/快照里的
+> `video_hub_pc4 on` 可能是假 on。D435i 会在 live scene 启停时 UVC 重枚举，
+> `/dev/videoN` 可能从 0–5 变成 1–6；厂商 `videohub_pc4` 硬编码
+> `/dev/video4`，会起不来，并在 service manager 里重试 30 次（约 2.5 min）。
+> 这段保护窗口内 ServiceList 仍报 0，之后才变 1。收尾后应在机器人侧查
+> `cat /unitree/var/run/videohub_pc4.pid` 对应进程是否存活；若节点变成 1–6，
+> 恢复步骤见 [docs/incidents.md](incidents.md) I-70：
+> 停占用旧 `video0` 的 `action4` → `sudo modprobe -r uvcvideo` →
+> `sudo modprobe uvcvideo debug=0` → 等节点回到 0–5 →
+> `switch video_hub_pc4 on`。不要只看 ServiceList 的即时 0。
+
 默认的 `execute` 不在成功后做抬升/搬运：流程在右手合手后结束，随后停栈并
 释放手臂（之前真机测试的“抓取”也停在合手）。需要保持/抬升时需要另做经过
 确认的动作，不要偷偷在现有流程里加。
