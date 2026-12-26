@@ -3360,6 +3360,32 @@ Fast DDS 复现**，**根因仍未 100% 钉死**；`run_g1_moveit.sh` 缺 RMW �
 
 ---
 
+## I-73｜SSH 通路打通后抓取：首抓裸 `execute` 扑空，I-69 完整配方复抓 `EXECUTE_OK`（2026-12-26 19:11–19:33）
+
+**日期** 2026-12-26 19:11–19:33　**性质** 真机抓取；未改代码或安全门禁；全程 `loco_watch` + 显式 CycloneDDS。
+
+**前置解除（I-72）**：另一边 AI 配好 SSH 公钥授权，`ssh -o BatchMode=yes unitree@192.168.123.164` 免密成功；机器人侧 `live_scene_server.py` / `measure_scene.py` SHA-256 与控制侧一致（`eda8d422…` / `48b2c113…`）。
+
+**环境坑（未改项目文件）**：本机无 `/dev/ptmx`，离线 `g1_plan.launch.py` 的 `moveit_plan_state.py` 节点硬编码 `emulate_tty=True`，首次 `prepare` 卡在 `timeout waiting for /joint_states from g1_plan_state`。用 `/tmp/g1_nopty/sitecustomize.py` 进程内补丁（monkeypatch `launch.actions.ExecuteProcess.__init__`，强制 `emulate_tty=False`）配合 `PYTHONPATH=/tmp/g1_nopty PATH=/usr/bin:$PATH` 绕过；`prepare`/`execute` 均带此补丁。
+
+**首抓失败（19:19，run `20261226T101914Z-grasp_execute-50-81432e`）**：用了裸 `execute --yes`，未带 I-69 成功配方的 `--live-target-correction`（默认 off）。下探阶段瓶心相对 prepare 漂移约 5.3 mm（在 12 mm 门限内故不 fail-closed），但因 `target uncorrected` 未实时修正，合手报 `closed without contact (err 0.06 rad)`，未抓到。20 动作走完但 `EXECUTE_FAILED`；`failure_recovery` 自动回 handover rest（0.0094 rad）。
+
+**复抓成功（19:29–19:33，run `20261226T102936Z-grasp_execute-51-c11323`）**：重新 `prepare`（瓶心 `(0.35582, 0.02160)`，0°/8.5 cm/拇指延后 1.0 s，`--sim-verify` 正常），再按 I-69 完整配方执行：
+```
+./scripts/g1_grasp_session.sh execute --yes --forward-stage-checkpoints \
+  --scene-timeout 10 --close-thumb-delay 1.0 --gravity-waist \
+  --live-target-correction --live-table-angle-tol-deg 4.0 \
+  --live-scene-anchor-grace-s 20 --checkpoint-tolerance 0.08 \
+  --return-attempts 2 --return-after-close --post-run-hold-s 5
+```
+下探 `live target correction` 最大约 xy `(-6.6, +0.9) mm` / `dz +6.5 mm`，正好补上瓶心漂移；合手 `grasped: fingers stalled 0.35 rad short of the closed pose; backing off to contact + 0.25 rad preload`，保持 5.0 s 手部电机健康，`EXECUTE_OK`，`live_session phase=succeeded attached=True actions=17`（15 个 replanned arm segments）。`--return-after-close` 同栈开手释放并回 handover rest（0.0092 rad），随后停栈、停 scene service、`video_hub_pc4 on`、`ai_preflight.sh` 无 BLOCKERS。
+
+**安全**：两次 `loco_watch` 分别 156,892 / 157,214 样本、**均 0 告警**，`mode=5` 全程稳定、零踏步（最大腿角偏差 9.8 / 9.2 mrad）；右臂最高 57°C（停 78 / 95°C）；`EXECUTE_OK` 是流程/手部接触信号，视觉确认需用户目视。收尾后台进程 CLEAN。
+
+**结论**：`--live-target-correction`（配合 I-69 完整配方）是本次瓶位漂移下抓取成功的关键；仅靠裸 `execute --yes` 会在 5 mm 级漂移时扑空。此项为操作配方差异，非代码回归。证据见 `log/g1_agent/execute_2026-12-26_1918.log` / `execute_2026-12-26_1929.log`、`log/runs/20261226T101914Z-grasp_execute-50-81432e/` 与 `log/runs/20261226T102936Z-grasp_execute-51-c11323/`。
+
+---
+
 ## 附：测量与工具踩坑（不值得各开一节，但很有用）
 
 - **深度相机**：`depth == 0` 的像素反投影会落到相机原点，把 3D 包围盒污染到十几米。
