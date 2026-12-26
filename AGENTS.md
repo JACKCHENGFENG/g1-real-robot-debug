@@ -11,7 +11,14 @@
 2. 读 [docs/ai-quickstart.md](docs/ai-quickstart.md)；新会话可直接使用里面的
    “最短启动提示词”。
 
-> **最新（2026-12-24 14:30，I-64/I-65/I-66；全仓 811 passed）**：
+> **最新（2026-12-26，I-67；全仓 901 passed）**：
+> - **腿部原地踏步（I-67）**：两次 `run_g1_moveit.sh start`（5 个节点并发接入 domain 0）后约 6–8 s，机器人突然开始腿部原地踏步，均由用户主动断电处置；`g1_trajectory` 一帧 `/arm_sdk` 未发。逐节点单独接入和零节点静止对照均不触发，只有整栈并发可复现；**具体 DDS 触发消息未 100% 钉死**。
+> - **在根因和代码级缓解验证前：启栈前必须另开终端常驻 `python3 tools/loco_watch.py`（只读，确认能看到 `/lowstate`），用户在场、机器人周围清空、有断电预案；禁止无准备复现或逐节点累加实验；不得绕过 `run_g1_moveit.sh` 手工逐节点启动。**
+> - 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) 与 [docs/incidents.md](docs/incidents.md) I-67；`run_g1_moveit.sh start` 当前仍是并发启动，尚无代码级规避。
+> - **雷达（2026-12-25）**：新增只读 `g1_lidar`（Livox MID-360）包，`g1_bringup lidar:=false` 默认关；不接入抓取安全门（评估见 [docs/lidar-integration.md](docs/lidar-integration.md)）。
+> - 测试：`901 passed`（新增 `tools/loco_watch.py` 9 项 + 离线反投影基线 9 项）。
+>
+> **上一条（2026-12-24 14:30，I-64/I-65/I-66；当时 811 passed）**：
 > - **I-64 分阶段合手**：`hand_bridge` 新增 `close_thumb_delay`（0–2 s，默认 0；拇指 0–1–2 延后，食指/中指先合），execute `--close-thumb-delay 1.0`；修复 `hand_close_thumb_delay:=1` 被 ROS 2 当 INTEGER 导致的启动崩溃（dynamic typing + 传 `1.00`）。12-23 21:32 真机 15°/h=0.10 夹住（`EXECUTE_OK`），但用户反馈手仍斜、瓶没夹正。
 > - **I-65 手掌倾角**：`--approach-down-deg`（默认 30，0–30）；15° 真机夹住但仍不够平行。
 > - **I-66 竖直手掌 + 低抓高**：`--grasp-height-above-table 0.085 --approach-down-deg 0`（范围放宽到 [0.08, 0.13]，`<0.10` 必须 `<=5°`）；食指/中指展开轴竖直、与瓶轴平行；接触高度 113/56/86 mm，落在直筒瓶身。0°/8.5 cm 要求瓶位 **x≲0.39 m**。12-24 14:20 / 14:28 两次真机 `EXECUTE_OK`（瓶心 `(0.37893,0.00362)` / `(0.38121,0.01623)`，接近 10 段 59.0/55.8 s，拇指延后 1.0 s，5 s 保持健康，回 rest 9.5/9.1 mrad），**用户确认“可以的，还不错”并录像**；仍只抓不抬升。
@@ -34,6 +41,8 @@
    （自进化）框架的架构评估、经验/评测/演化/治理闭环与分阶段路线
 10. [docs/status-log.md](docs/status-log.md) — 2026-12-14 至 2026-12-23 的历史状态日志
     （从本文件拆出；只查历史时看）
+11. [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) —
+    I-67 腿部原地踏步的诊断、对照实验与启栈监视要求（**启栈前必读**）
 
 ## 省时间（2026-12-14 用户要求"不要每次想这么久"）
 
@@ -285,6 +294,22 @@ scene，手臂遮挡相机时不可用；I-29 已加缓存场景回退（未真�
 修正、接近 piece 复用、prepare guard 回退均已完成离线实现/单测/离线
 MoveIt 复现；**未真机验证**。详见 I-29。
 
+**14. 启动真机栈可能触发腿部原地踏步（2026-12-26，I-67）。**
+两次 `run_g1_moveit.sh start` 把 5 个节点并发接入 domain 0，启栈后约 6–8 s
+机器人腿突然原地踏步，均由用户主动断电处置；`g1_trajectory` 一帧 `/arm_sdk`
+未发，逐节点单独接入和零节点静止对照均不触发，只有整栈并发可复现。具体
+DDS 触发消息尚未 100% 钉死。**在根因与代码级缓解验证前：**
+- 每次启真机栈前另开终端常驻 `python3 tools/loco_watch.py`（只读订阅
+  `/lowstate`，监视腿部 12 关节 + IMU）；确认启动 5 s 内能看到基线和采样，
+  一有告警立即中止启动/停栈并按预案准备断电。
+- 必须有用户在场、机器人周围清空、断电预案；不得无准备复现，也不要在
+  没有监视和防护时做“逐节点累加”实验。
+- 仍然只能走 `./scripts/run_g1_moveit.sh start|stop`；**不得**绕过脚本手工
+  逐节点启动。错峰/延迟启动必须在脚本或 launch 内实现并单独验证后才算缓解。
+- `tools/robot_services.py --json status` 的语义是 `0=on、1=off`；硬规则 1
+  仍然禁止碰 `ai_sport`。诊断与证据索引见
+  [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
+
 ## 已知事实，别重新测
 
 | 事实 | 值 |
@@ -309,10 +334,17 @@ MoveIt 复现；**未真机验证**。详见 I-29。
 
 ## 上真机的固定顺序
 
+> **2026-12-26 I-67 起（启栈前必须）**：`run_g1_moveit.sh start` 目前仍是 5 个
+> 节点并发接入 domain 0，曾两次在 6–8 s 后触发腿部原地踏步。启动前必须另开
+> 终端常驻只读 `python3 tools/loco_watch.py --duration 1800`（确认能看到
+> `/lowstate` 基线），并确认用户在场、机器人周围清空、有断电预案；尚无代码级
+> 规避。详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
+
 ```bash
 cd ~/Desktop/g1-real-robot-debug
 ./scripts/ai_preflight.sh                 # 先只读体检；有 BLOCKERS 先处理
 ./scripts/arm_health.sh                   # 只读：双臂 mode/温度/motorstate/rest 偏差
+# I-67：另开终端先运行 python3 tools/loco_watch.py --duration 1800（只读，确认有 /lowstate）
 ./scripts/run_g1_moveit.sh status        # 先确认没有残留
 ./scripts/run_g1_moveit.sh start         # 只用这个启动，它会拒绝双实例
 # 然后：单关节 0.1 rad 验证 → 小幅度动作 → 才谈任务
@@ -347,12 +379,18 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
     --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
-## 当前状态（2026-12-24 14:30 最后更新）
+## 当前状态（2026-12-26 17:00 最后更新）
 
-- **最后一次真机**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
+- **最新事件（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 后腿部原地
+  踏步，用户断电处置；我方未发任何 `/arm_sdk` 帧，触发与整栈 5 节点并发接入
+  domain 0 强相关，具体 DDS 消息未钉死。据事故记录 17:00：`carrier=1`、
+  `ai_sport on`、`g1_arm_example off`、真机栈 `not running`、腿稳定站立。
+  **代码级规避尚未落地；下次启栈必须按硬规则 14 先开 `tools/loco_watch.py`、
+  用户在场、断电预案。**
+- **最后一次成功抓取（2026-12-24）**：2026-12-24 14:28 I-66 抓取（`0° / 8.5 cm / 拇指延后 1.0 s`）
   `EXECUTE_OK`；14:20 同参数另一次成功；用户确认“可以的，还不错”并录像。
   两次都只抓不抬升，5 s 保持后开手释放、同栈回 rest。
-- **测试**：全仓 `811 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`g1_moveit` 已重建。
+- **测试**：全仓 `901 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q`）；`build/`、`install/` 已按新仓库路径重建 8 个包。
 - **机器人（最后一次收尾，2026-12-24 14:30）**：真机栈已停、`/arm_sdk`
   发布者 0、`g1_arm_example off`、`video_hub_pc4 on`、`ai_sport on`；
   双臂 rest 7.4 / 9.5 mrad、右 42 °C / 左 39 °C、手无故障；
@@ -377,7 +415,8 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   - `0°` 竖直 + 8.5 cm 要求瓶位 **x≲0.39 m**；更远（如 x≈0.43）时 0° IK 差
     ~20 mm，需要把瓶子挪近或改用 8–10° 倾角。
 - 历史状态（2026-12-14 至 2026-12-23）：[docs/status-log.md](docs/status-log.md)；
-  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-64/I-65/I-66）。
+  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-67；I-67 专项
+  [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)）。
 
 ## 其他约定
 

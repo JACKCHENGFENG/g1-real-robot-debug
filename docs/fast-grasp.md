@@ -16,6 +16,12 @@
 > [status-log.md](status-log.md)，细节见 [incidents.md](incidents.md)
 > I-64/I-65/I-66。
 
+> **2026-12-26 I-67（必读）**：`run_g1_moveit.sh start` / `execute` 启动整栈
+> 可能触发腿部原地踏步（两次复现，未发 `/arm_sdk` 帧）；尚无代码级规避。
+> 启栈前必须按 AGENTS 硬规则 14：另开终端常驻只读 `python3 tools/loco_watch.py`，
+> 用户在场、周围清空、有断电预案；详见
+> [leg-stepping-incident-2026-12-26.md](leg-stepping-incident-2026-12-26.md)。
+
 ## 换电池 / 机器人移位后的最快流程（2026-12-18 补充）
 
 换电池或挪动机器人后，**底座相对桌子/瓶子的位置变了**，旧的 `start_state`、

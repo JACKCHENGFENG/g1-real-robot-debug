@@ -35,6 +35,14 @@ g1-real-robot-debug/
 > 新 AI 会话的最短路径：读 [docs/ai-quickstart.md](docs/ai-quickstart.md)，然后跑
 > `./scripts/ai_preflight.sh`（只读；有 BLOCKERS 就不要动真机）。
 
+> **2026-12-26 I-67 — 启栈可能触发腿部原地踏步**：两次 `run_g1_moveit.sh start`
+> 把 5 个节点并发接入 domain 0 后约 6–8 s，机器人腿突然原地踏步（我方未发任何
+> `/arm_sdk` 帧），用户断电处置。单节点/静止对照不触发，整栈并发可复现；具体
+> DDS 消息未钉死，**尚无代码级规避**。启栈前必读
+> [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)，
+> 并按 AGENTS 硬规则 14：另开终端运行只读 `tools/loco_watch.py`，用户在场、
+> 周围清空、有断电预案；禁止无准备复现。
+
 ---
 
 ## 1. 环境
@@ -84,6 +92,7 @@ source install/setup.bash
 | 想做什么 | 命令 |
 |---|---|
 | 新会话只读体检 | `./scripts/ai_preflight.sh` |
+| 只读监视腿部 + IMU（启栈前必须常驻） | `python3 tools/loco_watch.py --duration 1800` |
 | Agent 只读能力列表 / 健康报告 | `PYTHONPATH=src python3 -m g1_agent tools` / `... health` |
 | 仿真链路（状态桥 + 执行器 + RViz） | `ros2 launch g1_moveit g1.launch.py` |
 | 仿真 + MoveIt 规划 | `ros2 launch g1_moveit g1_moveit.launch.py` |
@@ -218,6 +227,12 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 [docs/fast-grasp.md](docs/fast-grasp.md)；历史状态见
 [docs/status-log.md](docs/status-log.md)。
 
+> **启栈风险（I-67，2026-12-26）**：`execute` 会调用 `run_g1_moveit.sh start`，
+> 当前整栈并发启动可能触发腿部原地踏步。执行前必须按 AGENTS 硬规则 14：
+> 另开终端常驻 `python3 tools/loco_watch.py --duration 3600`（只读、确认有
+> `/lowstate`）、用户在场、周围清空、断电预案；尚无代码级规避前不要跳过。
+> 详见 [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)。
+
 ```bash
 # 1) 机器人开机后：释放 /arm_sdk 占用、让出相机
 python3 tools/robot_services.py switch g1_arm_example off
@@ -318,6 +333,10 @@ golden 8/8、pytest 708、`overall_pass=True`；但
 
 ## 7. 安全（真机必读）
 
+- **启动整栈可能触发腿部原地踏步（I-67，2026-12-26）。** 两次整栈并发启动后
+  6–8 s 腿原地踏步、用户断电，我方未发 `/arm_sdk` 帧；单节点/静止对照不触发，
+  根因未完全钉死。**在代码级缓解验证前，启栈必须另开终端运行只读
+  `tools/loco_watch.py`，用户在场、周围清空、有断电预案；不得无准备复现。**
 - **`/lowcmd` 归机器人自己的步态控制器所有**（约 990 Hz）。`g1_teleop` 会写
   全部 29 个电机，包括腿，**在能行走模式下绝不能对真机运行**。它只用于仿真或
   机器人被吊起/趴下的场景。

@@ -13,7 +13,15 @@ cd ~/Desktop/g1-real-robot-debug
 它只读，不启动栈、不发 `/arm_sdk`、不发手爪。退出码 **1** 或输出里有
 `BLOCKERS` 时，先处理阻塞，**不要**启动真机或继续抓取。
 
-> **最新（2026-12-24 14:30，I-64/I-65/I-66）**：当前抓取标准 = **0° 竖直手掌 +
+> **最新（2026-12-26，I-67）**：两次 `run_g1_moveit.sh start` 整栈并发接入
+> domain 0 后约 6–8 s，机器人腿突然原地踏步（我方未发 `/arm_sdk` 帧），用户
+> 断电处置。单节点/静止对照不触发，整栈并发可复现；具体 DDS 消息未钉死，
+> **尚无代码级规避**。启栈前必读
+> [leg-stepping-incident-2026-12-26.md](leg-stepping-incident-2026-12-26.md)，并按
+> AGENTS 硬规则 14：另开终端常驻只读 `python3 tools/loco_watch.py`、用户在场、
+> 周围清空、有断电预案。下面为 I-67 之前的最后成功抓取记录。
+>
+> **上一条（2026-12-24 14:30，I-64/I-65/I-66）**：当前抓取标准 = **0° 竖直手掌 +
 > 8.5 cm 抓高 + 拇指延后 1.0 s**（前向+侧向接近）。12-24 14:20 / 14:28 两次
 > 真机 `EXECUTE_OK`（瓶心 `(0.37893,0.00362)` / `(0.38121,0.01623)`，接近
 > 10 段 59.0/55.8 s，5 s 保持健康，回 rest 9.5/9.1 mrad），用户确认“可以的，
@@ -113,6 +121,10 @@ python3 tools/save_hand_state.py
 > 这里保留的是旧的 `run_staged_plan` 单段/回放验证路径。真正的抓取使用
 > 2.5 的 `g1_grasp_session.sh` / `run_live_grasp`，不要用旧的静态逐步回放
 > 代替新的逐段重规划。
+
+> **2026-12-26 I-67**：启动 `run_g1_moveit.sh start` 前必须按 AGENTS 硬规则 14
+> 另开终端运行只读 `python3 tools/loco_watch.py`，确认用户在场、周围清空、
+> 有断电预案；不得无准备复现整栈启动。
 
 ```bash
 ./scripts/run_g1_moveit.sh status
@@ -215,6 +227,8 @@ PYTHONPATH=src python3 -m g1_agent health         # preflight + 世界 + 计划�
   `max_excursion` 而改护栏；分段。
 - 不要在规划场景里去掉桌子/瓶子，不要关碰撞检查。
 - 不要在没给用户看过目标和数字之前动真机。
+- 不要在未运行 `tools/loco_watch.py`、用户不在场或没有断电预案时启动真机整栈
+  （I-67）；不要无准备复现腿部踏步。
 - 不要给 `g1_agent` 注册动作工具、把 `/arm_sdk` 暴露成通用工具，或修改
   `SafetyGate` 绕过只读模式；实时闭环完成前它只能是只读的。
 - 测试前记得 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`。
