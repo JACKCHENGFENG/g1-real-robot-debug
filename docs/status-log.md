@@ -1,8 +1,11 @@
-# 历史状态日志（2026-12-14 — 2026-12-23）
+# 历史状态日志（2026-12-14 — 2026-12-23；2026-12-26 I-73 补录）
 
 > 本文件由 `AGENTS.md` 拆分而来，保留原始状态块内容（未改写）。
 > 当前状态看 `AGENTS.md` 顶部“最新”与 `docs/incidents.md`；
-> 2026-12-24 起的记录在 `docs/incidents.md` I-64/I-65/I-66 及 `AGENTS.md` 的“当前状态”。
+> 2026-12-24 起的记录在 `docs/incidents.md` I-64/I-65/I-66（12-24）及
+> I-69–I-73（12-26）与 `AGENTS.md` 的“最新/当前状态”；本文件不重复维护这些
+> 长状态块。I-73 是 SSH 打通后的抓取复验（首抓裸 `execute` 扑空，完整配方
+> 带 `--live-target-correction` 复抓成功）。
 > 新增历史条目请追加到本文件末尾，不要把长状态块再塞回 `AGENTS.md`。
 
 ---
@@ -1653,3 +1656,19 @@ preflight 无 blocker。**没有抬升**；合手保持窗口触觉无变化，2
 > 记录在 `tools/fixtures/grasp_preview.json`；**真机尚未执行**，等待用户确认。
 > 规划高度/尝试次数的自动回退在 `tools/grasp_session.py`；本文件下面的旧章节
 > 仍保留 15 cm/14:41 场景的历史记录，不能当作当前计划。
+
+---
+
+## 八、补录：2026-12-26 I-73（SSH 打通后的抓取复验）
+
+> 完整事实源见 [docs/incidents.md](incidents.md) I-73 与
+> [AGENTS.md](../AGENTS.md) 顶部“最新/当前状态”；本节只保留历史索引。
+
+- 19:19 首次裸 `execute --yes`：未带 `--live-target-correction`，约 5.3 mm
+  瓶心漂移未修正，合手 `closed without contact`；自动回 rest 0.0094 rad，未抓到。
+- 19:29 重新 `prepare`（瓶心 `(0.35582, 0.02160)`）后按 I-69 完整配方复抓：
+  实时修正最大 `xy=(-6.6,+0.9) mm / dz=+6.5 mm`，`grasped`、保持 5 s、
+  `EXECUTE_OK`、自动释放回 rest 0.0092 rad。
+- 两次 `loco_watch` 156,892 / 157,214 样本、0 告警、零踏步；只抓不抬升。
+- 证据：`log/g1_agent/evidence_2026-12-26_I73/`；run `...50-81432e`（失败）/
+  `...51-c11323`（成功）。

@@ -9,7 +9,7 @@
 | 坑 | 现象 | 解法（不改项目文件） |
 |---|---|---|
 | **默认 `python3` 是 3.13** | 缺 `_rclpy_pybind11` / `numpy` / `pytest`，ROS 脚本直接报错 | 一律用 `/usr/bin/python3`（3.10）；跑脚本时前置 `PATH=/usr/bin:$PATH`。pytest 必须 `source /opt/ros/humble/setup.bash` + `source "$HOME/unitree_ros2/cyclonedds_ws/install/setup.bash"` + `source ./install/setup.bash`，并 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
-| **宿主无 `/dev/ptmx`** | 离线 `g1_plan.launch.py` 里 `moveit_plan_state.py` 硬编码 `emulate_tty=True`，`prepare` 卡在 `timeout waiting for /joint_states from g1_plan_state` | 进程内运行时补丁 `/tmp/g1_nopty/sitecustomize.py`（monkey-patch `launch.actions.ExecuteProcess.__init__` 强制 `emulate_tty=False`），用 `PYTHONPATH=/tmp/g1_nopty:$PYTHONPATH` 注入；**不改项目文件**。启真机栈则加 `emulate_tty:=false`。沙箱外同样无 ptmx，属宿主限制 |
+| **部分沙箱无 `/dev/ptmx`** | 离线 `g1_plan.launch.py` 里 `moveit_plan_state.py` 硬编码 `emulate_tty=True`，`prepare` 卡在 `timeout waiting for /joint_states from g1_plan_state` | 进程内运行时补丁 `/tmp/g1_nopty/sitecustomize.py`（monkey-patch `launch.actions.ExecuteProcess.__init__` 强制 `emulate_tty=False`），用 `PYTHONPATH=/tmp/g1_nopty:$PYTHONPATH` 注入；**不改项目文件**。这是 WorkBuddy 沙箱当时的宿主限制；控制 PC 宿主有 `/dev/ptmx`（19:43 验证 `openpty()` 正常）。补丁在 `/tmp`，**现在已不存在**，再次遇到时需按本节重建 |
 | **`CYCLONEDDS_URI` 对 Fast DDS 无效** | 裸调 `run_g1_moveit.sh` 未设 `RMW_IMPLEMENTATION` → 落回 `rmw_fastrtps_cpp`，与 I-67 踏步事故相关（I-71） | 每次显式 `export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`（`run_g1_moveit.sh` 现已默认导出，但调用者显式值最稳） |
 | **SSH 认证** | 早期 `root`/`unitree` `Permission denied`，抓取被阻塞（I-72），由另一边 AI 配好授权后打通（19:11） | 现在 `ssh -o BatchMode=yes unitree@192.168.123.164` 免密通；任何 AI 统一用 `./scripts/robot_ssh.sh '<cmd>'` 或 `ssh g1`（专用 key `~/.ssh/g1_robot_ed25519`），见 `docs/robot-ssh.md`。机器人侧源码哈希与控制侧本地一致 |
 | **`robot_services.py --json status` 语义** | `0=on`、`1=off`（易读反） | 按此语义解读；`video_hub_pc4` 静默 off 见 I-70，收尾要查实际子进程不要只信 ServiceList |
@@ -35,14 +35,18 @@
 curl -s http://192.168.123.164:8765/health   # 确认 protocol_version=2、源码哈希一致
 ```
 
-**prepare**（只读测量 + 离线规划 + 仿真预演，带 pty 补丁）：
+> 下面两条命令保留了 `PYTHONPATH=/tmp/g1_nopty`，以兼容当时无 ptmx 的
+> WorkBuddy 沙箱。该补丁现在已不存在；控制 PC 当前不需要它。再次遇到
+> `timeout waiting for /joint_states from g1_plan_state` 时，先按 §1 重建补丁。
+
+**prepare**（只读测量 + 离线规划 + 仿真预演）：
 ```bash
 PYTHONPATH=/tmp/g1_nopty PATH=/usr/bin:$PATH ./scripts/g1_grasp_session.sh prepare \
   --sim-verify --forward-approach --side-approach --side-right 0.14 --side-up 0.20 \
   --side-low-up 0.0 --grasp-height-above-table 0.085 --approach-down-deg 0 --close-thumb-delay 1.0
 ```
 
-**execute**（I-69 完整成功配方，**关键 flag 一个都不能少**）：
+**execute**（I-69 完整成功配方，**关键 flag 一个都不能少**；无 ptmx 沙箱按 §1 注入补丁）：
 ```bash
 PYTHONPATH=/tmp/g1_nopty PATH=/usr/bin:$PATH ./scripts/g1_grasp_session.sh execute --yes \
   --forward-stage-checkpoints --scene-timeout 10 --close-thumb-delay 1.0 \
@@ -76,15 +80,17 @@ PYTHONPATH=/tmp/g1_nopty PATH=/usr/bin:$PATH ./scripts/g1_grasp_session.sh execu
   交叉确认，避免双边同时启栈（`/arm_sdk` 只能有一个发布者）。
 - 交接写成自包含文档（`docs/*-2026-12-26.md`）+ `incidents.md` 条目，列名关键数字与证据路径。
 
-## 6. 当前工作区状态（2026-12-26 19:38）
+## 6. 当前工作区状态（2026-12-26 19:48 整理）
 
 - 真机安全待机：栈停、live scene 服务停、`video_hub_pc4` 恢复 on、`ai_sport` on、
   `g1_arm_example` off、双手闭合 home 位、后台进程 CLEAN、`ai_preflight.sh` 无 BLOCKERS。
 - 测试：`912 passed`（`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /usr/bin/python3 -m pytest src tools/test -q`）。
-- 已提交（另一边 AI，19:38 前）：`524991e` 共享 SSH、`e1f9586` 默认 CycloneDDS + I-71/I-72、
-  `2cbbaf4` I-70、`f529036` 服务语义回归、`c7a431d` fixture 稳定 —— 即 `AGENTS.md`、
-  `docs/rmw-mismatch-analysis-2026-12-26.md`、`docs/grasp-blocked-live-scene-2026-12-26.md`
-  等也已入库。
-- 未提交改动：本记忆文件夹 `workbuddy-memory/`（新增）、`docs/incidents.md`（含 I-73）、
-  以及执行期抓取自动更新的 `tools/fixtures/*.json`（7 个）。**未改任何代码或安全门禁**；
-  是否提交由用户决定。
+- 已提交（WorkBuddy 侧，`1e14961`）：新增 `workbuddy-memory/`、`docs/incidents.md` I-73、
+  以及执行期抓取自动更新的 `tools/fixtures/*.json`（7 个）。**未改任何代码或安全门禁**。
+- 控制侧随后整理：补齐 `AGENTS.md` 顶部/当前状态与已知事实、`docs/status-log.md`
+  的 I-73 索引、`README.md` / `docs/ai-quickstart.md` / `docs/fast-grasp.md` 的
+  I-73 指针，并归档 `log/g1_agent/evidence_2026-12-26_I73/`（`log/` 被 gitignore）。
+  工作区无未提交改动。
+- 19:43–19:48 控制 PC 只读复查时 `enp7s0f1` 无 carrier、机器人 SSH 超时；
+  机器人是否关机/断线待确认。最后已知 19:33 收尾安全（栈停、scene 停、
+  `video_hub_pc4 on`、`g1_arm_example off`、`ai_sport on`、后台 CLEAN）。

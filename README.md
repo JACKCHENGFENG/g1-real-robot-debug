@@ -55,6 +55,13 @@ g1-real-robot-debug/
 > 曾观察到右腿约 2° 小姿态调整（无命令源，原因未定）。防护仍按硬规则 14。
 > 详见 I-68 / 事故报告 §8。
 
+> **2026-12-26 I-73 — SSH 打通后抓取复验**：首次裸 `execute --yes` 因没有
+> `--live-target-correction`，约 5.3 mm 瓶心漂移未修正，合手
+> `closed without contact`；重新 `prepare` 后按 I-69 完整配方复抓，
+> `EXECUTE_OK`、`grasped` 保持 5 s、自动释放回 rest，两次 `loco_watch`
+> 均 0 告警、零踏步。**当前标准 execute 配方必须带该 flag**；详见
+> [docs/incidents.md](docs/incidents.md) I-73。
+
 ---
 
 ## 1. 环境
@@ -233,9 +240,10 @@ PYTHONPATH=src python3 -m g1_agent health         # 组合 preflight / 世界 / 
 
 ## 6.7 重启后的快速抓取流程
 
-每次重启后瓶子/机器人的相对位置可能变，不能直接重放旧计划。2026-12-24 的
-当前标准 = **0° 竖直手掌 + 8.5 cm 抓高 + 拇指延后 1.0 s**（前向+侧向接近；
-要求瓶位 `x≲0.39 m`，见 incidents I-66）。完整步骤、失败收尾和参数说明见
+每次重启后瓶子/机器人的相对位置可能变，不能直接重放旧计划。当前标准 =
+**0° 竖直手掌 + 8.5 cm 抓高 + 拇指延后 1.0 s**（前向+侧向接近；要求瓶位
+`x≲0.39 m`，见 incidents I-66）。2026-12-26 I-69 / I-73 已用同一配方复验
+（I-73 含 `--live-target-correction`）。完整步骤、失败收尾和参数说明见
 [docs/fast-grasp.md](docs/fast-grasp.md)；历史状态见
 [docs/status-log.md](docs/status-log.md)。
 

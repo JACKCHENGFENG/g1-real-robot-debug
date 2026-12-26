@@ -86,3 +86,14 @@
 `g1_exec`。配置与安全边界见 [docs/robot-ssh.md](robot-ssh.md)。实际 live
 scene 服务尚未由本记录作者启动；继续抓取时用新入口按 §4 / `docs/fast-grasp.md`
 启动即可。
+
+2026-12-26 19:33 后续：阻塞解除后已完成真机抓取复验。19:19 首抓裸
+`execute --yes` 未带 `--live-target-correction`，约 5.3 mm 瓶心漂移未修正而
+`closed without contact`；19:29 重新 `prepare` 后按 I-69 完整配方复抓成功
+（`EXECUTE_OK`、保持 5 s、自动释放回 rest）。详见 `docs/incidents.md` I-73 和
+`log/g1_agent/evidence_2026-12-26_I73/`。
+
+另：本记录 §6 写于 I-71 落地之前，当时“`run_g1_moveit.sh` 不设
+`RMW_IMPLEMENTATION`”的说法已过期；I-71 后脚本默认导出
+`rmw_cyclonedds_cpp`（调用者显式值仍优先），安全要求（显式设置仍最稳）与
+I-67 监视/防护不变。

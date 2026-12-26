@@ -16,7 +16,15 @@
 > `g1_exec`。共享专用 key 在 `~/.ssh/g1_robot_ed25519`，配置、安全边界和排障见
 > [docs/robot-ssh.md](docs/robot-ssh.md)。
 
-> **最新（2026-12-26，跨 AI SSH / RMW 护栏 / I-70 / I-69 / I-67/I-68；全仓 912 passed）**：
+> **最新（2026-12-26 19:33，I-73 抓取复验 / 跨 AI SSH / RMW 护栏 / I-70 / I-69 / I-67/I-68；全仓 912 passed）**：
+> - **I-73 抓取复验成功（2026-12-26 19:11–19:33）**：SSH 打通后，19:19 裸
+>   `execute --yes`（未带 `--live-target-correction`）在约 5.3 mm 瓶心漂移下
+>   合手 `closed without contact`；19:29 重新 `prepare` 后按 I-69 完整配方复抓，
+>   `EXECUTE_OK`、`grasped` 保持 5 s、同栈开手释放并回 rest（0.0092 rad）。
+>   两次 `loco_watch` 各约 15.7 万样本、0 告警、零踏步。**当前标准 execute 配方
+>   必须带 `--live-target-correction`（I-69 完整配方已包含）；只抓不抬升。**
+>   详见 [docs/incidents.md](docs/incidents.md) I-73 与
+>   `log/g1_agent/evidence_2026-12-26_I73/`。
 > - **跨 AI 机器人 SSH（2026-12-26）**：控制 PC 新增项目专用 key
 >   `~/.ssh/g1_robot_ed25519`，机器人 `unitree` 的 `authorized_keys` 已授权；
 >   本机 `ssh g1` 与 `./scripts/robot_ssh.sh '<cmd>'` 均可用，不依赖 `g1_exec`。
@@ -67,11 +75,14 @@
 9. [docs/rsi-architecture.md](docs/rsi-architecture.md) — 从当前栈到有界 RSI
    （自进化）框架的架构评估、经验/评测/演化/治理闭环与分阶段路线
 10. [docs/status-log.md](docs/status-log.md) — 2026-12-14 至 2026-12-23 的历史状态日志
-    （从本文件拆出；只查历史时看）
+    （从本文件拆出；另含 2026-12-26 I-73 补录；只查历史时看）
 11. [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md) —
     I-67 腿部原地踏步的诊断、对照实验与启栈监视要求（**启栈前必读**）
 12. [docs/robot-ssh.md](docs/robot-ssh.md) — 任何 AI 都能用的机器人 SSH 入口：
     共享专用 key、`scripts/robot_ssh.sh`、安全边界和连接排障
+13. [workbuddy-memory/README.md](workbuddy-memory/README.md) — WorkBuddy + 混元
+    4.1 Flash 侧的运行记忆（环境特性、工具坑、标准配方、跨 AI 约定）；硬规则仍
+    以本文件和 incidents 为准
 
 ## 省时间（2026-12-14 用户要求"不要每次想这么久"）
 
@@ -378,9 +389,9 @@ CycloneDDS、调用者显式值优先，2 项离线测试）；详见
 | 手张开时的夹持开口 | 平面插入时拇指指腹到食指/中指指腹约 **3.8 cm**（I-9）；**先接近再合手能包住 6.6 cm 瓶身**——2026-12-23/24 真机已多次夹住（只抓不抬升；I-64/I-66） |
 | 真机手位 | 左右手实测都是闭合手形（不在 /lowstate，见 `current_hands.json`；时间以文件 `saved_at` 为准） |
 | 抓取目标（默认 vs 验证配方） | 默认 `GRASP_HEIGHT=0.10`、`approach_down=30°`、`TARGET_DY=-0.045`、`xdir=(0,0,-1)`；**I-66 验证配方 = `h=0.085` + `0°` 竖直手掌**（范围 [0.08,0.13]，`h<0.10` 必须 `approach_down<=5°`）。旧 30°/15° 倾斜下 `h<0.10` 曾碰桌/回放不稳；0° 时手指水平，开手间隙更大（h=0.085 开/合手 40.8/43.1 mm）。`xdir=(0,0,1)` 是翻手 180° 的 I-12 错误 |
-| 当前物体与场景 | 以 `tools/fixtures/bottle_scene.json` 为准（每次 `prepare` 覆盖）。2026-12-26 17:42:49 最后测量（I-69 prepare）：橙盖 PET 瓶，直径 66.4 mm、瓶身到 h=115 mm、瓶盖顶 **170.8 mm**；中心 **(0.355726, 0.025105)**，桌面 z@瓶心 **−0.03260**（已知瓶径 0.0332 m，I-13）。瓶位会移动，别复用旧值 |
+| 当前物体与场景 | 以 `tools/fixtures/bottle_scene.json` 为准（每次 `prepare` 覆盖）。2026-12-26 19:27:33 最后测量（I-73 prepare）：橙盖 PET 瓶，直径 66.4 mm、瓶身到 h=115 mm、瓶盖顶 **171.6 mm**；中心 **(0.355816, 0.021599)**，桌面 z@瓶心 **−0.03204**（已知瓶径 0.0332 m，I-13）。瓶位会移动，别复用旧值 |
 | 竖直手掌的可达边界 | 肩到指尖 54.1 cm。`0° + h=0.085`：瓶位 `x≤0.39 m` 可用（x=0.39 IK 0.08 mm；x=0.395 0.99 mm；x=0.40 3.9 mm；x=0.427 20.6 mm 不可达）；`h=0.08` 时侧向 waypoint IK 失败（2.8 mm），所以 8.5 cm 是当前最低。瓶位在 `x≈0.43` 时只能斜抓（8–10°）或把瓶子挪近 |
-| 当前分段计划 | 以 `tools/fixtures/moveit_plan_staged.json` 为准；2026-12-26 17:43:59 计划 `63b13a16…`：h=0.085/0°、前向+侧向、approach 11 段/29.72 s、descent 4 段/12.57 s。17:47 I-69 真机复验跑通；瓶位变了必须重测重规划 |
+| 当前分段计划 | 以 `tools/fixtures/moveit_plan_staged.json` 为准；2026-12-26 19:28:50 计划 `8c17fac1…`：h=0.085/0°、approach 11 段/29.24 s、descent 4 段/12.47 s。19:29 I-73 真机复验跑通；瓶位变了必须重测重规划 |
 | 深度相机 | D435i，fx 604.121 / fy 603.755 / cx 323.267 / cy 244.263，深度单位 mm；serial 243122075771 |
 | URDF | 用 `g1_29dof_with_hand_rev_1_0.urdf`（**不是** `g1_29dof_rev_1_0.urdf`，那个是橡胶手） |
 | 测试 | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src tools/test -q` |
@@ -433,7 +444,23 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
     --plan tools/fixtures/moveit_plan_staged.json --close-thumb-delay 1.0 --long-table
 ```
 
-## 当前状态（2026-12-26 19:07 最后更新）
+## 当前状态（2026-12-26 19:48 最后更新）
+
+- **2026-12-26 19:11–19:33（I-73 抓取复验）**：SSH 打通后，WorkBuddy 侧先用
+  裸 `execute --yes` 首抓（19:19），因未带 `--live-target-correction`，瓶心约
+  5.3 mm 漂移未修正，`closed without contact` 未抓到；自动回 rest 0.0094 rad。
+  19:29 重新 `prepare`（瓶心 `(0.35582, 0.02160)`、0°/8.5 cm/拇指延后 1.0 s）
+  后按 I-69 完整配方复抓（run `20261226T102936Z-grasp_execute-51-c11323`）：
+  实时修正最大 `xy=(-6.6,+0.9) mm / dz=+6.5 mm`，`grasped`、保持 5 s、
+  `EXECUTE_OK`、同栈开手释放并回 rest（0.0092 rad）。两次 `loco_watch`
+  156,892 / 157,214 样本、0 告警、零踏步；run `...50-81432e` 为失败首抓。
+  证据：`log/g1_agent/evidence_2026-12-26_I73/`。
+- **2026-12-26 19:43–19:48 只读复查**：控制 PC `enp7s0f1` 为 NO-CARRIER，
+  `192.168.123.164` ping/SSH 超时，机器人是否已关机/断线待确认；本地
+  `run_g1_moveit.sh status` 仍为 not running。I-73 执行日志记录 19:33 收尾时
+  栈停、scene 服务停、`video_hub_pc4 on`、`g1_arm_example off`、`ai_sport on`、
+  双臂健康（右 rest 9.2 mrad）、preflight 无 blocker。恢复链路后先只读检查，
+  不要直接动作。
 
 - **2026-12-26 19:06（跨 AI SSH）**：控制 PC 新增专用 key
   `~/.ssh/g1_robot_ed25519`（600，不入库），机器人 `unitree` 的
@@ -465,12 +492,12 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   原因未定。当时（17:37）：栈停、`/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`、
   双臂 rest 健康（rest 45.3/7.8 mrad，49/46°C）、preflight 无 blocker；夹具已刷新。
   **5 节点并发不是充分条件，根因未钉死；不要把错峰启动当已验证修复。**
-- **最新成功抓取（2026-12-26 17:47–17:50，I-69）**：标准配方 0°/8.5 cm/拇指
+- **I-69 抓取复验成功（2026-12-26 17:47–17:50）**：标准配方 0°/8.5 cm/拇指
   延后 1.0 s；新瓶心 `(0.355726, 0.025105)`，目标 `[0.3489,−0.0213,0.0521]`；
   `EXECUTE_OK`，手部 `grasped` 并保持 5 s 健康，随后开手释放、同栈回 rest
   （17.6 mrad）；run `20261226T084731Z-grasp_execute-5-73c4e9`，wall 191.84 s。
   `loco_watch` 17:47:23–17:52:17：225,075 样本、0 告警（最大腿角 8.55 mrad、
-  gyro 0.038 rad/s）；**用户确认“OK, 还不错”**；只抓不抬升。当前：栈停、
+  gyro 0.038 rad/s）；**用户确认“OK, 还不错”**；只抓不抬升。收尾时：栈停、
   `/arm_sdk` 0、`g1_arm_example off`、`ai_sport on`、`video_hub_pc4 on`；
   双臂 rest 健康（左 47°C/16.0 mrad，右 52°C/17.6 mrad）、preflight 无 blocker；
   `current_pose.json`/`current_hands.json` 已刷新。
@@ -483,11 +510,11 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   双臂 rest 7.4 / 9.5 mrad、右 42 °C / 左 39 °C、手无故障；
   `ai_preflight.sh` 无 blocker。下次动作前仍要重新只读检查。
 - **夹具（`tools/fixtures/`，下次 `prepare` 会覆盖）**：`bottle_scene.json`
-  为 2026-12-26 17:42:49 实测（I-69 prepare），瓶心 **(0.355726, 0.025105)**，
-  桌面 z@瓶心 −0.03260；`moveit_plan_staged.json` 为 17:43:59 计划
-  `63b13a16…`（h=0.085、0°、前向+侧向、11 段/29.72 s + 4 段/12.57 s）；
-  `grasp_preview.json` 为 17:44:19 生成（`close_thumb_delay_s=1.0`）。
-  `current_pose.json` / `current_hands.json` 在 17:52 抓取收尾后刷新。
+  为 2026-12-26 19:27:33 实测（I-73 prepare），瓶心 **(0.355816, 0.021599)**，
+  桌面 z@瓶心 −0.03204；`moveit_plan_staged.json` 为 19:28:50 计划
+  `8c17fac1…`（h=0.085、0°、11 段/29.24 s + 4 段/12.47 s）；
+  `grasp_preview.json` 为 19:29:12 生成（`close_thumb_delay_s=1.0`）。
+  `current_pose.json` / `current_hands.json` 在 19:33 抓取收尾后刷新。
   瓶位可能被本次释放推动，**下次必须重新测量/准备**。
 - **当前标准配方**：
   - prepare：`--sim-verify --forward-approach --side-approach --side-right 0.14
@@ -502,8 +529,8 @@ DISPLAY=:0 MUJOCO_GL=glfw python3 tools/mujoco_view_staged.py \
   - `0°` 竖直 + 8.5 cm 要求瓶位 **x≲0.39 m**；更远（如 x≈0.43）时 0° IK 差
     ~20 mm，需要把瓶子挪近或改用 8–10° 倾角。
 - 历史状态（2026-12-14 至 2026-12-23）：[docs/status-log.md](docs/status-log.md)；
-  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-70；I-69 抓取成功；
-  I-67 专项
+  事故/修复：[docs/incidents.md](docs/incidents.md)（最新 I-73；I-72 SSH 阻塞已解除；
+  I-69/I-73 抓取成功、I-70 相机、I-67 专项
   [docs/leg-stepping-incident-2026-12-26.md](docs/leg-stepping-incident-2026-12-26.md)，
   其中 §8 为 I-68 复核、§8.7 为 I-69 后续）。
 
